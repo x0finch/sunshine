@@ -74,6 +74,9 @@ column in the middle.
 - **Actions** all go through `useAsk`, one sheet that follows `confirm_dialog`. A fingerprint icon
   stands on what needs the passkey and on nothing else. Stopping asks once, without the passkey: a round
   button's menu lies over it, and a second tap must not stop the engine.
+- **What went wrong** is red. What one field is to blame for stands under that field, until it is
+  changed. The rest is a toast, and what was typed stays. Only what must not go away by itself, as
+  whether an order was sent, stays in the sheet (`Why`).
 
 ## Done means seen
 

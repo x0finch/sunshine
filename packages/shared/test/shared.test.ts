@@ -38,6 +38,15 @@ describe("a package", () => {
     expect(readPackage(watcher())).toMatchObject({ ok: true, manifest: { id: "vol-watch" } });
   });
   it.each([
+    true,
+    { $state: "/report/iv" },
+    { $state: "/report/iv", gt: 50, not: true },
+    [{ $state: "/own", eq: "high" }, { $state: "/opens" }],
+    { $or: [{ $state: "/params/alert_iv", lte: 55 }, { $and: [{ $state: "/own", neq: "high" }] }] },
+  ])("is taken when it shows something on the condition %j", (visible) => {
+    expect(change("ui.json", (v) => (v.elements.iv.visible = visible)).ok).toBe(true);
+  });
+  it.each([
     [
       "a component the platform does not have",
       "ui.json",
@@ -55,6 +64,26 @@ describe("a package", () => {
       "ui.json",
       (v: any) => (v.elements.iv.props.color = "#ff0000"),
       "Unrecognized key",
+    ],
+    [
+      "a place in a row there is not",
+      "ui.json",
+      (v: any) => {
+        v.elements.go = { type: "Row", props: { justify: "right" } };
+      },
+      "ui.json go: justify",
+    ],
+    [
+      "a condition that compares with a word there is not",
+      "ui.json",
+      (v: any) => (v.elements.iv.visible = { $state: "/report/iv", equals: 1 }),
+      "ui.json elements.iv.visible",
+    ],
+    [
+      "a condition on what there is not",
+      "ui.json",
+      (v: any) => (v.elements.iv.visible = { $state: "/reprot/iv" }),
+      "ui.json elements.iv.visible",
     ],
     [
       "its funds shown twice",

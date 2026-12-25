@@ -363,7 +363,7 @@ it("every page fits a phone and a desk, in every look", async () => {
         await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
       }
   await d.owner.go("/keys?add=trade");
-  await d.owner.sees("交易，你签名时用");
+  await d.owner.sees("交易，你下单时签名用");
   expect(await sideways(d.owner)).toBe(false);
   await d.shot(d.owner, "phone-add-key");
 });

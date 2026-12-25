@@ -1,8 +1,8 @@
 import { Button } from "@sunshine/kit/button";
 import { Drawer } from "@sunshine/kit/drawer";
 import { cn } from "@sunshine/kit/utils";
-import { Fingerprint, type LucideIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { CircleAlert, Fingerprint, type LucideIcon } from "lucide-react";
+import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { floats, Pane } from "./glass";
 
 /** iOS lays its keyboard over what is fixed at the lower edge: how much of it is covered now. */
@@ -75,7 +75,15 @@ const Leaving = createContext<(() => void) | null>(null);
 export function Sheets({ children }: { children: ReactNode }) {
   const [kept, keep] = useState(children);
   if (children && children !== kept) keep(children);
-  return <Leaving value={children ? null : () => keep(null)}>{kept}</Leaving>;
+  // One asked for while the last still goes down is a new one, not the last with what it said.
+  const shown = !!children;
+  const [now, setNow] = useState({ shown, nth: 0 });
+  if (now.shown !== shown) setNow({ shown, nth: now.nth + (shown ? 1 : 0) });
+  return (
+    <Leaving value={children ? null : () => keep(null)}>
+      <Fragment key={now.nth}>{kept}</Fragment>
+    </Leaving>
+  );
 }
 
 interface Sheet {
@@ -189,9 +197,13 @@ export function Do(p: {
     </Button>
   );
 }
-/** Why it did not work, or cannot. */
+/** Why it did not work, or cannot: for what must not go away by itself. The rest is a toast. */
 export const Why = ({ children }: { children: ReactNode }) => (
-  <p role="alert" className="px-4 pb-1 text-center text-sm text-warning">
+  <p
+    role="alert"
+    className="flex items-center gap-2.5 rounded-[1.375rem] bg-destructive/12 px-4 py-2.5 text-sm text-destructive"
+  >
+    <CircleAlert className="size-[1.0625rem] shrink-0" />
     {children}
   </p>
 );

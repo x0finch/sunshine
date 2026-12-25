@@ -30,6 +30,8 @@ export const expiries = (): string[] => [3, 10, 30, 90].map(inDays);
 const ok = (...data: Row[]): Answer => ({ code: "0", msg: "", data });
 const no = (code: string, msg = ""): Answer => ({ code, msg, data: [] });
 
+/** As long as OKX's are: a short one once hid that it did not fit its button. */
+export const ACCOUNT = "648112903377105518";
 export class Okx {
   spot = 100_000;
   vol = 0.5;
@@ -56,7 +58,7 @@ export class Okx {
   isolated = new Map<string, number>();
   /** The account as OKX describes it: spot mode is 1. */
   account: Row = {
-    ...{ acctLv: "2", posMode: "net_mode", opAuth: "1", uid: "100", mainUid: "100" },
+    ...{ acctLv: "2", posMode: "net_mode", opAuth: "1", uid: ACCOUNT, mainUid: ACCOUNT },
   };
   /** Equity by coin: the amount and what it is worth in dollars. */
   equity: Record<string, [amount: string, usd: string]> = { BTC: ["0.02", "2000"] };

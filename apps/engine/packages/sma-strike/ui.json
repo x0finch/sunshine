@@ -25,10 +25,12 @@
     },
     "closing": {
       "type": "Status",
-      "props": { "label": "平仓", "value": { "$state": "/report/closing" } }
+      "props": { "label": "等待平仓", "value": { "$state": "/report/closing" } },
+      "visible": { "$state": "/report/planned", "eq": "yes" }
     },
     "close": {
       "type": "Row",
+      "props": { "justify": "end" },
       "children": ["buy_back"],
       "visible": { "$state": "/own", "eq": "holding" }
     },

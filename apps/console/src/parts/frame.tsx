@@ -120,15 +120,14 @@ export const Choices = <T extends string | number>({ value, items, set }: Values
 );
 
 /** One value of several, at the right of what it is: its glass grows into the list. */
-export function Pick<T extends string | number>(p: Values<T> & { label: string }) {
-  const now = p.items.find(([v]) => v === p.value)?.[1] ?? "选择";
+export function Pick<T extends string | number>(p: Values<T> & { label: string; shown?: string }) {
+  const now = p.shown ?? p.items.find(([v]) => v === p.value)?.[1] ?? "选择";
   return (
     <GlassMenu>
       <GlassMenuTrigger
         aria-label={`${p.label}：${now}`}
         className={cn(
-          // The glass wraps the words in a span of its own, which must give way too for them to be cut.
-          "h-9! max-w-full min-w-0 shrink! gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5! [&>span]:min-w-0",
+          "h-9! max-w-full min-w-0 shrink! [&>span:last-child]:min-w-0 gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5!",
           floats,
         )}
       >

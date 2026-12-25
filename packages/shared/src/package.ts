@@ -72,32 +72,74 @@ export const PLATFORM_COMMANDS: Record<string, { label: string; danger: boolean 
 
 const value = z.unknown();
 const coin = z.string().regex(/^[A-Z0-9]{2,10}$/);
-/** What a strategy's page may be built from. A page names these; it never brings code. */
+/** What a strategy's page may be built from. A page names these; it never brings code. What each
+ * says of itself is what an agent reads in the guide. */
 export const COMPONENTS = {
-  /** What the strategy has, in its own coin. The overview shows the same figures. */
-  Funds: z.strictObject({ metric: key, coin }),
-  Stack: z.strictObject({}),
-  Row: z.strictObject({}),
-  Section: z.strictObject({ title: text }),
-  Text: z.strictObject({ text: value }),
-  Alert: z.strictObject({ text: value }),
-  Metric: z.strictObject({ label: text, value, tone: z.enum(["plain", "sign"]).optional() }),
-  Status: z.strictObject({ label: text, value }),
-  LineChart: z.strictObject({ metric: key, unit: z.string().max(12).optional() }),
-  CandleChart: z.strictObject({ title: text, data: value }),
-  Heatmap: z.strictObject({ title: text, x: value, y: value, data: value }),
-  Table: z.strictObject({ columns: z.array(text).min(1).max(12), rows: value }),
-  Button: z.strictObject({ command: key }),
-  Setting: z.strictObject({ param: key }),
+  Funds: z
+    .strictObject({ metric: key, coin })
+    .describe("all the strategy has now and how it went, as the overview shows it"),
+  Stack: z.strictObject({}).describe("its children one beneath the other"),
+  Row: z
+    .strictObject({ justify: z.enum(["start", "center", "end", "between"]).optional() })
+    .describe("its children side by side: a few Metrics, or Buttons; from the left unless it says"),
+  Section: z.strictObject({ title: text }).describe("a heading and what belongs under it"),
+  Text: z.strictObject({ text: value }).describe("a paragraph"),
+  Alert: z
+    .strictObject({ text: value })
+    .describe("a warning the owner must not miss; nothing while its text is empty"),
+  Metric: z
+    .strictObject({ label: text, value, tone: z.enum(["plain", "sign"]).optional() })
+    .describe('one figure under its name; tone "sign" colours a gain or a loss'),
+  Status: z
+    .strictObject({ label: text, value })
+    .describe("a line with a name at the left and a few words at the right"),
+  LineChart: z
+    .strictObject({ metric: key, unit: z.string().max(12).optional() })
+    .describe("a metric over time"),
+  CandleChart: z
+    .strictObject({ title: text, data: value })
+    .describe("prices; data is [[time, open, high, low, close], ...], oldest first"),
+  Heatmap: z
+    .strictObject({ title: text, x: value, y: value, data: value })
+    .describe("a grid of figures; x and y are names, data is [[xIndex, yIndex, value], ...]"),
+  Table: z
+    .strictObject({ columns: z.array(text).min(1).max(12), rows: value })
+    .describe("a list; each row is a list of cells, the first and the last stand out"),
+  Button: z.strictObject({ command: key }).describe("sends a command once the owner confirmed it"),
+  Setting: z.strictObject({ param: key }).describe("a parameter, which the owner changes here"),
 } as const;
 export type ComponentName = keyof typeof COMPONENTS;
-const HOLDS_CHILDREN: ReadonlySet<string> = new Set(["Stack", "Row", "Section"]);
+export const HOLDS_CHILDREN: ReadonlySet<string> = new Set(["Stack", "Row", "Section"]);
 
+/** json-render's condition, less what a page has no use for. json-render takes one it cannot read for
+ * no error, and the page would be wrong without a word. */
+const compared = z.union([scalar, z.boolean(), z.null()]);
+const bound = z.number().optional();
+const One = z.strictObject({
+  $state: z.string().regex(/^\/(own|opens|(report|params)\/.+)$/, "no such value to look at"),
+  ...{ eq: compared.optional(), neq: compared.optional(), not: z.literal(true).optional() },
+  ...{ gt: bound, gte: bound, lt: bound, lte: bound },
+});
+type Visible =
+  | boolean
+  | z.infer<typeof One>
+  | z.infer<typeof One>[]
+  | { $and: Visible[] }
+  | { $or: Visible[] };
+const Visible: z.ZodType<Visible> = z.lazy(() =>
+  z.union([
+    z.boolean(),
+    One,
+    z.array(One),
+    z.strictObject({ $and: z.array(Visible) }),
+    z.strictObject({ $or: z.array(Visible) }),
+  ]),
+);
 const Element = z.strictObject({
   type: z.string(),
   props: z.record(z.string(), z.unknown()).default({}),
   children: z.array(z.string()).max(60).optional(),
-  visible: z.unknown().optional(),
+  visible: Visible.optional(),
 });
 export const PageSpec = z.strictObject({
   root: z.string(),

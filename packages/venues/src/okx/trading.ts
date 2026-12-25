@@ -6,7 +6,7 @@
 import { Decimal, plain } from "../number.ts";
 import { Refused } from "../refused.ts";
 import type { Intent, OrderRequest, PreTradeData, VenueTrading } from "../types.ts";
-import { ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
+import { KEY_WRONG, ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
 
 type Row = Record<string, any>;
 interface Answer {
@@ -42,12 +42,12 @@ const DEAD: Record<string, string> = {
   "50008": "OKX 说这个账户不存在",
   "50100": "OKX 冻结了这把密钥",
   "50101": "这把密钥不是实盘的",
-  "50105": "OKX 说密钥的口令不对",
+  "50105": KEY_WRONG.passphrase,
   "50110": "密钥绑定了别的 IP，请在 OKX 解除绑定",
-  "50111": "OKX 不认识这把密钥",
-  "50113": "OKX 说密钥的 Secret 不对",
-  "50119": "OKX 说这把密钥不存在",
-  "50120": "OKX 说这把密钥没有读取权限",
+  "50111": KEY_WRONG.key,
+  "50113": KEY_WRONG.secret,
+  "50119": KEY_WRONG.key,
+  "50120": "这把密钥没有读取权限，请在 OKX 打开",
 };
 // What a person has to know of the refusals met most; the rest are shown in OKX's own words.
 const REFUSED: Record<string, string> = {

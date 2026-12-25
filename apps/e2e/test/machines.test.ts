@@ -194,6 +194,7 @@ it("the signing sheet goes through every state it has", async () => {
   await button("等你验证").waitFor();
   seen.signing_page.add("signing");
   await d.owner.sees("什么都没发送");
+  await d.shot(d.owner, "phone-sign-failed");
   await d.owner.finger(true);
 
   // Refused by the engine, and no word from it: both lead back to the order as it now is.

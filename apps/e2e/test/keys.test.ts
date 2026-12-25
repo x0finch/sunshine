@@ -3,7 +3,7 @@ import { expect, it } from "vite-plus/test";
 import { drill, eager } from "../src/drill.ts";
 import { PHONE } from "../src/people.ts";
 
-const d = drill((d) => d.ready());
+const d = drill();
 const KEYS_AS_THEY_ARE = {
   "trade-key": { perm: "read_only,trade", ip: "10.0.0.1", label: "phone" },
   "read-key": { perm: "read_only", ip: "", label: "engine" },
@@ -13,18 +13,45 @@ const KEYS_THAT_WITHDRAW = {
   "trade-key": { ...KEYS_AS_THEY_ARE["trade-key"], perm: "read_only,trade,withdraw" },
 };
 
-it("a trading strategy needs a key chosen before it is approved", async () => {
+it("a trading strategy needs its keys, which are added without leaving its page", async () => {
   await d.agent.submit(eager(), "波动率低时买看涨期权");
   await d.owner.go("/versions/call-buyer@1");
   // Both are named from the start, and whose the second one is.
   await d.owner.sees("交易密钥");
-  await d.owner.sees("平台用");
-  await d.owner.sees("先选交易密钥");
+  await d.owner.sees("引擎查询用");
+  const add = d.owner.page.getByRole("button", { name: "添加密钥" });
+  await add.nth(1).click();
+  await d.owner.sees("只读，引擎查询用");
+  await d.shot(d.owner, "phone-add-key-in-place");
+  await d.owner.typeKey("只读", "日常查询");
+  await d.owner.press("加密保存");
+  await d.owner.sees("只读密钥“日常查询” 已添加", 60);
+  // OKX gives an account no name. Put off, it goes by the end of its number and is asked again.
+  await d.owner.sees("这个账户叫什么");
+  const called = d.owner.page.getByLabel("账户名字");
+  expect(await called.getAttribute("placeholder")).toBe("账户@5518");
+  await d.shot(d.owner, "phone-name-account");
+  await d.owner.press("先不起名");
+  await d.owner.sees("OKX 账户@5518");
+  await d.owner.sees(/^日常查询$/);
   const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
-  await d.owner.approve("call-buyer@1", "手机下单");
+  await add.click();
+  await d.owner.sees("交易，你下单时签名用");
+  await d.owner.typeKey("交易", "手机下单");
+  await d.owner.press("加密保存");
+  await d.owner.sees("这个账户叫什么", 60);
+  await called.fill("期权子账户");
+  await d.owner.press("保存");
+  await d.owner.sees("账户“期权子账户” 已起名");
+  // Both are chosen, and it is still the same page.
+  await d.owner.sees("OKX 期权子账户");
+  await d.owner.sees(/^手机下单$/);
+  await d.owner.sees(/^日常查询$/);
+  expect(new URL(d.owner.page.url()).pathname).toMatch(/^\/versions\//);
+  await d.owner.done("批准并切换", "批准");
 });
 
 it("a key that may do too much, is mistyped or is here already does not come in", async () => {
@@ -35,13 +62,23 @@ it("a key that may do too much, is mistyped or is here already does not come in"
   await d.s.okx({ keys: KEYS_AS_THEY_ARE });
   await d.owner.fillKey("只读", "手抖", { Passphrase: "wrong" });
   await d.owner.press("加密保存");
-  await d.owner.sees("口令不对");
+  // The part to blame says so itself, until it is changed.
+  const passphrase = d.owner.page.getByLabel("Passphrase");
+  await d.owner.sees("Passphrase 不对");
+  expect(await passphrase.getAttribute("aria-invalid")).toBe("true");
+  await d.shot(d.owner, "phone-key-wrong");
+  await passphrase.fill("another");
+  expect(await passphrase.getAttribute("aria-invalid")).toBe("false");
+  await d.owner.fillKey("只读", "手抖", { "API Key": "nobody" });
+  await d.owner.press("加密保存");
+  await d.owner.sees("OKX 找不到这把密钥");
+  expect(await d.owner.page.getByLabel("API Key").getAttribute("aria-invalid")).toBe("true");
   await d.owner.fillKey("只读", "手抖", { Passphrase: "中文" });
   await d.owner.press("加密保存");
-  await d.owner.sees("只能是英文字母");
+  await d.owner.sees("里面有中文");
   await d.owner.fillKey("只读", "又一把");
   await d.owner.press("加密保存");
-  await d.owner.sees("已经有这把了");
+  await d.owner.sees("这把已经加过了");
   await d.owner.go("/keys");
   await d.owner.sees("手机下单");
   for (const name of ["提币的", "手抖", "又一把"])
@@ -77,7 +114,7 @@ it("a trade key is used once with the passkey, so the exchange does not stop it"
   await d.owner.go(`/keys?use=${id}`);
   await d.owner.sees("不下单");
   await d.shot(d.owner, "phone-use-key");
-  await d.owner.press("验证一次");
+  await d.owner.press("用一次");
   await d.owner.sees("可以继续用了");
 });
 
@@ -141,7 +178,10 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   };
   const sheet = d.owner.page.getByRole("dialog");
   await whole(sheet.getByText("只读密钥", { exact: true }));
-  await whole(sheet.getByRole("button", { name: /^只读密钥：/ }));
+  const button = sheet.getByRole("button", { name: /^只读密钥：/ });
+  await whole(button);
+  const [outer, name] = [await button.boundingBox(), await button.getByText(/很长/).boundingBox()];
+  expect(name!.x + name!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
   await d.owner.press(/^只读密钥：/);
   await whole(d.owner.page.getByRole("menu"));
   await d.shot(d.owner, "phone-pick-key");
@@ -180,10 +220,17 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.status("只读密钥不能用");
   await d.shot(d.owner, "phone-dead-key");
   await d.owner.go("/");
-  await d.owner.sees("密钥不能用");
+  await d.owner.sees("只读密钥不能用");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.press("更换密钥");
-  expect(await d.owner.page.getByRole("button", { name: "更换", exact: true }).isDisabled()).toBe(
-    true,
-  );
+  const change = d.owner.page.getByRole("button", { name: "更换", exact: true });
+  expect(await change.isDisabled()).toBe(true);
+  // The form opens over this sheet, and what was added is chosen in it.
+  await d.owner.press("添加密钥");
+  await d.owner.typeKey("只读", "新的查询");
+  await d.shot(d.owner, "phone-add-key-over");
+  await d.owner.press("加密保存");
+  await d.owner.sees(/^新的查询$/);
+  await change.click();
+  await d.owner.sees("已更换密钥");
 });

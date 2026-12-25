@@ -12,6 +12,12 @@ const HOST = "https://www.okx.com";
 export const ORDER_PATH = "/api/v5/trade/order";
 export const ORDER_URL = HOST + ORDER_PATH;
 const SECONDS = 30;
+/** What is said of a key when OKX does not accept one part of it. */
+export const KEY_WRONG = {
+  key: "OKX 找不到这把密钥，可能填错了，或已经删除",
+  secret: "Secret Key 不对",
+  passphrase: "Passphrase 不对",
+};
 
 const COIN = "([A-Z0-9]+)";
 /** Settled in the coin itself, in the quote, or (USD_UM) in USD although it is named after it. */
@@ -137,9 +143,9 @@ const HEADERS = ["OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-TIMESTAMP", "OK-A
 export const okx: VenueRequests = {
   name: "OKX",
   keyFields: [
-    { name: "key", label: "API Key" },
-    { name: "secret", label: "Secret Key" },
-    { name: "passphrase", label: "Passphrase" },
+    { name: "key", label: "API Key", wrong: KEY_WRONG.key },
+    { name: "secret", label: "Secret Key", wrong: KEY_WRONG.secret },
+    { name: "passphrase", label: "Passphrase", wrong: KEY_WRONG.passphrase },
   ],
   hosts: HOSTS,
   publicPaths: ["/api/v5/public", "/api/v5/market"],

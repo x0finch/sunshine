@@ -166,6 +166,10 @@ export class Person {
     await this.go("/keys");
     await this.press("添加密钥");
     if (role === "交易") await this.pick("用途", "交易");
+    await this.typeKey(role, name, changed);
+  }
+  /** The same where the form is open already. */
+  async typeKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.page.getByLabel("名字").fill(name);
     for (const [label, value] of Object.entries({ ...KEYS[role], ...changed }))
       await this.page.getByLabel(label).fill(value as string);
@@ -173,6 +177,10 @@ export class Person {
   async addKey(role: keyof typeof KEYS, name: string, changed: object = {}): Promise<void> {
     await this.fillKey(role, name, changed);
     await this.press("加密保存");
+    // The first key of an account asks what to call it; saved as it is, it keeps the usual name.
+    const asks = this.page.getByText("这个账户叫什么");
+    await Promise.any([asks.waitFor({ timeout: 60_000 }), this.gone()]);
+    if (await asks.isVisible()) await this.press("保存");
     await this.gone();
     await this.sees(name);
   }

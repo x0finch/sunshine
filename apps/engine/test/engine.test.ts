@@ -1,6 +1,7 @@
 // Strategies, versions, the link and what a restart recovers.
 import { titleOfOrder } from "@sunshine/venues/request";
 import type { ShownOrder } from "@sunshine/shared/records";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -135,6 +136,36 @@ play("versions switch, roll back and keep the state", async (s) => {
   expect(await s.ask("ban", good)).toMatchObject(DONE);
   expect(await s.approve(good, "roll_back")).toMatchObject({ ok: false });
 });
+
+play(
+  "a version approved under looser rules stops no restart and can be gone back to",
+  async (s) => {
+    await s.trading();
+    const good = await s.submit(trader({ code: "\n// 2\n" }));
+    await s.until(() => s.front.find("version", good));
+    await s.done(s.approve(good));
+    // Each start is counted: the first version's, this one's, and then the one after the crash.
+    await s.until(() => s.trader.version === good && s.trader.report.starts === 2);
+    await s.crash();
+    const db = new Database(join(s.config.data, "engine.db"));
+    const old = db.query("SELECT data FROM packages WHERE id = 'trader@1'").get() as {
+      data: string;
+    };
+    const p = JSON.parse(old.data) as { files: Record<string, string> };
+    const page = JSON.parse(p.files["ui.json"]!) as { elements: Record<string, object> };
+    Object.assign(page.elements.f!, { visible: { $state: "/own", equals: "holding" } });
+    p.files["ui.json"] = JSON.stringify(page);
+    db.query("UPDATE packages SET data = ? WHERE id = 'trader@1'").run(JSON.stringify(p));
+    db.close();
+    await s.up();
+    await s.until(() => s.trader.state === "running" && s.trader.report.starts === 3);
+    await s.done(s.approve("trader@1", "roll_back"));
+    await s.until(() => s.trader.version === "trader@1" && s.trader.state === "running");
+    // The same page in a new version is refused.
+    const again = await s.submit({ ...trader(), "ui.json": p.files["ui.json"]! });
+    await s.until(() => s.front.find("version", again)?.state === "rejected");
+  },
+);
 
 play("a version changed on the way is not approved", async (s) => {
   await s.up();
@@ -349,7 +380,7 @@ play("a key the venue dropped is noticed when a strategy trips over it", async (
   s.okx.gone.push(READ.key!);
   await s.command("buy");
   await s.until(() => s.front.record("key", s.keys.read!).state === "dead");
-  await s.told("密钥“read” 失效了");
+  await s.told("只读密钥“read” 不能用了");
 });
 
 play("a command says what came of it", async (s) => {
