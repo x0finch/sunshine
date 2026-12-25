@@ -7,7 +7,7 @@ import {
   inRange,
   readPackage,
   type PageSpec,
-  type StrategyManifest,
+  StrategyManifest,
 } from "@sunshine/shared/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import type { Keys } from "./keys.ts";
@@ -65,9 +65,8 @@ export class Versions {
     return p.files;
   }
   manifest(id: string): StrategyManifest {
-    const read = readPackage(this.files(id));
-    if (!read.ok) throw new Error(`${id}: ${read.problems.join("; ")}`);
-    return read.manifest;
+    // The rest was read when it came in: a rule made since must not stop what the owner approved.
+    return StrategyManifest.parse(JSON.parse(this.files(id)["manifest.json"]!));
   }
 
   things(name: string): Version[] {

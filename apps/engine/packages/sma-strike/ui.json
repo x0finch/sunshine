@@ -30,6 +30,7 @@
     },
     "close": {
       "type": "Row",
+      "props": { "justify": "end" },
       "children": ["buy_back"],
       "visible": { "$state": "/own", "eq": "holding" }
     },
