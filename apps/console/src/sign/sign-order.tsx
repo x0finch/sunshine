@@ -192,10 +192,6 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         </>
       }
     >
-      {/* As tall as an order, so that the sheet stands still when the order comes. */}
-      {!o && state === "loading" && (
-        <div role="status" aria-label="正在读取" className="h-[36rem]" />
-      )}
       {o && (
         <>
           <dl className={FACTS}>

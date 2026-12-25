@@ -26,6 +26,49 @@ function useKeyboard(open: boolean) {
   }, [open]);
 }
 
+/** Lets a sheet grow and shrink to what it holds, whatever changed in it. CSS does not animate a height
+ * that follows its content, so the new one is measured before it is painted and led up to. */
+function flows(inner: HTMLElement | null) {
+  if (!inner) return;
+  const sheet = inner.parentElement!;
+  let was = 0;
+  let going: Animation | undefined;
+  const changed = new MutationObserver(() => {
+    const from = going ? sheet.offsetHeight : was;
+    const at = going?.currentTime ?? null;
+    going?.cancel();
+    const to = sheet.offsetHeight;
+    if (going && to === was) {
+      // Something else changed, such as the seconds left: it goes on as it was.
+      going.play();
+      going.currentTime = at;
+      return;
+    }
+    going = undefined;
+    was = to;
+    if (!from || from === to || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const it = sheet.animate([{ height: `${from}px` }, { height: `${to}px` }], {
+      duration: 400,
+      easing: getComputedStyle(sheet).getPropertyValue("--sheet-spring"),
+    });
+    going = it;
+    it.onfinish = () => {
+      if (going === it) going = undefined;
+    };
+  });
+  changed.observe(inner, { childList: true, characterData: true, subtree: true });
+  // What is no change of the content, such as the keyboard, is followed at once.
+  const sized = new ResizeObserver(() => {
+    if (!going) was = sheet.offsetHeight;
+  });
+  sized.observe(sheet);
+  return () => {
+    changed.disconnect();
+    sized.disconnect();
+    going?.cancel();
+  };
+}
+
 /** Set where a page has already let go of a sheet that is still on its way down. */
 const Leaving = createContext<(() => void) | null>(null);
 /** Keeps a sheet that a page shows or leaves out, until it has gone down. */
@@ -70,7 +113,7 @@ export function Sheet(p: Sheet) {
         <Drawer.Viewport>
           <Drawer.Popup data-glass-host="" className={cn("sheet", floats)}>
             <Pane />
-            <div className="relative flex min-h-0 flex-col">
+            <div ref={flows} className="relative flex min-h-0 grow flex-col">
               {it.onClose && (
                 <i
                   aria-hidden
@@ -91,7 +134,7 @@ export function Sheet(p: Sheet) {
                   {it.children}
                 </div>
               )}
-              <div className="flex flex-col gap-2.5 px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom)-0.5rem)] empty:p-0 empty:pb-[max(1.5rem,env(safe-area-inset-bottom)-0.5rem)]">
+              <div className="mt-auto flex flex-col gap-2.5 px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom)-0.5rem)] empty:p-0 empty:pb-[max(1.5rem,env(safe-area-inset-bottom)-0.5rem)]">
                 {it.foot}
               </div>
             </div>
