@@ -65,6 +65,12 @@ export const titleOf = (s: OrderSummary): string =>
 export const priceOf = (s: OrderSummary): string =>
   `每 ${s.product.coin} ${s.side === "buy" ? "不高于" : "不低于"} ${grouped(s.price)} ${s.priceCoin}`;
 
+/** What is done and how much, and beneath it with what: for the page where it is signed. */
+export const headOf = (s: OrderSummary): { does: string; what: string[] } => ({
+  does: `${SIDE[s.side]} ${sizeOf(s)}`,
+  what: [nameOf(s.product).join("，"), ...endOf(s.product)],
+});
+
 /** The same as short lines, for a message. */
 export const linesOf = (s: OrderSummary): string[] => [
   `${SIDE[s.side]} ${nameOf(s.product).join("，")}`,

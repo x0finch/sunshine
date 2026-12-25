@@ -13,7 +13,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
-import { open as unlock, timed, touch } from "./vault";
+import { open as unlock, timed, touch, whyUnsigned } from "./vault";
 
 /** Uses a trade key for one signed question that trades nothing: the exchange stops one that is
  * bound to no IP and lies unused. */
@@ -57,7 +57,8 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
     } catch (e) {
       move("SIGN_FAILED");
-      return void toast.error(e instanceof ApiError ? e.message : "没有通过验证，什么都没发送");
+      const [title, description] = whyUnsigned(e, "密钥没有用上");
+      return void toast.error(title, { description });
     }
     move("SIGNED");
     try {

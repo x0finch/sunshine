@@ -1,7 +1,13 @@
 // Who uses it: the owner with a browser and a passkey, a viewer, an agent over MCP.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { chromium, type Browser, type BrowserContextOptions, type Page } from "playwright";
+import {
+  chromium,
+  type Browser,
+  type BrowserContextOptions,
+  type CDPSession,
+  type Page,
+} from "playwright";
 import { CONSOLE, KEYS, type Stack } from "./stack.ts";
 
 export const PHONE: BrowserContextOptions = {
@@ -30,15 +36,18 @@ export class Person {
   readonly page: Page;
   /** What the browser complained about; a drill ends with none it did not expect. */
   readonly errors: string[] = [];
-  private constructor(page: Page) {
+  /** Kept for good: when one of its kind is let go, the page loses its passkey. */
+  private readonly cdp: CDPSession;
+  private constructor(page: Page, cdp: CDPSession) {
     this.page = page;
+    this.cdp = cdp;
   }
   static async open(browser: Browser, how: BrowserContextOptions): Promise<Person> {
     const page = await (await browser.newContext({ ...how, locale: "zh-CN" })).newPage();
-    const p = new Person(page);
+    const cdp = await page.context().newCDPSession(page);
+    const p = new Person(page, cdp);
     page.on("pageerror", (e) => p.errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && p.errors.push(m.text()));
-    const cdp = await page.context().newCDPSession(page);
     await cdp.send("WebAuthn.enable");
     const options = {
       protocol: "ctap2",
@@ -184,9 +193,27 @@ export class Person {
     await this.gone();
     await this.sees(name);
   }
+  /** Slides a finger over what signs, all the way or a share of it, and lets go. */
+  async slide(share = 1): Promise<void> {
+    const thumb = this.dialog().getByRole("button", { name: "签名并发送", exact: true });
+    // The sheet has come to rest, and it can be signed.
+    await thumb.click({ trial: true });
+    const at = (await thumb.boundingBox())!;
+    const track = (await thumb.locator("..").boundingBox())!;
+    const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+    const way = (track.width - at.width) * share;
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", moved = 0) =>
+      this.cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x: x + moved, y: y + moved / 20 }],
+      });
+    await touch("touchStart");
+    for (let i = 1; i <= 10; i++) await touch("touchMove", (way * i) / 10);
+    await touch("touchEnd");
+  }
   async sign(id: string): Promise<void> {
     await this.toSign(id);
-    await this.press("签名并发送");
+    await this.slide();
     await this.gone();
   }
 }
