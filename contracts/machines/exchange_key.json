@@ -5,7 +5,7 @@
   "initial": "checking",
   "states": {
     "checking": {
-      "label": "核验中",
+      "label": "检查中",
       "meaning": "The venue is being asked whose key it is and what it may do."
     },
     "usable": {
@@ -17,7 +17,7 @@
       "meaning": "It may not enter the library; the reason was given.",
       "final": true
     },
-    "dead": { "label": "已失效", "meaning": "The venue accepts it no more." },
+    "dead": { "label": "不能用了", "meaning": "The venue accepts it no more." },
     "removed": { "label": "已移除", "meaning": "The administrator removed it.", "final": true }
   },
   "events": {

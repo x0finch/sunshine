@@ -1,5 +1,8 @@
+import { queries } from "@/api";
+import { useAsk } from "@/parts/confirm";
+import type { KeyRecord } from "@sunshine/shared/records";
 import { Input } from "@sunshine/kit/input";
-import { VENUE_IDS, VENUES } from "@sunshine/venues/request";
+import { VENUE_IDS, venueName, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -14,8 +17,8 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Pick } from "@/parts/frame";
-import { Do, Sheet, Why } from "@/parts/sheet";
-import { ROLE, type Role } from "@/words";
+import { Do, Sheet } from "@/parts/sheet";
+import { ROLE, USE_OF, type Role } from "@/words";
 import { lock, NoPrf, timed, touch } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
@@ -34,7 +37,10 @@ export function AddKey(p: {
   const trade = role === "trade";
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
-  const [why, setWhy] = useState("");
+  const [wrong, setWrong] = useState<Record<string, string>>({});
+  const [unnamed, setUnnamed] = useState<KeyRecord | null>(null);
+  const [called, setCalled] = useState("");
+  const ask = useAsk();
   const [state, setState] = useState(() => initial("confirm_dialog"));
   const now = useRef(state);
   const move = (event: string) => {
@@ -47,16 +53,24 @@ export function AddKey(p: {
   const [venue, setVenue] = useState(VENUE_IDS[0]!);
   const { keyFields } = VENUES[venue];
   if (!library.seal_key)
-    return <Sheet open onClose={onClose} title="引擎还没有连接过，不能添加密钥" />;
+    return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
   const save = async () => {
     const key = Object.fromEntries(keyFields.map((f) => [f.name, (values[f.name] ?? "").trim()]));
     if (Object.values(key).some((v) => !v))
-      return setWhy(`${keyFields.map((f) => f.label).join("、")} 都要填`);
+      return setWrong(
+        Object.fromEntries(keyFields.filter((f) => !key[f.name]).map((f) => [f.name, "还没填"])),
+      );
     if (Object.values(key).some((v) => !/^[ -~]+$/.test(v)))
-      return setWhy("密钥只能是英文字母、数字和符号，请重新复制");
+      return setWrong(
+        Object.fromEntries(
+          keyFields
+            .filter((f) => !/^[ -~]+$/.test(key[f.name]!))
+            .map((f) => [f.name, "里面有中文或特殊字符，请重新复制"]),
+        ),
+      );
     if (!me || !move("CONFIRM")) return;
-    setWhy("");
+    setWrong({});
     let envelope: Envelope;
     try {
       const times = timed(await clockAhead());
@@ -82,7 +96,7 @@ export function AddKey(p: {
       };
     } catch (e) {
       move("SIGN_FAILED");
-      return setWhy(
+      return void toast.error(
         e instanceof NoPrf
           ? "这个通行密钥不能用来加密，请用 iCloud 钥匙串（iOS 18.4 以上）或 Google 密码管理工具里的"
           : e instanceof ApiError
@@ -96,20 +110,78 @@ export function AddKey(p: {
       if (r.state === "applied") {
         toast.success(`${ROLE[role]}密钥${name.trim() && `“${name.trim()}”`} 已添加`);
         await client.invalidateQueries();
-        p.onAdded?.(envelope.request.target);
-        return onClose();
+        const { target } = envelope.request;
+        p.onAdded?.(target);
+        const added = client.getQueryData(queries.keys.queryKey)?.keys.find((k) => k.id === target);
+        if (!added || added.account_name) return onClose();
+        return setUnnamed(added);
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
-      setWhy(r.state === "expired" ? "引擎没有回复。先关掉这里看一下结果" : r.answer);
+      const at = r.state !== "expired" && keyFields.find((f) => f.wrong === r.answer);
+      if (at) setWrong({ [at.name]: r.answer });
+      else toast.error(r.state === "expired" ? "引擎没有回复。先关掉这里看一下结果" : r.answer);
     } catch (e) {
       move("RECEIVED");
-      setWhy(e instanceof ApiError ? e.message : "提交时出错了");
+      toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
     if (now.current !== "undelivered") {
       now.current = initial("confirm_dialog");
       setState(now.current);
     }
   };
+
+  if (unnamed) {
+    const usual = `账户@${unnamed.account.slice(-4)}`;
+    const chosen = called.trim() || usual;
+    return (
+      <Sheet
+        open
+        onClose={onClose}
+        title="这个账户叫什么？"
+        foot={
+          <>
+            <Do form="account">保存</Do>
+            <Do second onClick={onClose}>
+              先不起名
+            </Do>
+          </>
+        }
+      >
+        <form
+          id="account"
+          className="flex flex-col gap-3.5 pb-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onClose();
+            ask({
+              title: "给账户起名",
+              button: "保存",
+              wish: {
+                kind: "rename",
+                target: `account:${unnamed.venue}:${unnamed.account}`,
+                name: chosen,
+              },
+              done: called.trim() ? `账户“${chosen}” 已起名` : `${chosen} 已保存`,
+              asked: true,
+            });
+          }}
+        >
+          <p className="text-muted-foreground">
+            {venueName(unnamed.venue)} 只给了编号，尾号 {unnamed.account.slice(-4)}
+            。起个名字，以后好认。
+          </p>
+          <Input
+            className="h-10 text-foreground"
+            maxLength={40}
+            aria-label="账户名字"
+            placeholder={usual}
+            value={called}
+            onChange={(e) => setCalled(e.target.value)}
+          />
+        </form>
+      </Sheet>
+    );
+  }
 
   const field = "flex flex-col gap-1.5 text-[0.8125rem] text-muted-foreground";
   return (
@@ -119,7 +191,6 @@ export function AddKey(p: {
       title="添加密钥"
       foot={
         <>
-          {why && <Why>{why}</Why>}
           <Do signs form="key" disabled={state !== "asking"}>
             {state === "asking" ? "加密保存" : label("confirm_dialog", state)}
           </Do>
@@ -151,24 +222,35 @@ export function AddKey(p: {
             label="用途"
             value={role}
             items={[
-              ["read", `${ROLE.read}，引擎用来查询`],
-              ["trade", `${ROLE.trade}，你签名时用`],
+              ["read", USE_OF.read],
+              ["trade", USE_OF.trade],
             ]}
             set={setRole}
           />
         </div>
         {keyFields.map((f) => (
-          <label key={f.name} className={field}>
-            {f.label}
+          <div key={f.name} className={field}>
+            <label htmlFor={`key-${f.name}`}>{f.label}</label>
             <Input
+              id={`key-${f.name}`}
               className="h-10 text-foreground"
+              aria-invalid={!!wrong[f.name]}
+              aria-describedby={`why-${f.name}`}
               type="password"
               autoComplete="off"
               spellCheck={false}
               value={values[f.name] ?? ""}
-              onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+              onChange={(e) => {
+                setValues((v) => ({ ...v, [f.name]: e.target.value }));
+                setWrong(({ [f.name]: _, ...rest }) => rest);
+              }}
             />
-          </label>
+            {wrong[f.name] && (
+              <p role="alert" id={`why-${f.name}`} className="text-destructive">
+                {wrong[f.name]}
+              </p>
+            )}
+          </div>
         ))}
         <label className={field}>
           名字

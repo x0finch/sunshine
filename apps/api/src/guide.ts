@@ -1,9 +1,21 @@
-import { COMPONENTS, PLATFORM_COMMANDS } from "@sunshine/shared/package";
+import { COMPONENTS, HOLDS_CHILDREN, PLATFORM_COMMANDS } from "@sunshine/shared/package";
 import { VENUES } from "@sunshine/venues/request";
+import { z } from "zod";
 import { example } from "./example.ts";
 
 const files = Object.entries(example)
   .map(([name, text]) => `--- ${name}\n${text}`)
+  .join("\n");
+
+const components = Object.entries(COMPONENTS)
+  .map(([name, shape]) => {
+    const { properties = {}, required = [] } = z.toJSONSchema(shape);
+    const props = Object.entries(properties).map(([prop, p]) => {
+      const values = typeof p === "object" && p.enum ? ` (${p.enum.join(" | ")})` : "";
+      return `${prop}${required.includes(prop) ? "" : "?"}${values}`;
+    });
+    return `  ${name} {${props.join(", ")}}: ${shape.description}`;
+  })
   .join("\n");
 
 export const GUIDE = `# Writing a package for Sunshine
@@ -77,10 +89,11 @@ version continues in. Without it the owner cannot switch while the strategy is i
 
 ui.json is a json-render page: {"root": id, "elements": {id: {"type", "props", "children"}}}.
 A value may be {"$state": "/report/name"}, "/params/name", "/own" or "/opens"; \`visible\` takes a
-condition on them. There are no colours and no code. Components and their props:
-${Object.entries(COMPONENTS)
-  .map(([name, shape]) => `  ${name}: ${Object.keys(shape.shape).join(", ") || "children only"}`)
-  .join("\n")}
+condition on them: {"$state": "/report/name"} for a text that is not empty, a number but 0 or a true (a list always counts), with "eq", "neq", "gt",
+"gte", "lt" or "lte" to compare and "not": true to turn it round; a list of them, or {"$and": [...]},
+for all, {"$or": [...]} for any. Show nothing rather than a word for nothing. There are no colours and
+no code. ${[...HOLDS_CHILDREN].join(", ")} take children, no other does. Components and their props:
+${components}
 Funds is the one component the platform reads too: {"metric": "funds", "coin": "BTC"} says which
 metric is all the strategy has now, and in which coin. A strategy that trades has exactly one, at
 the top, and calls ctx.metric("funds", ...) at every tick; the overview, the lists and the charts
@@ -88,8 +101,6 @@ show that figure, and the platform works out what a day changed. What it has is 
 it (a parameter), what it made, and what its positions are worth now less what they cost. Say
 nothing while a price is missing. Count, report and name amounts in that one coin, never in
 dollars; when the coin changes, give the metric another name. Do not draw it a second time.
-Metric's tone "sign" colours a gain or a loss. CandleChart data is [[time, open, high, low, close], ...],
-oldest first. Heatmap data is [[xIndex, yIndex, value], ...]. Table rows are lists of cells.
 Commands every strategy has: ${Object.keys(PLATFORM_COMMANDS).join(", ")}.
 
 ## Before you submit

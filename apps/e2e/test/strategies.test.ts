@@ -4,7 +4,11 @@ import { example } from "../src/people.ts";
 
 const d = drill(async (d) => {
   await d.trading();
-  await d.agent.submit(example("vol-watch", fast(2)), "监控 BTC 期权波动率");
+  const files = example("vol-watch", fast(2));
+  const page = JSON.parse(files["ui.json"]!);
+  page.elements.actions.children = ["buttons"];
+  page.elements.buttons = { type: "Row", props: { justify: "end" }, children: ["check"] };
+  await d.agent.submit({ ...files, "ui.json": JSON.stringify(page) }, "监控 BTC 期权波动率");
   await d.owner.approve("vol-watch@1");
   await d.owner.sign(await d.next());
   await d.owner.status("已成交");
@@ -15,8 +19,14 @@ it("the strategy's page shows its figures and its commands work", async () => {
   await d.owner.sees("BTC 平值波动率");
   await d.owner.page.getByRole("img", { name: "BTC 隐含波动率" }).waitFor();
   await d.shot(d.owner, "phone-watch");
+  // A row of buttons stands where the strategy says, and at the left when it says nothing.
+  const box = async (name: string) =>
+    (await d.owner.page.getByRole("button", { name }).boundingBox())!;
+  const check = await box("马上检查");
+  expect(Math.round(d.owner.page.viewportSize()!.width - check.x - check.width)).toBe(20);
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
+  expect(Math.round((await box("立即平仓")).x)).toBe(20);
   await d.owner.chosen("暂停开仓", "确定");
   await d.owner.sees("暂停中");
   await d.shot(d.owner, "phone-strategy");
@@ -44,6 +54,8 @@ it("a setting changes with one signature on what it was and what it will be, or 
   const before = await params();
   const sheet = d.owner.page.getByRole("dialog");
   const shown = d.owner.page.getByRole("button", { name: /^一次最多花：/ });
+  const close = d.owner.page.getByRole("button", { name: "立即平仓" });
+  await close.evaluate((e) => e.setAttribute("data-same", ""));
 
   await d.owner.pick("一次最多花", "0.002 BTC");
   await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
@@ -61,6 +73,8 @@ it("a setting changes with one signature on what it was and what it will be, or 
   await d.owner.sees("参数已修改");
   await expect.poll(() => shown.textContent()).toBe("0.002 BTC");
   expect(await params()).toEqual({ ...before, budget: 0.002 });
+  // New figures go into the page that is there; it is not built again under a finger.
+  expect(await close.getAttribute("data-same")).toBe("");
   await d.owner.menu("历史版本");
   await d.owner.sees("一次最多花 改成 0.002 BTC");
 });

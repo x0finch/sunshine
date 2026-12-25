@@ -115,14 +115,18 @@ play("closing by hand survives a restart and is sent once", async (s) => {
   s.okx.spot = 101_000;
   await begin(s, "05:01", 50);
   await s.until(() => own(s).own === "holding");
+  expect(own(s).report.planned).toBe("no");
   await s.done(s.ask("command", ID, { name: "close_now", value: null }));
   const o = await s.order("waiting");
+  await s.until(() => own(s).report.planned === "yes");
+  expect(own(s).report.closing).toBe("你点了“立即平仓”");
   await s.crash();
   await s.up();
   await s.done(s.sign(o));
   await s.order("filled");
   s.shift += 120;
   await s.until(() => own(s).own === "watching");
+  await s.until(() => own(s).report.planned === "no");
   expect(s.okx.sent).toHaveLength(1);
 });
 
