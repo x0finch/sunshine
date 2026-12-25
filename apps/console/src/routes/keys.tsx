@@ -2,6 +2,7 @@ import { Input } from "@sunshine/kit/input";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
+import { venueName } from "@sunshine/venues/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -46,7 +47,6 @@ function Keys() {
   const [open, setOpen] = useState<string | null>(null);
   const [naming, setNaming] = useState<{ target: string; name: string } | null>(null);
   if (!data) return <Loading title="密钥" back="/settings" />;
-  const venue = (id: string) => data.venues.find((v) => v.id === id)?.name ?? id;
   const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
@@ -68,7 +68,7 @@ function Keys() {
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${venue(first!.venue)} ${accountOf(first!)}`;
+        const title = `${venueName(first!.venue)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label

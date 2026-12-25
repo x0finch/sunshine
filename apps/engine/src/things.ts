@@ -5,7 +5,7 @@ import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 export type Role = "trade" | "read";
-/** An order as a strategy writes it: only its venue's package knows what is in it. */
+/** An order as a strategy writes it: the venue it is for says what is in it. */
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
   id: string;
@@ -19,8 +19,6 @@ export interface OrderData {
   id: string;
   strategy: string;
   version: string;
-  /** The version of the venue's package that wrote the request, which also reads its answers. */
-  venue: string;
   reader: string | null;
   kind: "open" | "close";
   order: Order;
@@ -62,7 +60,6 @@ export interface RunData {
 
 export interface VersionData {
   package: string;
-  type: "strategy" | "venue";
   result: number | null;
   fault: string;
 }

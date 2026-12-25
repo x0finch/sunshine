@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@sunshine/venues": "workspace:*",
     "canonicalize": "catalog:",
     "zod": "catalog:"
   },

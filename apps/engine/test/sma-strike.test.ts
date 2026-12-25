@@ -43,7 +43,7 @@ play("a strike that is crossed is bought back, then the other side is sold", asy
   s.shift += 30;
   const open = await s.order("waiting");
   // The half coin it has, in contracts of 0.01, at the average and nearest to two weeks out.
-  expect(open).toMatchObject({ kind: "open", shown: { loss: "0.5 BTC" } });
+  expect(open).toMatchObject({ kind: "open", why: expect.stringContaining("到期价高于") });
   expect(body(open)).toMatchObject({
     instId: `BTC-USD-${inDays(13)}-100000-C`,
     side: "sell",

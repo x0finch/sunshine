@@ -1,0 +1,286 @@
+// OKX: options, perpetual swaps, futures and spot, each order filled at once or canceled.
+//
+// An order is {instrument, side, size, price}: contracts, or for spot the coin; the price is of one
+// coin. It may say margin ("cross" unless "isolated") and fill ("partial" unless "all"). Nothing is
+// rounded: what does not fit is refused.
+import { Decimal, plain } from "../number.ts";
+import { Refused } from "../refused.ts";
+import type { Intent, OrderRequest, PreTradeData, VenueTrading } from "../types.ts";
+import { ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
+
+type Row = Record<string, any>;
+interface Answer {
+  code?: string;
+  msg?: string;
+  data?: Row[];
+}
+/** The order as it stands in the request that is signed. */
+interface Body {
+  instId: string;
+  tdMode: "cash" | "cross" | "isolated";
+  clOrdId: string;
+  side: "buy" | "sell";
+  ordType: "ioc" | "fok";
+  px: string;
+  sz: string;
+  posSide?: "long" | "short";
+  reduceOnly?: true;
+}
+
+const TYPES = { option: "OPTION", future: "FUTURES", swap: "SWAP", spot: "SPOT" };
+// acctLv: how the account is run.
+const SPOT_MODE = "1";
+const FUTURES_MODE = "2";
+const MULTI_CURRENCY = "3";
+// "The service did not finish": the order may or may not exist.
+const NOT_FINISHED = ["50001", "50004", "50005", "50013", "50026"];
+const EXPIRED = "50102";
+const NO_SUCH_ORDER = "51603";
+// What OKX answers for a key that can never be used here.
+const DEAD: Record<string, string> = {
+  "50007": "OKX 冻结了这个账户",
+  "50008": "OKX 说这个账户不存在",
+  "50100": "OKX 冻结了这把密钥",
+  "50101": "这把密钥不是实盘的",
+  "50105": "OKX 说密钥的口令不对",
+  "50110": "密钥绑定的 IP 不是引擎的出口 IP",
+  "50111": "OKX 不认识这把密钥",
+  "50113": "OKX 说密钥的 Secret 不对",
+  "50119": "OKX 说这把密钥不存在",
+  "50120": "OKX 说这把密钥没有读取权限",
+};
+// What a person has to know of the refusals met most; the rest are shown in OKX's own words.
+const REFUSED: Record<string, string> = {
+  "50011": "请求太频繁",
+  "51008": "余额不足",
+  "51010": "账户模式不支持这种订单",
+  "51020": "数量低于最小下单量",
+};
+
+function first(answer: unknown): [code: string, row: Row] {
+  const { code, data } = (answer ?? {}) as Answer;
+  return [String(code ?? ""), (Array.isArray(data) && data[0]) || {}];
+}
+const bodyOf = (request: OrderRequest): Body => JSON.parse(request.body) as Body;
+
+function number(order: Row, name: string): Decimal {
+  let value: Decimal;
+  try {
+    value = new Decimal(order[name]);
+  } catch {
+    throw new Refused(`${name} 不是数字`);
+  }
+  if (!value.isFinite() || value.lte(0)) throw new Refused(`${name} 要大于 0`);
+  return value;
+}
+
+/** The order as a strategy wrote it; what is wrong with it is said to the strategy. */
+function read({ kind, order }: Intent) {
+  if ("legs" in order) throw new Refused("OKX 不能把几条腿当一张单成交，一次只能提一条");
+  const { instrument, side, size, price, margin, fill, ...more } = order;
+  if ([instrument, side, size, price].includes(undefined) || Object.keys(more).length)
+    throw new Refused("订单要有 instrument、side、size、price，另外只能写 margin 和 fill");
+  if (margin !== undefined && margin !== "cross" && margin !== "isolated")
+    throw new Refused("margin 只能是 cross 或 isolated");
+  if (fill !== undefined && fill !== "partial" && fill !== "all")
+    throw new Refused("fill 只能是 partial 或 all");
+  const found = typeof instrument === "string" ? readInstrument(instrument) : null;
+  if (found === null)
+    throw new Refused(
+      "看不懂这个产品。支持期权、永续、交割和现货，比如 BTC-USD-270108-100000-C、BTC-USDT-SWAP、BTC-USD-270326、BTC-USDT",
+    );
+  if (side !== "buy" && side !== "sell") throw new Refused("side 只能是 buy 或 sell");
+  if (found.product.kind === "spot" && (kind === "open") !== (side === "buy"))
+    throw new Refused("现货只能买入开仓、卖出平仓");
+  if (found.product.kind === "spot" && margin !== undefined) throw new Refused("现货不能选 margin");
+  if (found.product.kind === "option" && margin === "isolated" && kind === "open" && side === "buy")
+    throw new Refused("OKX 的逐仓不能买入期权");
+  const amounts = { size: number(order, "size"), price: number(order, "price") };
+  return { instrument: instrument as string, side, margin, fill, ...found, ...amounts } as const;
+}
+
+/** The instrument by OKX's own definition, once the order fits it. */
+function fitting(intent: Intent, data: PreTradeData): Row {
+  const { instrument, product, size, price } = read(intent);
+  const [code, row] = first(data.instrument);
+  if (code !== "0" || row.instId !== instrument) throw new Refused(`OKX 没有 ${instrument}`);
+  if (row.instType !== TYPES[product.kind])
+    throw new Refused(`OKX 说 ${instrument} 是 ${row.instType}，和名字对不上`);
+  if (product.kind !== "spot" && row.settleCcy !== product.settles)
+    throw new Refused(`OKX 说 ${instrument} 用 ${row.settleCcy} 结算，和名字对不上`);
+  if (row.state !== "live") throw new Refused(`${instrument} 现在不能交易`);
+  if (size.lt(row.minSz) || !size.mod(row.lotSz).isZero())
+    throw new Refused(`数量要是 ${row.lotSz} 的倍数，至少 ${row.minSz}`);
+  // OKX rounds a price that is off the tick; then it would trade at another than was signed.
+  if (!price.mod(row.tickSz).isZero()) throw new Refused(`价格要是 ${row.tickSz} 的倍数`);
+  return row;
+}
+
+/** What the account's settings ask for: whether on margin, and how the position is named. */
+function settings(
+  intent: Intent,
+  data: PreTradeData,
+): Pick<Body, "tdMode" | "posSide" | "reduceOnly"> {
+  const { product, side, margin } = read(intent);
+  const tdMode = margin ?? "cross";
+  const [code, row] = first(data.account);
+  const mode = String(row.acctLv ?? "");
+  if (code !== "0" || !mode) throw new Refused("OKX 没有说明账户的设置");
+  if (product.kind === "spot")
+    return { tdMode: [SPOT_MODE, FUTURES_MODE].includes(mode) ? "cash" : "cross" };
+  if (product.kind === "option") {
+    if (row.opAuth === "0") throw new Refused("这个 OKX 账户还没有开通期权交易");
+    if (mode !== SPOT_MODE) return { tdMode };
+    if (margin !== undefined) throw new Refused("这个 OKX 账户是现货模式，不能选 margin");
+    return { tdMode: "cash" };
+  }
+  if (mode === SPOT_MODE) throw new Refused("这个 OKX 账户是现货模式，不能交易合约");
+  if (row.posMode === "long_short_mode")
+    return {
+      tdMode,
+      posSide: (intent.kind === "open") === (side === "buy") ? "long" : "short",
+    };
+  // OKX takes reduceOnly in these modes only; elsewhere the position is checked before sending.
+  const reduces = intent.kind === "close" && [FUTURES_MODE, MULTI_CURRENCY].includes(mode);
+  return { tdMode, ...(reduces && { reduceOnly: true }) };
+}
+
+export const okx: VenueTrading = {
+  buildPreTradeQueries(intent) {
+    const { instrument, product } = read(intent);
+    const family = instrument.split("-").slice(0, 2).join("-");
+    const query = {
+      ...{ instType: TYPES[product.kind], instId: instrument },
+      ...(product.kind !== "spot" && { instFamily: family }),
+    };
+    return {
+      instrument: { path: "/api/v5/public/instruments", query },
+      account: { path: "/api/v5/account/config", query: {} },
+    };
+  },
+
+  buildOrderRequest(intent, orderId, data) {
+    const { instrument, side, size, price, fill } = read(intent);
+    fitting(intent, data);
+    const { tdMode, ...more } = settings(intent, data);
+    const body: Body = {
+      ...{ instId: instrument, tdMode, clOrdId: orderId, side },
+      ordType: fill === "all" ? "fok" : "ioc",
+      ...{ px: plain(price), sz: plain(size), ...more },
+    };
+    return { method: "POST", url: ORDER_URL, body: JSON.stringify(body) };
+  },
+
+  estimateOrder(request, data) {
+    const { instId, side, px, sz } = bodyOf(request);
+    const { product, priceCoin } = readInstrument(instId)!;
+    const [, row] = first(data.instrument);
+    const total = (coins: Decimal): [string, string] => [
+      "合计",
+      `${side === "buy" ? "不超过" : "不少于"} ${plain(coins.mul(px))} ${priceCoin}，不含手续费`,
+    ];
+    if (product.kind === "spot") return [total(new Decimal(sz))];
+    const worth = new Decimal(sz).mul(row.ctVal).mul(row.ctMult);
+    if (row.ctValCcy === product.coin)
+      return [["折合", `${plain(worth)} ${product.coin}`], total(worth)];
+    // A contract of so many dollars: how much coin that is goes by the price.
+    const coins = plain(worth.div(px).toSignificantDigits(6));
+    return [
+      [
+        "折合",
+        `${plain(worth)} ${row.ctValCcy}，按这个价格约 ${coins} ${product.coin}，不含手续费`,
+      ],
+    ];
+  },
+
+  parseSubmitResult(answer) {
+    const [code, row] = first(answer);
+    const inner = String(row.sCode ?? "");
+    if (code === "0" && inner === "0") return { kind: "accepted" };
+    const said = inner === "" || inner === "0" ? code : inner;
+    const words = row.sMsg || (answer as Answer | null)?.msg || "";
+    const reason = Object.hasOwn(REFUSED, said)
+      ? `${REFUSED[said]}（OKX ${said}）`
+      : said && `OKX ${said} ${words}`.trim();
+    if (said === EXPIRED) return { kind: "expired", reason };
+    if (said === "" || said === "0" || NOT_FINISHED.includes(said))
+      return { kind: "unknown", reason };
+    return { kind: "refused", reason };
+  },
+
+  buildOrderStatusQuery(request) {
+    const { instId, clOrdId } = bodyOf(request);
+    return { path: ORDER_PATH, query: { instId, clOrdId } };
+  },
+
+  parseOrderStatus(answer) {
+    const [code, row] = first(answer);
+    if (code === NO_SUCH_ORDER) return { kind: "notFound" };
+    if (code !== "0" || !row.state) return { kind: "unknown" };
+    const ended = ["canceled", "mmp_canceled"].includes(row.state);
+    const filled = new Decimal(row.accFillSz || 0);
+    if ((ended || row.state === "filled") && filled.gt(0))
+      return {
+        kind: "filled",
+        price: plain(new Decimal(row.avgPx || 0)),
+        size: plain(filled),
+      };
+    return { kind: ended ? "canceled" : "live" };
+  },
+
+  calculatePositionChange(request) {
+    const { side, sz } = bodyOf(request);
+    return new Decimal(sz).mul(side === "buy" ? 1 : -1);
+  },
+
+  buildPositionQuery(request) {
+    const { instId } = bodyOf(request);
+    const { product } = readInstrument(instId)!;
+    return product.kind === "spot"
+      ? { path: "/api/v5/account/balance", query: { ccy: product.coin } }
+      : { path: "/api/v5/account/positions", query: { instId } };
+  },
+
+  parsePosition(request, answer) {
+    const { instId, tdMode, posSide } = bodyOf(request);
+    const { product } = readInstrument(instId)!;
+    const [code, row] = first(answer);
+    if (code !== "0") return null;
+    if (product.kind === "spot") {
+      if (!Array.isArray(row.details)) return null;
+      const coin = (row.details as Row[]).find((d) => d.ccy === product.coin);
+      return new Decimal(coin?.availBal || 0);
+    }
+    // Held isolated and held cross are two positions; an order closes only its own kind.
+    const isolated = tdMode === "isolated";
+    const sizes = (answer as Answer)
+      .data!.filter((r) => r.instId === instId && (!posSide || r.posSide === posSide))
+      .filter((r) => (r.mgnMode === "isolated") === isolated)
+      .map((r) => {
+        const size = new Decimal(r.pos || 0);
+        return r.posSide === "short" ? size.abs().neg() : size;
+      });
+    return Decimal.sum(0, ...sizes);
+  },
+
+  parseKeyInfo(answer) {
+    const [code, row] = first(answer);
+    if (Object.hasOwn(DEAD, code)) return { kind: "refused", reason: DEAD[code]! };
+    // A clock that is off, too many requests, OKX being busy: that says nothing of the key.
+    if (code !== "0" || !row.uid) return { kind: "unknown", reason: code };
+    const words: Record<string, string> = { read_only: "read" };
+    const given = String(row.perm ?? "")
+      .split(",")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return {
+      kind: "known",
+      account: String(row.uid),
+      main: row.uid === row.mainUid,
+      // A permission not known here counts, so a key that may do more is seen as such.
+      can: [...new Set(["read", ...given.map((p) => words[p] ?? p)])].sort(),
+      bound: Boolean(String(row.ip ?? "").trim()),
+      label: String(row.label ?? ""),
+    };
+  },
+};

@@ -37,10 +37,8 @@ const NEEDS: [RegExp, string[]][] = [
 
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],
-  [
-    /^apps\/engine\/src\/(orders|venue|number)\.ts$|^apps\/engine\/packages\/okx\//,
-    ["orders", "keys"],
-  ],
+  [/^apps\/engine\/src\/(orders|venue)\.ts$/, ["orders", "keys"]],
+  [/^packages\/venues\/src\//, ["orders", "keys"]],
   [/^apps\/engine\/src\/keys\.ts$/, ["keys", "orders"]],
   [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
   [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, ["strategies", "orders"]],

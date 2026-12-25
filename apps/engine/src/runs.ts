@@ -23,7 +23,7 @@ import {
   Tasks,
   unless,
 } from "./util.ts";
-import type { GetVenue } from "./venue.ts";
+import type { Venues } from "./venue.ts";
 import type { Versions } from "./versions.ts";
 
 const log = logger("engine.runs");
@@ -56,7 +56,7 @@ export class Runs {
   readonly #orders: Orders;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #venue: GetVenue;
+  readonly #venues: Venues;
   readonly #tasks = new Tasks("engine.runs");
   readonly #live = new Map<string, Live>();
   /** Rings when a command came to something. */
@@ -69,7 +69,7 @@ export class Runs {
     orders: Orders,
     notices: Notices,
     keys: Keys,
-    venue: GetVenue,
+    venues: Venues,
   ) {
     this.#store = store;
     this.#config = config;
@@ -77,7 +77,7 @@ export class Runs {
     this.#orders = orders;
     this.#notices = notices;
     this.#keys = keys;
-    this.#venue = venue;
+    this.#venues = venues;
   }
 
   #get(id: string): Run | null {
@@ -220,7 +220,7 @@ export class Runs {
     let event = "EXITED";
     try {
       const { manifest, version } = this.#the(id).data;
-      const starting = Box.start("strategy", this.#versions.files(version), this.#config);
+      const starting = Box.start(this.#versions.files(version), this.#config);
       // Told to end while it starts, it is still to be stopped once it is there.
       starting.then(
         (box) => (signal.aborted || this.#tasks.signal.aborted ? box.stop() : undefined),
@@ -392,12 +392,12 @@ export class Runs {
     const read = async (path: unknown, query: unknown): Promise<unknown> => {
       if (typeof path !== "string" || !object(query))
         throw new Refused("ctx.read takes a path and an object of its query");
-      const venue = await this.#venue(manifest.venue);
+      const venue = this.#venues[manifest.venue];
       const own = venue.isPrivate(path);
       // The platform's own key for it to look orders up with is not the strategy's to use.
       if (own && !reads(manifest))
         throw new Refused(`它没有声明要看账户（manifest 的 keys 里没有 read），不能读 ${path}`);
-      return venue.read(path, query, own ? await this.#keys.readKey(keys.read) : null);
+      return venue.fetchQuery({ path, query }, own ? await this.#keys.readKey(keys.read) : null);
     };
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
       try {

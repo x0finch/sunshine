@@ -14,3 +14,4 @@
 /apps/api/migrations/            @x0finch
 /contracts/                      @x0finch
 /packages/shared/                @x0finch
+/packages/venues/                @x0finch

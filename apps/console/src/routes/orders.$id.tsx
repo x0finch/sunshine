@@ -1,5 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
+import { venueName, summaryOf, titleOfOrder } from "@sunshine/venues/request";
 import { label } from "@sunshine/shared/machine";
+import { priceOf } from "@sunshine/venues/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Activity, X } from "lucide-react";
@@ -13,6 +15,7 @@ import {
   Facts,
   Failed,
   Item,
+  Label,
   Loading,
   SIGNABLE,
   Step,
@@ -23,7 +26,7 @@ import {
 } from "@/parts/frame";
 import { Sheets } from "@/parts/sheet";
 import { SignOrder } from "@/sign/sign-order";
-import { isStopped, left, orderNow, story } from "@/words";
+import { isStopped, left, orderNow, story, UNCHECKED } from "@/words";
 
 export const Route = createFileRoute("/orders/$id")({
   // A message leads here with the question already asked.
@@ -45,7 +48,7 @@ function Order() {
   if (!data || !me) return <Loading title={`#${id}`} back="/orders" />;
   const { order: o, steps, signed } = data;
   const { shown } = o;
-  const venue = board?.venues.find((v) => v.name === shown.venue);
+  const summary = summaryOf(shown);
   const owner = me.role === "owner";
   const signable = SIGNABLE.includes(o.state);
   const open = signable && !signed;
@@ -73,7 +76,7 @@ function Order() {
       <Thing
         of="order"
         no={`#${o.id}`}
-        title={shown.title}
+        title={titleOfOrder(shown)}
         back="/orders"
         more={
           <>
@@ -102,8 +105,8 @@ function Order() {
             <span className="truncate">{shown.strategy}</span>
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
-          <Chip dim to={venue && `/versions/${encodeURIComponent(venue.id)}`}>
-            {shown.venue}，{shown.account}
+          <Chip dim>
+            {venueName(shown.venue)}，{shown.account}
           </Chip>
           {shown.demo && <Chip warn>模拟盘</Chip>}
         </Chips>
@@ -120,19 +123,13 @@ function Order() {
             )}
           </p>
         )}
+        <Label>{UNCHECKED}</Label>
         <Words>{o.why}</Words>
         <Facts
           list={[
-            shown.legs.length > 1 && [
-              `${shown.legs.length} 条腿`,
-              shown.legs.map((l) => (
-                <span key={l.side + l.name} className="block">
-                  {l.side === "buy" ? "买入" : "卖出"} {l.name} × {l.size}，{l.price}
-                </span>
-              )),
-            ],
-            ["价格", shown.price],
-            ["最大亏损", o.kind === "close" ? "平仓，不增加" : `${shown.loss}，不含手续费`],
+            summary !== null && ["价格", priceOf(summary)],
+            summary !== null && ["方式", summary.terms.join("；")],
+            ...shown.estimate,
             ["持仓", shown.position],
             o.fill !== "" && ["成交", o.fill],
             o.note !== "" && [

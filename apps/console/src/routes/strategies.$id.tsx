@@ -57,7 +57,7 @@ function Strategy() {
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
-  const manifest = data?.manifest?.type === "strategy" ? data.manifest : null;
+  const manifest = data?.manifest ?? null;
   const command = useCallback(
     (name: string) => {
       const c = PLATFORM_COMMANDS[name] ?? manifest!.commands[name]!;
@@ -252,7 +252,7 @@ function Orders({ id, signed }: { id: string; signed: string[] }) {
 
 const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: "text-warning" };
 function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
-  const params = data.manifest?.type === "strategy" ? data.manifest.params : {};
+  const params = data.manifest?.params ?? {};
   const funds = data.strategy?.funds;
   const digits = decimals(funds?.now ?? 0);
   return (

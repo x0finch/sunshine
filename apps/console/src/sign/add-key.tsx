@@ -1,5 +1,5 @@
 import { Input } from "@sunshine/kit/input";
-import { ALGORITHMS } from "@sunshine/shared/algorithms";
+import { VENUE_IDS, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -35,7 +35,6 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
   const client = useQueryClient();
   const [role, setRole] = useState(p.role);
   const trade = role === "trade";
-  const [venueId, setVenue] = useState(library.venues[0]?.id ?? null);
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [why, setWhy] = useState("");
@@ -48,29 +47,15 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     setState(next.state);
     return true;
   };
-  const venue = library.venues.find((v) => v.id === venueId);
-  const algorithm = venue && ALGORITHMS[venue.algorithm];
-  if (!venue || !algorithm || !library.seal_key)
-    return (
-      <Sheet
-        open
-        onClose={onClose}
-        title={
-          !library.seal_key
-            ? "引擎还没有连接过，不能添加密钥"
-            : !venue
-              ? "先批准一个交易所包，才能添加密钥"
-              : "这个版本的页面还不认识这个交易所，请刷新"
-        }
-      />
-    );
+  const [venue, setVenue] = useState(VENUE_IDS[0]!);
+  const { keyFields } = VENUES[venue];
+  if (!library.seal_key)
+    return <Sheet open onClose={onClose} title="引擎还没有连接过，不能添加密钥" />;
 
   const save = async () => {
-    const key = Object.fromEntries(
-      algorithm.fields.map((f) => [f.name, (values[f.name] ?? "").trim()]),
-    );
+    const key = Object.fromEntries(keyFields.map((f) => [f.name, (values[f.name] ?? "").trim()]));
     if (Object.values(key).some((v) => !v))
-      return setWhy(`${algorithm.fields.map((f) => f.label).join("、")} 都要填`);
+      return setWhy(`${keyFields.map((f) => f.label).join("、")} 都要填`);
     if (Object.values(key).some((v) => !/^[ -~]+$/.test(v)))
       return setWhy("密钥只能是英文字母、数字和符号，请重新复制");
     if (!me || !move("CONFIRM")) return;
@@ -84,17 +69,13 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
         target: crypto.randomUUID(),
         name: name.trim(),
         role,
-        venue: venue.id,
+        venue,
         ...times,
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
       const told = trade
-        ? await algorithm.sign(key, request.signed_at, {
-            method: "GET",
-            path: venue.identity,
-            body: "",
-          })
+        ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
         : key;
       envelope = {
         request,
@@ -155,13 +136,13 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
           void save();
         }}
       >
-        {library.venues.length > 1 && (
+        {VENUE_IDS.length > 1 && (
           <div className="flex items-center justify-between">
             交易所
             <Pick
               label="交易所"
-              value={venueId}
-              items={library.venues.map((v) => [v.id, v.name] as const)}
+              value={venue}
+              items={VENUE_IDS.map((id) => [id, VENUES[id].name])}
               set={setVenue}
             />
           </div>
@@ -178,7 +159,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
             set={setRole}
           />
         </div>
-        {algorithm.fields.map((f) => (
+        {keyFields.map((f) => (
           <label key={f.name} className={field}>
             {f.label}
             <Input

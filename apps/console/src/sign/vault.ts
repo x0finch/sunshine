@@ -1,8 +1,8 @@
 // A trade key is stored locked under a secret that only the administrator's passkey gives out.
 // A passkey kept in iCloud Keychain or Google Password Manager gives the same secret on each of
 // the person's devices, so a new phone opens the key and the server that stores it never can.
-import type { VenueKey } from "@sunshine/shared/algorithms";
 import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
+import type { VenueKey } from "@sunshine/venues/request";
 import type { Assertion, Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { startAuthentication } from "@simplewebauthn/browser";

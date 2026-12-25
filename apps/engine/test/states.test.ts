@@ -1,7 +1,7 @@
 // The turns a state seldom takes: each is played as it would come about, and what the owner, the
 // strategy and the venue see of it is what counts.
 import { expect } from "bun:test";
-import { folder, play, trader, type Stage } from "./stage.ts";
+import { play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -72,10 +72,10 @@ play("no answer and a canceled order asks for nothing", async (s) => {
 play("the emergency stop during sending looks up what may have arrived", async (s) => {
   await s.trading();
   const o = await s.buy();
-  const venue = await s.engine.venue("okx");
-  const real = venue.send.bind(venue);
+  const venue = s.engine.venues.okx;
+  const real = venue.submitOrder.bind(venue);
   const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  venue.send = async (...args) => {
+  venue.submitOrder = async (...args) => {
     reached.resolve();
     await go.promise;
     return real(...args);
@@ -239,7 +239,6 @@ play("a request cut off is done once after the restart", async (s) => {
 
 play("a key left half checked by a restart does not stay so", async (s) => {
   await s.up();
-  await s.done(s.approve(await s.submit(folder("okx"))));
   const reached = Promise.withResolvers<void>();
   s.engine.keys.check = never(reached.resolve);
   const adding = s.addKey("read");

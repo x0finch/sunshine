@@ -89,3 +89,8 @@ const ORDER_NOW: Record<string, string> = {
 
 export const orderNow = (state: string, owner: boolean): string =>
   (ORDER_NOW[state] ?? "").replace("你", owner ? "你" : "管理员");
+
+/** Above what the phone cannot read from the request itself. */
+export const ESTIMATED = "引擎算的，仅供参考";
+/** Above what a strategy says of its own order: the risk it names is its word and no figure of ours. */
+export const UNCHECKED = "策略的说明，平台没有核对";

@@ -1,4 +1,4 @@
-// Submitted packages: which version is current, and whether another could take over.
+// Submitted strategies: which version is current, and whether another could take over.
 import { join } from "node:path";
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
@@ -6,7 +6,6 @@ import {
   CODE,
   inRange,
   readPackage,
-  type Manifest,
   type PageSpec,
   type StrategyManifest,
 } from "@sunshine/shared/package";
@@ -21,15 +20,15 @@ type Version = Thing<"package_version">;
 type Params = RunData["params"];
 export const NO_KEYS: Chosen = { trade: null, read: null };
 
-function syntaxFault(files: Record<string, string>, code: string): string {
+function syntaxFault(files: Record<string, string>): string {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dirname, "syntax.ts")], {
-    stdin: Buffer.from(files[code] ?? ""),
+    stdin: Buffer.from(files[CODE] ?? ""),
     env: {},
     timeout: 10_000,
   });
-  if (!r.success) return `${code} 读不懂`;
+  if (!r.success) return `${CODE} 读不懂`;
   const line = r.stdout.toString().trim();
-  return line ? `${code} 第 ${line} 行有语法错误` : "";
+  return line ? `${CODE} 第 ${line} 行有语法错误` : "";
 }
 
 /** The metrics a strategy's page draws, and which of them is its funds, in which coin. */
@@ -51,7 +50,7 @@ export class Versions {
   /** What to do once a strategy's version changed, one came in or went; set by the engine. */
   switched: (strategy: string) => void = () => {};
   submitted: (id: string, what: string, author: string, note: string) => void = () => {};
-  withdrawn: (name: string, type: Manifest["type"]) => void = () => {};
+  withdrawn: (name: string) => void = () => {};
 
   constructor(store: Store, keys: Keys) {
     this.#store = store;
@@ -65,13 +64,10 @@ export class Versions {
     if (p === null) throw new Error(`no version ${id}`);
     return p.files;
   }
-  manifest(id: string): Manifest {
+  manifest(id: string): StrategyManifest {
     const read = readPackage(this.files(id));
     if (!read.ok) throw new Error(`${id}: ${read.problems.join("; ")}`);
     return read.manifest;
-  }
-  #strategy(id: string): StrategyManifest {
-    return this.manifest(id) as StrategyManifest;
   }
 
   things(name: string): Version[] {
@@ -87,8 +83,8 @@ export class Versions {
   /** Why it could never run, or an empty text. */
   fault(t: Version): string {
     if (t.data.fault) return t.data.fault;
-    // Taken before packages were written in TypeScript.
-    return CODE[t.data.type] in this.files(t.id) ? "" : `它没有 ${CODE[t.data.type]}`;
+    // Taken before strategies were written in TypeScript, or a package for an exchange.
+    return CODE in this.files(t.id) ? "" : `它没有 ${CODE}`;
   }
 
   // Taking a submission.
@@ -98,10 +94,7 @@ export class Versions {
     if (hex(await hashOf(p.files)) !== p.hash)
       return log.error(`version ${p.id} does not match its hash; not taken`);
     const read = readPackage(p.files);
-    // Its hash is right, so the frontend took it; then only another age of the platform's rules
-    // refuses it here, and it is shown as what it says it is.
-    const type = read.ok ? read.manifest.type : "venue.ts" in p.files ? "venue" : "strategy";
-    const fault = read.ok ? syntaxFault(p.files, CODE[type]) : "";
+    const fault = read.ok ? syntaxFault(p.files) : "";
     store.tx(() => {
       if (!store.addPackage(p)) return;
       for (const t of this.things(p.package))
@@ -109,7 +102,7 @@ export class Versions {
           store.move(t, "NEWER_SUBMITTED");
           this.report(t);
         }
-      const data = { package: p.package, type, result: null, fault };
+      const data = { package: p.package, result: null, fault };
       const t = store.create("package_version", p.id, data);
       if (read.ok) this.submitted(p.id, `${read.manifest.name} 第 ${p.n} 版`, p.author, p.note);
       else {
@@ -125,7 +118,7 @@ export class Versions {
   /** The own state the strategy would continue in; null when the version cannot say. */
   continues(t: Version): string | null {
     const run = this.#store.get("strategy_run", t.data.package);
-    const m = this.#strategy(t.id);
+    const m = this.manifest(t.id);
     if (run === null) return m.states.initial;
     const { own } = run.data;
     if (Object.hasOwn(m.carries, own)) return m.carries[own]!;
@@ -138,7 +131,7 @@ export class Versions {
     const old = this.#store.get("strategy_run", t.data.package)?.data.params ?? {};
     const values: Params = {};
     const dropped: string[] = [];
-    for (const [name, param] of Object.entries(this.#strategy(t.id).params)) {
+    for (const [name, param] of Object.entries(this.manifest(t.id).params)) {
       const had = Object.hasOwn(old, name);
       const keeps = had && inRange(param, old[name]);
       values[name] = keeps ? old[name]! : param.default;
@@ -151,11 +144,11 @@ export class Versions {
     let blocked = this.fault(t);
     let dropped: string[] = [];
     const choice = t.state === "submitted" || t.state === "retired";
-    if (!blocked && t.data.type === "strategy" && choice) {
+    if (!blocked && choice) {
       if (this.continues(t) === null) {
         const { own_label } = this.#store.the("strategy_run", t.data.package).data;
         blocked = `它没有说明怎么接着“${own_label}”继续，现在不能切换`;
-      } else blocked = this.#noVenue(t);
+      }
       dropped = this.parameters(t).dropped;
     }
     const { result } = t.data;
@@ -167,16 +160,6 @@ export class Versions {
     for (const t of this.#store.all("package_version", "submitted", "retired")) this.report(t);
   }
 
-  #noVenue(t: Version): string {
-    const { venue } = this.#strategy(t.id);
-    const runs = this.things(venue).some((v) => v.state === "current" && !this.fault(v));
-    return runs ? "" : `先批准交易所包 ${venue}`;
-  }
-  /** Whether a strategy can be approved hangs on its venue. */
-  #venuesChanged(): void {
-    for (const t of this.#store.all("package_version", "submitted", "retired"))
-      if (t.data.type === "strategy") this.report(t);
-  }
   reportAll(name: string): void {
     for (const t of this.things(name))
       if (["submitted", "retired", "current"].includes(t.state)) this.report(t);
@@ -198,21 +181,15 @@ export class Versions {
     if (t.state === "current") return "";
     const fault = this.fault(t);
     if (fault) return `${fault}，不能切换`;
-    const { package: name, type } = t.data;
-    const venue = type === "venue";
-    const own = venue ? null : this.continues(t);
-    let chosen = given;
-    if (!venue) {
-      const without = this.#noVenue(t);
-      if (without) return without;
-      chosen ??= store.get("strategy_run", name)?.data.keys ?? NO_KEYS;
-      const why = this.#keys.problem(this.#strategy(id), chosen);
-      if (why) return why;
-    }
+    const name = t.data.package;
+    const own = this.continues(t);
+    const chosen = given ?? store.get("strategy_run", name)?.data.keys ?? NO_KEYS;
+    const problem = this.#keys.problem(this.manifest(id), chosen);
+    if (problem) return problem;
     const before = t.state;
     let runs = false;
     const why = store.tx(() => {
-      const effects = store.move(t, event, { state_maps: venue || own !== null });
+      const effects = store.move(t, event, { state_maps: own !== null });
       if (effects === null)
         return `这个版本现在是“${label("package_version", before)}”，不能这样做`;
       if (effects.includes("tell_owner_missing_state")) {
@@ -221,12 +198,11 @@ export class Versions {
       }
       if (effects.includes("retire_current")) this.#retire(t);
       if (effects.includes("switch_run") && own !== null) {
-        this.#takeOver(t, own, chosen ?? NO_KEYS);
+        this.#takeOver(t, own, chosen);
         runs = true;
       }
       this.reportAll(name);
       this.report(t);
-      if (venue) this.#venuesChanged();
       return "";
     });
     if (runs) this.switched(name);
@@ -238,14 +214,14 @@ export class Versions {
       if (t.id !== by.id && t.state === "current") {
         this.#store.move(t, "OTHER_CURRENT");
         this.report(t);
-        this.withdrawn(t.data.package, t.data.type);
+        this.withdrawn(t.data.package);
       }
   }
 
   #takeOver(t: Version, own: string, chosen: Chosen): void {
     const store = this.#store;
     const id = t.data.package;
-    const manifest = this.#strategy(t.id);
+    const manifest = this.manifest(t.id);
     const changes = {
       version: t.id,
       manifest,

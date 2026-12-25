@@ -7,8 +7,8 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
-import { ALGORITHMS, type VenueKey } from "@sunshine/shared/algorithms";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
+import { VENUES, type VenueKey } from "@sunshine/venues/request";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
@@ -24,7 +24,7 @@ export const RP = "sunshine.test";
 export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
-const OKX = ALGORITHMS["okx-hmac-sha256"]!;
+const OKX = VENUES.okx;
 
 /** A trader that does what its commands say, so a test decides when it proposes. */
 const TRADER = `
@@ -356,8 +356,7 @@ export class Stage {
     const at = iso(this.now());
     const id = crypto.randomUUID();
     const r = this.request("add_key", id, { name, role, venue: "okx", signed_at: at });
-    const asked = { method: "GET", path: "/api/v5/account/config", body: "" };
-    const value = role === "trade" ? await OKX.sign(key, at, asked) : key;
+    const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
     const bound = await keyBinding({ target: id, role, venue: "okx" });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
@@ -377,7 +376,7 @@ export class Stage {
     tamper(shown);
     const at = iso(this.now());
     const content = await hashOf(shown);
-    const sealed = await this.seal(await OKX.sign(key, at, shown.request), content);
+    const sealed = await this.seal(await OKX.signOrder(shown.request, key, at), content);
     const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
     return [r, await this.passkey(r), sealed];
   }
@@ -402,10 +401,9 @@ export class Stage {
       this.keys[role] = id;
     }
   }
-  /** An engine with OKX and its keys. */
+  /** An engine with its keys. */
   async open(): Promise<void> {
     await this.up();
-    await this.done(this.approve(await this.submit(folder("okx"))));
     await this.fillLibrary();
   }
   /** The same with the trader running. */

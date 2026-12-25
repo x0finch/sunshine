@@ -96,17 +96,13 @@ export class Box {
   }
 
   /** Lays the code out, starts it and waits until its module is loaded. */
-  static async start(
-    kind: keyof typeof CODE,
-    files: Record<string, string>,
-    config: Config,
-  ): Promise<Box> {
+  static async start(files: Record<string, string>, config: Config): Promise<Box> {
     const base = join(config.data, "packages");
     mkdirSync(base, { recursive: true });
     const code = mkdtempSync(join(base, "package-"));
     let box: Box | null = null;
     try {
-      writeFileSync(join(code, CODE[kind]), files[CODE[kind]]!);
+      writeFileSync(join(code, CODE), files[CODE]!);
       copyFileSync(join(HERE, "inside.ts"), join(code, "inside.ts"));
       // Where Bun itself will be found.
       writeFileSync(join(code, "bun"), "");
@@ -114,7 +110,7 @@ export class Box {
       readable(code);
       const bun = realpathSync(process.execPath);
       const script = [join(HERE, "confine.sh")];
-      let run = ["/bin/sh", ...script, "open", code, bun, kind];
+      let run = ["/bin/sh", ...script, "open", code, bun];
       if (!config.unconfined) {
         if (process.getuid?.() !== 0)
           throw new Error("the engine must run as root to confine package code");
@@ -122,7 +118,7 @@ export class Box {
         const hide = [...HIDDEN, ENGINE, config.data].filter((p) => existsSync(p));
         run = [
           ...["unshare", "--mount", "--net", "--ipc", "--uts", "--propagation", "private"],
-          ...["/bin/sh", ...script, "confined", code, bun, kind],
+          ...["/bin/sh", ...script, "confined", code, bun],
           ...[String(uids++), String(config.packageBytes)],
           ...[...new Set(hide.map((p) => realpathSync(p)))].sort(),
         ];
@@ -212,7 +208,6 @@ export class Box {
       clock.abort();
       late.catch(() => {});
     }
-    if (typeof said.refused === "string") throw new Refused(said.refused);
     if ("error" in said)
       throw new Failed(String(said.error), typeof said.said === "string" ? said.said : null);
     return said as unknown as Said;

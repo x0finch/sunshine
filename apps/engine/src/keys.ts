@@ -1,8 +1,8 @@
 // The key library. A read-only key is kept as the phone sealed it and opened only to read; a trade
 // key never comes here: the phone proves it with one signed question the engine passes on.
 import { createHash } from "node:crypto";
-import type { VenueKey } from "@sunshine/shared/algorithms";
-import { keysOf, type StrategyManifest, type VenueManifest } from "@sunshine/shared/package";
+import { isVenue, type KeyInfo, type SignedQuery, type VenueKey } from "@sunshine/venues/request";
+import { keysOf, type StrategyManifest } from "@sunshine/shared/package";
 import {
   keyBinding,
   type Keys as Chosen,
@@ -14,7 +14,7 @@ import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
 import type { KeyData, Role, Thing } from "./things.ts";
 import { cut, logger, messageOf, nameOf, NoAnswer } from "./util.ts";
-import type { GetVenue, Venue } from "./venue.ts";
+import type { Venue, Venues } from "./venue.ts";
 
 const log = logger("engine.keys");
 const ROLES: [Role, string][] = [
@@ -24,25 +24,25 @@ const ROLES: [Role, string][] = [
 type Key = Thing<"exchange_key">;
 type AddKey = Extract<OwnerRequest, { kind: "add_key" }>;
 type Found = Partial<KeyData>;
+type Said = Exclude<KeyInfo, { kind: "unknown" }>;
 
 const fingerprint = (id: string): string => createHash("sha256").update(id).digest("hex");
-const text = (v: unknown): string => (typeof v === "string" ? v : "");
 
 export class Keys {
   readonly #store: Store;
   readonly #seal: Seal;
   readonly #notices: Notices;
-  readonly #venue: GetVenue;
+  readonly #venues: Venues;
   /** Why a key cannot go, with those that go too: what still uses it. Set by the engine. */
   used: (id: string, going: Set<string>) => string = () => "";
   /** Tells the strategies on a key that it changed, and gives their names. Set by the engine. */
   changed: (id: string) => string[] = () => [];
 
-  constructor(store: Store, seal: Seal, notices: Notices, venue: GetVenue) {
+  constructor(store: Store, seal: Seal, notices: Notices, venues: Venues) {
     this.#store = store;
     this.#seal = seal;
     this.#notices = notices;
-    this.#venue = venue;
+    this.#venues = venues;
   }
 
   #report(k: Key): void {
@@ -68,11 +68,7 @@ export class Keys {
       if (!why) [why, found] = await this.check(k, r, sealed);
     } catch (e) {
       log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
-      why = "交易所包看不懂这把密钥的回应";
-      if (e instanceof NoAnswer)
-        why = /does not run|no approved version/.test(e.message)
-          ? "交易所包不能用，先换一个版本"
-          : "交易所没有回应，请重新添加";
+      why = e instanceof NoAnswer ? "交易所没有回应，请重新添加" : "看不懂交易所对这把密钥的回答";
     }
     store.tx(() => {
       if (why) store.move(k, "REFUSED", {}, { reason: why, sealed: null });
@@ -83,10 +79,10 @@ export class Keys {
   }
 
   /** Whose key it is, or that the venue refuses it for good. Anything else is no answer. */
-  async #who(venue: Venue, raw: unknown): Promise<Record<string, unknown>> {
-    const said = await venue.askFor("readIdentity", raw);
-    if ("unknown" in said)
-      throw new NoAnswer(`the venue said ${String(said.unknown).slice(0, 80)} of the key`);
+  #who({ trading }: Venue, answer: unknown): Said {
+    const said = trading.parseKeyInfo(answer);
+    if (said.kind === "unknown")
+      throw new NoAnswer(`the venue said ${cut(said.reason, 80)} of the key`);
     return said;
   }
 
@@ -100,30 +96,33 @@ export class Keys {
   /** Why it may not come in, or what the venue says of it. */
   async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<[why: string, found: Found]> {
     const { role } = k.data;
-    const venue = await this.#venue(k.data.venue);
-    let opened: Record<string, string>;
+    if (!isVenue(k.data.venue)) return ["引擎不认识这个交易所", {}];
+    const venue = this.#venues[k.data.venue];
+    const { trading } = venue;
+    let opened: unknown;
     try {
-      opened = (await this.#seal.open(sealed!, await this.#binding(k))) as Record<string, string>;
+      opened = await this.#seal.open(sealed!, await this.#binding(k));
     } catch {
       return ["密钥的内容打不开，请重新添加", {}];
     }
-    const { identity } = venue.manifest as VenueManifest;
-    const { algorithm } = venue;
-    const wanted = role === "read" ? algorithm.fields.map((f) => f.name) : algorithm.headers;
-    const wrong = `${role === "read" ? "密钥" : "签名"}的格式不对，请重新添加`;
-    if (Object.keys(opened).sort().join() !== [...wanted].sort().join()) return [wrong, {}];
-    let id: string, raw: unknown;
+    const query = trading.buildKeyInfoQuery();
+    let id: string, answer: unknown;
     if (role === "read") {
-      id = opened.key!;
-      raw = await venue.read(identity, {}, opened);
+      const key = opened as VenueKey;
+      const wanted = trading.keyFields.map((f) => f.name);
+      if (Object.keys(key).sort().join() !== wanted.sort().join())
+        return ["密钥的格式不对，请重新添加", {}];
+      id = key.key!;
+      answer = await venue.fetchQuery(query, key);
     } else {
-      if (opened[algorithm.stamp] !== r.signed_at) return [wrong, {}];
-      id = opened[algorithm.id]!;
-      raw = await venue.fetch(identity, opened);
+      const signer = trading.readSigner(query, opened, r.signed_at);
+      if (signer === null) return ["签名的格式不对，请重新添加", {}];
+      id = signer;
+      answer = await venue.fetchSigned(opened as SignedQuery);
     }
-    const said = await this.#who(venue, raw);
-    if (said.refused) return [cut(said.refused, 200), {}];
-    const may = new Set(said.can as string[]);
+    const said = this.#who(venue, answer);
+    if (said.kind === "refused") return [said.reason, {}];
+    const may = new Set(said.can);
     if (role === "read" && !(may.size === 1 && may.has("read")))
       return ["这把密钥不只能读，请换一把只读的", {}];
     if (role === "trade") {
@@ -135,15 +134,15 @@ export class Keys {
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
       if (other.data.mark === mark && other.data.role === role)
         return [`密钥库里已经有这把了，叫“${other.data.name}”`, {}];
-    const label = text(said.label).trim().slice(0, 40);
-    const account = String(said.account);
+    const label = said.label.trim().slice(0, 40);
+    const { account } = said;
     return [
       "",
       {
         name: k.data.name || this.#name(label, k),
         account,
-        account_name: this.#accountName(venue.manifest.id, account),
-        main: Boolean(said.main),
+        account_name: this.#accountName(k.data.venue, account),
+        main: said.main,
         label,
         mark,
         sealed: role === "read" ? sealed : null,
@@ -286,18 +285,19 @@ export class Keys {
   /** Asks the venue about the keys the engine can ask with; no answer changes nothing. */
   async recheck(): Promise<void> {
     for (const k of this.#store.all("exchange_key", "usable")) {
-      let said: Record<string, unknown>;
+      let said: Said;
       try {
         const key = await this.readKey(k.id);
         if (key === null) continue;
-        const venue = await this.#venue(k.data.venue);
-        said = await this.#who(venue, await venue.read(venue.manifest.identity, {}, key));
+        if (!isVenue(k.data.venue)) continue;
+        const venue = this.#venues[k.data.venue];
+        said = this.#who(venue, await venue.fetchQuery(venue.trading.buildKeyInfoQuery(), key));
       } catch (e) {
         log.warn(`key ${k.id}: ${nameOf(e)}`);
         continue;
       }
-      if (!said.refused) continue;
-      const why = cut(said.refused, 200);
+      if (said.kind !== "refused") continue;
+      const why = said.reason;
       this.#store.tx(() => {
         if (this.#store.move(k, "VENUE_REFUSED", {}, { reason: why }) === null) return;
         this.#report(k);

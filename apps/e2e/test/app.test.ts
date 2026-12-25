@@ -122,13 +122,6 @@ it("what was decided is kept apart from what waits, orders and code alike", asyn
   expect(await d.owner.page.getByText(/待签名|待审核/).count()).toBe(0);
 });
 
-it("the venue in use is found from an order, with its other versions", async () => {
-  await d.owner.go("/orders/1001");
-  await d.owner.link(/^OKX，/);
-  await d.owner.page.waitForURL(/\/versions\/okx(@|%40)1$/);
-  await d.owner.sees("交易所包");
-});
-
 it("without the server the console says so and recovers by itself", async () => {
   await d.owner.go("/");
   await d.owner.sees("运行中");

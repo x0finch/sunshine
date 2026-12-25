@@ -112,11 +112,10 @@ class Context {
 const trace = (e: unknown): string =>
   (e instanceof Error ? (e.stack ?? String(e)) : String(e)).split("\n").slice(0, 10).join("\n");
 
-const kind = process.argv[2]!;
 let target: Json;
 try {
-  const loaded = (await import(`${process.cwd()}/${kind}.ts`)) as Json;
-  target = kind === "strategy" ? (new loaded.Strategy() as Json) : loaded;
+  const loaded = (await import(`${process.cwd()}/strategy.ts`)) as Json;
+  target = new loaded.Strategy() as Json;
   say({ ready: true });
 } catch (e) {
   say({ error: trace(e) });
@@ -124,17 +123,11 @@ try {
 }
 for (let call = hear(); call !== null; call = hear()) {
   try {
-    if (kind === "strategy") {
-      const ctx = new Context(call.context);
-      if (typeof target[call.call] === "function") await target[call.call](ctx, ...call.args);
-      say({ value: null, did: Context.did(ctx), memory: ctx.memory });
-    } else say({ value: (await target[call.call](...call.args)) ?? null });
+    const ctx = new Context(call.context);
+    if (typeof target[call.call] === "function") await target[call.call](ctx, ...call.args);
+    say({ value: null, did: Context.did(ctx), memory: ctx.memory });
   } catch (e) {
-    // A venue refuses an order by throwing a plain Error with the reason; any other kind of error
-    // is a fault of its code.
-    const plain = kind === "venue" && e instanceof Error && e.name === "Error";
-    const refused = plain ? (e as Error).message : null;
-    say({ error: trace(e), refused, said: e instanceof Refused ? e.message : null });
+    say({ error: trace(e), said: e instanceof Refused ? e.message : null });
   }
 }
 process.exit(0);

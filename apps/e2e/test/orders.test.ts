@@ -7,6 +7,8 @@ it("an order is read, signed on the phone and fills, and is sent once", async ()
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
   await d.owner.toSign(id);
+  await d.owner.sees(/^买入 BTC 看涨期权，行权价 [\d,]+，\d{4} 年 \d+ 月 \d+ 日到期，2 张$/);
+  await d.owner.sees("引擎算的，仅供参考");
   await d.owner.sees("真正签名的内容");
   await d.shot(d.owner, "phone-sign");
   await d.owner.press("签名并发送");
@@ -116,9 +118,24 @@ it("an order changed on its way to the phone is not sent", async () => {
   const { sent } = await d.s.okx();
   d.s.tamper = (body) => body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`);
   await d.owner.toSign(id);
-  await d.owner.sees("9");
+  // It shows what it would sign, not what the engine meant.
+  await d.owner.sees("到期，9 张");
   await d.owner.press("签名并发送");
   await d.owner.sees("和引擎的建议单不一样");
+  d.s.tamper = undefined;
+  expect((await d.s.okx()).sent).toBe(sent);
+});
+
+it("a request with something in it that the phone does not know cannot be signed", async () => {
+  const id = await d.next();
+  const { sent } = await d.s.okx();
+  d.s.tamper = (body) =>
+    body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"2\",\"tag\":\"x\"`);
+  await d.owner.toSign(id);
+  await d.owner.sees("这份请求里有看不懂的内容，不能签名");
+  await d.shot(d.owner, "phone-unread");
+  const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
+  expect(await sign.isDisabled()).toBe(true);
   d.s.tamper = undefined;
   expect((await d.s.okx()).sent).toBe(sent);
 });

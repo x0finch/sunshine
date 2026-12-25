@@ -14,7 +14,7 @@ import { signedByOwner } from "./owner.ts";
 import type { Runs } from "./runs.ts";
 import type { Store } from "./store.ts";
 import type { CommandData, Thing } from "./things.ts";
-import { logger, messageOf, NoAnswer, Stopped, Tasks } from "./util.ts";
+import { logger, Stopped, Tasks } from "./util.ts";
 import type { Versions } from "./versions.ts";
 
 const log = logger("engine.desk");
@@ -38,7 +38,6 @@ export class Desk {
   readonly #orders: Orders;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #tryVenue: (version: string) => Promise<unknown>;
   readonly #changed: () => void;
   readonly #tasks = new Tasks("engine.desk");
 
@@ -50,7 +49,6 @@ export class Desk {
     orders: Orders,
     notices: Notices,
     keys: Keys,
-    tryVenue: (version: string) => Promise<unknown>,
     changed: () => void,
   ) {
     this.#store = store;
@@ -60,7 +58,6 @@ export class Desk {
     this.#orders = orders;
     this.#notices = notices;
     this.#keys = keys;
-    this.#tryVenue = tryVenue;
     this.#changed = changed;
   }
 
@@ -142,10 +139,7 @@ export class Desk {
       case "reject_order":
         return this.#orders.reject(r.target);
       case "approve":
-        return (
-          (await this.#cannotStart(r.target, r.hash)) ||
-          this.#versions.decide(r.target, "APPROVED", r.hash, r.keys)
-        );
+        return this.#versions.decide(r.target, "APPROVED", r.hash, r.keys);
       case "roll_back":
         return this.#versions.decide(r.target, "ROLL_BACK", r.hash);
       case "reject_version":
@@ -169,21 +163,6 @@ export class Desk {
         return this.#stop(r.kind);
       default:
         return "引擎不认识这个请求";
-    }
-  }
-
-  /** A venue nobody can use takes every strategy on it down, so it has to start first. */
-  async #cannotStart(id: string, hash: string): Promise<string> {
-    const t = this.#store.get("package_version", id);
-    if (t === null || this.#store.package(id)?.hash !== hash) return "";
-    if (t.data.type !== "venue" || t.state !== "submitted" || this.#versions.fault(t)) return "";
-    try {
-      await this.#tryVenue(id);
-      return "";
-    } catch (e) {
-      if (!(e instanceof NoAnswer)) throw e;
-      log.warn(`${id} does not start: ${messageOf(e)}`);
-      return "这个版本启动不了，没有切换。引擎日志里有详情";
     }
   }
 
