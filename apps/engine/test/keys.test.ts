@@ -14,7 +14,6 @@ const off = async (s: Stage): Promise<void> => {
 for (const [role, okx, why] of [
   ["trade", { perm: "read_only,trade,withdraw" }, "可以提币"],
   ["trade", { perm: "read_only" }, "不能交易"],
-  ["trade", { ip: "" }, "没有绑定 IP"],
   ["read", { perm: "read_only,trade" }, "不只能读"],
   ["read", { perm: "read_only,something_new" }, "不只能读"],
 ] as const)
@@ -25,6 +24,77 @@ for (const [role, okx, why] of [
     expect(answer.text).toContain(why);
     expect(s.front.record("key", id).state).toBe("refused");
   });
+
+/** An engine with keys whose trade key is bound to no IP. */
+async function unbound(s: Stage, begin: () => Promise<void>): Promise<string> {
+  s.okx.keys[TRADE.key!]!.ip = "";
+  await begin();
+  return s.keys.trade!;
+}
+const use = (s: Stage, id: string): string => s.front.record("key", id).use;
+const DAY = 86_400;
+const reminded = (s: Stage): string[] => s.front.said.filter((t) => t.includes("天没用了"));
+
+play("a trade key without an IP is told of before the venue stops it, once", async (s) => {
+  const id = await unbound(s, () => s.open());
+  expect(use(s, id)).toBe("recent");
+  expect(s.front.record("key", s.keys.read!).use).toBeNull();
+  s.shift = 9.9 * DAY;
+  s.engine.keys.remind();
+  s.shift = 10.1 * DAY;
+  s.engine.keys.remind();
+  await s.told("交易密钥“trade”已经 10 天没用了，满 14 天交易所会停用它");
+  expect(use(s, id)).toBe("idle");
+  s.shift = 11 * DAY;
+  await s.crash();
+  await s.up();
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toHaveLength(1);
+  expect(reminded(s)[0]).toContain(`/keys?use=${id}`);
+  // One question the phone signs with it, and the days are counted anew.
+  expect(await s.useKey(id)).toMatchObject({ ok: true });
+  await s.until(() => use(s, id) === "recent");
+  s.shift = 20 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toHaveLength(1);
+  expect(s.okx.sent).toEqual([]);
+});
+
+play("an order counts as a use, and a key bound to an IP needs none", async (s) => {
+  const id = await unbound(s, () => s.trading());
+  s.shift = 9 * DAY;
+  expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+  await s.order("filled");
+  s.shift = 18 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect([use(s, id), ...reminded(s)]).toEqual(["recent"]);
+});
+
+play("a key bound to an IP is never told of", async (s) => {
+  await s.open();
+  s.shift = 30 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toEqual([]);
+  expect(use(s, s.keys.trade!)).toBeNull();
+});
+
+play("only this trade key renews itself, and one the venue stopped is dead", async (s) => {
+  const id = await unbound(s, () => s.open());
+  expect((await s.useKey(id, READ)).text).toBe("签名用的不是这把密钥");
+  expect((await s.useKey(s.keys.read!)).text).toBe("这把交易密钥不能用了");
+  s.okx.account_code = "50001";
+  expect((await s.useKey(id)).text).toContain("没有回应");
+  expect(s.front.record("key", id).state).toBe("usable");
+  s.okx.account_code = "0";
+  s.okx.gone.push(TRADE.key!);
+  expect((await s.useKey(id)).text).toContain("不认识这把密钥");
+  await s.until(() => s.front.record("key", id).state === "dead");
+  await s.told("密钥“trade”失效了");
+});
 
 play("a key the venue does not know or already here stays out", async (s) => {
   await s.up();

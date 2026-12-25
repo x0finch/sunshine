@@ -4,7 +4,6 @@ import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
   keyBinding,
-  REQUEST_SECONDS,
   type Envelope,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
@@ -17,15 +16,7 @@ import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Pick } from "@/parts/frame";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ROLE, type Role } from "@/words";
-import { lock, NoPrf, touch } from "./vault";
-
-const timed = (ahead: number) => {
-  const at = Date.now() + ahead;
-  return {
-    signed_at: new Date(at).toISOString(),
-    expires_at: new Date(at + REQUEST_SECONDS * 1000).toISOString(),
-  };
-};
+import { lock, NoPrf, timed, touch } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */

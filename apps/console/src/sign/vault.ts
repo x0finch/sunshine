@@ -3,12 +3,21 @@
 // the person's devices, so a new phone opens the key and the server that stores it never can.
 import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
 import type { VenueKey } from "@sunshine/venues/request";
-import type { Assertion, Locked } from "@sunshine/shared/requests";
+import { REQUEST_SECONDS, type Assertion, type Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { startAuthentication } from "@simplewebauthn/browser";
 
 const SALT = utf8("sunshine trade key 1");
 export class NoPrf extends Error {}
+
+/** When something is signed, and until when the engine may take it. */
+export const timed = (ahead: number) => {
+  const at = Date.now() + ahead;
+  return {
+    signed_at: new Date(at).toISOString(),
+    expires_at: new Date(at + REQUEST_SECONDS * 1000).toISOString(),
+  };
+};
 
 /** One fingerprint: the passkey signs `challenge` and gives out the secret the keys are under. */
 export async function touch(

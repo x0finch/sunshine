@@ -362,6 +362,15 @@ export class Stage {
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
 
+  /** What the console does to use a trade key once: one signed question, sealed to the engine. */
+  async useKey(id: string, key: VenueKey = TRADE): Promise<Json> {
+    const at = iso(this.now());
+    const r = this.request("use_key", id, { signed_at: at });
+    const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
+    const bound = await keyBinding({ target: id, role: "trade", venue: "okx" });
+    return this.send(r, await this.passkey(r), await this.seal(signed, bound));
+  }
+
   async seal(value: unknown, bound: Bytes): Promise<Sealed> {
     const engine = await this.until(() => this.front.find("engine", ""));
     return seal(engine.seal_key as string, value, bound);

@@ -43,7 +43,7 @@ const DEAD: Record<string, string> = {
   "50100": "OKX 冻结了这把密钥",
   "50101": "这把密钥不是实盘的",
   "50105": "OKX 说密钥的口令不对",
-  "50110": "密钥绑定的 IP 不是引擎的出口 IP",
+  "50110": "密钥绑定了别的 IP，请在 OKX 解除绑定",
   "50111": "OKX 不认识这把密钥",
   "50113": "OKX 说密钥的 Secret 不对",
   "50119": "OKX 说这把密钥不存在",
@@ -146,6 +146,8 @@ function settings(
 }
 
 export const okx: VenueTrading = {
+  idleDays: 14,
+
   buildPreTradeQueries(intent) {
     const { instrument, product } = read(intent);
     const family = instrument.split("-").slice(0, 2).join("-");

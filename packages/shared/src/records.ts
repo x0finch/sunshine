@@ -94,6 +94,8 @@ export interface KeyRecord {
   /** The key's name at the venue. */
   label: string;
   reason: string;
+  /** The state of `key_use`; null for a key the venue does not stop for lying unused. */
+  use: string | null;
 }
 /** A message to the owner, as the engine hands it over. */
 export interface Notice {

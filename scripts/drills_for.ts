@@ -32,7 +32,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],
   [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
   [/^apps\/console\/(public|scripts)\//, ["app"]],
-  [/^apps\/console\/src\/sign\/add-key/, ["keys"]],
+  [/^apps\/console\/src\/sign\/(add|use)-key/, ["keys"]],
   [/^apps\/console\/src\/sign\/sign-order/, ["machines", "orders"]],
 
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],

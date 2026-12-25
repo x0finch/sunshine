@@ -1,0 +1,21 @@
+{
+  "description": "Whether a trade key that is bound to no IP was used lately. The venue stops one that lies unused for too long, and only the phone can use it.",
+  "owner": "engine",
+  "scope": "one per trade key without an IP",
+  "initial": "recent",
+  "states": {
+    "recent": { "label": "最近用过", "meaning": "It is far from being stopped." },
+    "idle": {
+      "label": "太久没用",
+      "meaning": "The venue stops it in a few days unless the owner uses it."
+    }
+  },
+  "events": {
+    "USED": "The venue answered something this key signed.",
+    "UNUSED": "It has not been used for so long that the owner has to know."
+  },
+  "transitions": [
+    { "from": ["recent", "idle"], "on": "USED", "to": "recent" },
+    { "from": ["recent"], "on": "UNUSED", "to": "idle", "do": ["notify"] }
+  ]
+}

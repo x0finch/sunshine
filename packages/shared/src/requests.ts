@@ -39,6 +39,13 @@ const Signed = z.discriminatedUnion("kind", [
     venue: name,
     signed_at: z.iso.datetime({ precision: 3 }),
   }),
+  /** Uses a trade key for one question, so the venue does not stop it for lying unused. */
+  z.strictObject({
+    ...base,
+    kind: z.literal("use_key"),
+    target: id,
+    signed_at: z.iso.datetime({ precision: 3 }),
+  }),
   z.strictObject({
     ...base,
     kind: z.literal("set_params"),
@@ -95,8 +102,8 @@ const PLAIN: ReadonlySet<RequestKind> = new Set([
   "remove_agent",
   "remove_viewer",
 ]);
-/** These carry something the phone sealed for the engine: a signed order or a key. */
-export const SEALED: ReadonlySet<RequestKind> = new Set(["sign_order", "add_key"]);
+/** These carry something the phone sealed for the engine: a signed order, a signed question or a key. */
+export const SEALED: ReadonlySet<RequestKind> = new Set(["sign_order", "add_key", "use_key"]);
 export const needsPasskey = (kind: RequestKind): boolean => !PLAIN.has(kind);
 
 export const Assertion = z.strictObject({
