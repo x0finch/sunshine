@@ -34,8 +34,11 @@ export function dayBack(back: number): string {
   const d = new Date(Date.now() - back * 86_400_000);
   return back ? `${d.getMonth() + 1} 月 ${d.getDate()} 日` : "今天";
 }
-export const tone = (n: unknown): string =>
-  typeof n !== "number" || n === 0 ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss";
+/** The colour of a gain or a loss; a strategy may write its own as words, such as `+0.0047 BTC`. */
+export const tone = (v: unknown): string => {
+  const n = typeof v === "string" ? parseFloat(v.replace("−", "-")) : v;
+  return typeof n !== "number" || !n ? "text-muted-foreground" : n > 0 ? "text-gain" : "text-loss";
+};
 
 /** The engine has it: until then orders may still go out. */
 export const isStopped = (b?: Board): boolean => b?.engine?.stop === "stopped";
@@ -43,8 +46,6 @@ export const isStopped = (b?: Board): boolean => b?.engine?.stop === "stopped";
 export const STANDING = { running: "运行中", paused: "暂停中", off: "已下线" } as const;
 export const standing = (s: StrategyRecord, stopped: boolean): keyof typeof STANDING =>
   s.state === "off" ? "off" : stopped || s.opens === "paused" ? "paused" : "running";
-
-export const KINDS = { code: "代码策略", agent: "Agent 策略", monitor: "监控" } as const;
 
 const ORDER: Record<string, [who: string, what: string]> = {
   SIGNED: ["你", "签了名"],

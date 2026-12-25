@@ -73,6 +73,13 @@ function named(instrument: string): string {
   return `${COIN} ${whole(strike)} ${RIGHTS[right]} ${date}`;
 }
 
+/** What was decided, its day as one says it. */
+const told = (decision: string): string =>
+  decision.replace(
+    /^\d{4}-(\d\d)-(\d\d) /,
+    (_, month, day) => `${Number(month)} 月 ${Number(day)} 日`,
+  );
+
 /** Out of the money; a price right at the strike is not. */
 const outside = (right: Right, strike: Decimal, spot: Decimal): boolean =>
   right === "P" ? strike.lt(spot) : strike.gt(spot);
@@ -517,9 +524,10 @@ export class Strategy {
         named(h.instrument),
         plain(h.size),
         plain(h.price),
-        h.mark === null ? "没有" : plain(h.mark),
-        signed(h.gain, 5),
+        // OKX works it out to sixteen digits.
+        h.mark === null ? "没有" : plain(h.mark.toSignificantDigits(4)),
         `${left.toFixed(1)} 天`,
+        `${signed(h.gain, 5)} ${COIN}`,
       ];
     });
     const { halt, close, decision } = ctx.memory;
@@ -528,7 +536,7 @@ export class Strategy {
       average: average === null ? "还不齐" : `$${whole(average)}`,
       distance,
       position,
-      decision: decision ?? "还没有做过决策",
+      decision: decision === undefined ? "还没有做过决策" : told(decision),
       halted: halt === undefined ? "no" : "yes",
       halt: `已停止开新仓：${halt ?? ""}`,
       planned: close === undefined ? "no" : "yes",

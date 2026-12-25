@@ -42,6 +42,19 @@ it("the strategy's page shows its figures and its commands work", async () => {
   await row.getByText("暂停中").waitFor();
 });
 
+it("what a strategy did is read before what is set, and a first day draws no history", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.page.getByRole("link", { name: /#\d{4,}/ }).waitFor();
+  const titles = await d.owner.page.getByRole("heading", { level: 2 }).allTextContents();
+  expect(titles).toEqual(["持仓", "平值波动率", "行情", "订单", "参数"]);
+  const funds = d.owner.page.getByRole("region", { name: "资金" });
+  await funds.getByText("BTC").waitFor();
+  expect(await funds.getByRole("img").count()).toBe(0);
+  // Said only once it is late.
+  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+});
+
 it("what the reader opened on a strategy's page stays open while its figures move", async () => {
   await d.owner.go("/strategies/vol-watch");
   await d.owner.sees("$100,000");
@@ -167,4 +180,12 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   expect((await d.s.okx()).telegram).toContain("✅ <b>引擎连上了</b>");
   await d.owner.page.waitForTimeout(8000);
   expect(await fallen()).toBe(1);
+});
+
+it("a page whose engine is gone says how old its figures are", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+  await d.s.kill("engine");
+  await d.owner.sees("1 分钟前更新", 90);
 });

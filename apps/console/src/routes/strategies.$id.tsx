@@ -37,7 +37,7 @@ import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { StrategyUI } from "@/parts/strategy-ui";
-import { ago, isStopped, KINDS, STANDING, standing } from "@/words";
+import { ago, isStopped, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
@@ -50,7 +50,7 @@ function Strategy() {
   const { id } = Route.useParams();
   const { tab } = Route.useSearch();
   const [days, setDays] = useState(30);
-  const { data, error } = useQuery(queries.strategy(id));
+  const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
   const figures = useQuery({ ...queries.metrics(id, days), placeholderData: keepPreviousData });
   const board = useQuery(queries.board).data;
   const owner = useOwner();
@@ -85,9 +85,13 @@ function Strategy() {
   if (!data || !manifest || figures.isPending) return <Loading title="策略" back="/" />;
   const s = data.strategy;
   const paused = s?.state === "running" && standing(s, isStopped(board)) === "paused";
+  // Said only once a call or two were missed: while all is well it would always be "just now".
+  const late =
+    !!s?.updated_at && dataUpdatedAt - Date.parse(s.updated_at) > (2 * manifest.every + 60) * 1000;
   const to = (which?: "versions" | "logs" | "keys") =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
+  const orders = trades(manifest) && <Orders id={id} signed={board?.signed ?? []} />;
   return (
     <>
       <Thing
@@ -150,8 +154,7 @@ function Strategy() {
             <Chip dim to={`/versions/${encodeURIComponent(s.version)}`}>
               v{s.version.split("@")[1]}
             </Chip>
-            <Chip dim>{KINDS[s.kind]}</Chip>
-            <Chip dim>{ago(s.updated_at)}更新</Chip>
+            {late && <Chip dim>{ago(s.updated_at)}更新</Chip>}
           </Chips>
         )}
         {s && s.state !== "off" && s.trouble && (
@@ -181,11 +184,15 @@ function Strategy() {
             readOnly={!owner || s.state === "off"}
             days={days}
             setDays={setDays}
-          />
+          >
+            {orders}
+          </StrategyUI>
         ) : (
-          <p className="px-5 pt-6 text-sm text-dim">还没有上线</p>
+          <>
+            <p className="px-5 pt-6 text-sm text-dim">还没有上线</p>
+            {orders}
+          </>
         )}
-        {trades(manifest) && <Orders id={id} signed={board?.signed ?? []} />}
       </Thing>
       <Sheets>{tab === "versions" && <Versions data={data} onClose={close} />}</Sheets>
       <Sheets>{tab === "logs" && owner && <Logs id={id} onClose={close} />}</Sheets>

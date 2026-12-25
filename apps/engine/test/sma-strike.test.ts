@@ -26,10 +26,17 @@ async function begin(s: Stage, clock: string, sold: number): Promise<void> {
 
 play("a position sold elsewhere is taken over and held while its strike holds", async (s) => {
   s.okx.spot = 101_000;
+  s.okx.gained = "0.0046579";
   await begin(s, "09:01", 50);
   await s.until(() => own(s).own === "holding" && decision(s).includes("继续持有"));
   await s.told("均线卖期权 接管了现有仓位\n卖出 BTC 98,000 看跌");
   expect(orders(s)).toBe(0);
+  // The page's row ends in what the position made, and no figure runs to OKX's sixteen digits.
+  const [row] = own(s).report.position;
+  expect(row.slice(1, 4)).toEqual(["-50", "0.03", "0.04912"]);
+  expect(row[4]).toMatch(/^\d\.\d 天$/);
+  expect(row[5]).toBe("+0.00466 BTC");
+  expect(decision(s)).toMatch(/^\d+ 月 \d+ 日继续持有：101,000 没有碰到行权价 98,000$/);
 });
 
 play("a strike that is crossed is bought back, then the other side is sold", async (s) => {
