@@ -192,6 +192,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         </>
       }
     >
+      {/* As tall as an order, so that the sheet stands still when the order comes. */}
+      {!o && state === "loading" && (
+        <div role="status" aria-label="正在读取" className="h-[36rem]" />
+      )}
       {o && (
         <>
           <dl className={FACTS}>
@@ -227,7 +231,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
             ))}
           </dl>
           <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{UNCHECKED}</h3>
-          <p className="leading-6">{o.why}</p>
+          <p className="leading-6 wrap-anywhere">{o.why}</p>
           <h3 className="pt-5 pb-2 text-[0.8125rem] text-dim">真正签名的内容</h3>
           <div className="-mx-2 rounded-[1.375rem] bg-title/6 px-4 py-3 font-mono text-xs leading-[1.375rem]">
             <div className="break-all">

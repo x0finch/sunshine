@@ -4,6 +4,7 @@ import type { Keys } from "@sunshine/shared/requests";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { buttonVariants } from "@sunshine/kit/button";
+import { Skeleton } from "@sunshine/kit/skeleton";
 import { queries } from "@/api";
 import { Pick } from "@/parts/frame";
 import { ROLE, type Role } from "@/words";
@@ -32,8 +33,9 @@ export function needed(manifest: StrategyManifest, chosen: Keys): { keys: Keys; 
 /** A row for each key a strategy needs, from the start: the read-only one follows the trade key's
  * account. */
 export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k: Keys) => void }) {
-  const library = useQuery(queries.keys).data;
-  if (!library) return null;
+  const read = useQuery(queries.keys).data;
+  // Its rows stand from the start and are filled when the keys come: nothing beneath them moves.
+  const library = read ?? { keys: [] };
   const { venue } = p.manifest;
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
@@ -58,7 +60,9 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
           <span className="text-[0.8125rem] text-dim">平台用</span>
         )}
       </span>
-      {role === "read" && early ? (
+      {!read ? (
+        <Skeleton role="status" aria-label="正在读取" className="h-9 w-32 rounded-full" />
+      ) : role === "read" && early ? (
         <span className="text-right text-dim">先选交易密钥</span>
       ) : list.length ? (
         <Pick
@@ -73,7 +77,7 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
           <Link
             to="/keys"
             search={{ add: role }}
-            className={buttonVariants({ variant: "secondary", size: "sm" })}
+            className={buttonVariants({ variant: "secondary" })}
           >
             添加密钥
           </Link>

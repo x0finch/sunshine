@@ -1,6 +1,6 @@
 import { buttonVariants } from "@sunshine/kit/button";
 import { Toaster } from "@sunshine/kit/sonner";
-import { followLook } from "@sunshine/kit/look";
+import { drawnLook, FIRST_LOOK, followLook, watchLook } from "@sunshine/kit/look";
 import {
   HeadContent,
   Link,
@@ -9,7 +9,7 @@ import {
   createRootRoute,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Confirms } from "@/parts/confirm";
 import { Empty } from "@/parts/frame";
 import { Shell } from "@/parts/shell";
@@ -52,6 +52,7 @@ function Document({ children }: { children: ReactNode }) {
   return (
     <html lang="zh-CN" className="dark style-vega" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: FIRST_LOOK }} />
         <HeadContent />
       </head>
       <body>
@@ -86,7 +87,22 @@ function Root() {
           </Shell>
         </Confirms>
       )}
-      <Toaster containerAriaLabel="提示" position="top-center" />
+      <Toasts />
     </>
+  );
+}
+/** Beneath a page's title and its way back, which a message must not cover. */
+const UNDER_TOP = { top: "calc(var(--top) + 3.25rem)" };
+/** Sonner has colours of its own for each look and must be told which one is drawn. */
+function Toasts() {
+  const look = useSyncExternalStore(watchLook, drawnLook);
+  return (
+    <Toaster
+      containerAriaLabel="提示"
+      position="top-center"
+      theme={look}
+      offset={UNDER_TOP}
+      mobileOffset={UNDER_TOP}
+    />
   );
 }

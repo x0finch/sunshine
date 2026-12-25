@@ -35,7 +35,8 @@ export function Round(p: { label: string; to: string; children: ReactNode }) {
   );
 }
 
-/** What is done rarely, grown out of its own button. */
+/** What is done rarely, grown out of its own button and hung beneath it: a second tap lands on
+ * the button and closes the menu, where over the button it would land on an item. */
 export function More(p: {
   label?: string;
   icon?: LucideIcon;
@@ -63,7 +64,6 @@ export function More(p: {
         data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
-        sideOffset={p.small ? -36 : -44}
         className="min-w-48 rounded-3xl! p-2!"
       >
         {p.children}
@@ -126,7 +126,8 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
       <GlassMenuTrigger
         aria-label={`${p.label}：${now}`}
         className={cn(
-          "h-9! max-w-full min-w-0 shrink! gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5!",
+          // The glass wraps the words in a span of its own, which must give way too for them to be cut.
+          "h-9! max-w-full min-w-0 shrink! gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5! [&>span]:min-w-0",
           floats,
         )}
       >
@@ -138,7 +139,6 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
         data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
-        sideOffset={-36}
         className="w-max max-w-[calc(100vw-1rem)] min-w-44 rounded-3xl! p-2!"
       >
         <Choices value={p.value} items={p.items} set={(v) => v !== p.value && p.set(v)} />
@@ -258,7 +258,7 @@ export function Thing(p: {
 }
 
 const act =
-  "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-secondary disabled:text-dim";
+  "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-80 disabled:bg-secondary disabled:text-dim";
 /** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs.
  * What is to be done for the `whole` of it gives way to a page's own. */
 export const Act = ({
@@ -317,7 +317,8 @@ export const State = (p: {
 );
 /** A thing to do that stands beside the bar, level with it. */
 export function Beside({ children }: { children: ReactNode }) {
-  const [at, setAt] = useState<Element | null>(null);
+  // The bar is there already when one page gives way to another, so nothing beside it blinks.
+  const [at, setAt] = useState<Element | null>(() => document.querySelector("#beside"));
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => setAt(document.querySelector("#beside")), []);
   return at && createPortal(children, at);
@@ -359,7 +360,7 @@ export function Tabs(p: {
           role="tab"
           aria-selected={v === p.value}
           onClick={() => p.set(v)}
-          className="h-[2.125rem] rounded-full px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-card aria-selected:text-foreground"
+          className="h-9 rounded-full px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-accent aria-selected:bg-card aria-selected:text-foreground"
         >
           {t}
         </button>
@@ -391,7 +392,10 @@ export const Chip = (p: {
   return p.to ? (
     <Link
       to={p.to}
-      className={cn(look, "outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+      className={cn(
+        look,
+        "relative outline-none after:absolute after:inset-x-0 after:-inset-y-[0.3125rem] focus-visible:ring-2 focus-visible:ring-ring active:bg-accent",
+      )}
     >
       {p.children}
     </Link>
@@ -518,7 +522,11 @@ export function Row(p: {
 }
 /** Two or three parts of a line, kept apart by space. */
 export const Parts = ({ children }: { children: ReactNode }) => (
-  <span className="inline-flex max-w-full gap-2 *:shrink-0">{children}</span>
+  <span className="inline-flex max-w-full gap-2 align-bottom *:shrink-0">{children}</span>
+);
+/** The one part of them that may be long: it is cut, so that the others are read whole. */
+export const Long = ({ children }: { children: ReactNode }) => (
+  <span className="min-w-0 shrink! truncate">{children}</span>
 );
 /** A word to press at the end of a row, quieter than the row. */
 export const Quiet = (p: { label: string; onClick: () => void; children: ReactNode }) => (
@@ -526,7 +534,7 @@ export const Quiet = (p: { label: string; onClick: () => void; children: ReactNo
     type="button"
     aria-label={p.label}
     onClick={p.onClick}
-    className="-my-1.5 h-9 shrink-0 rounded-full px-3 text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    className="-my-1.5 h-9 shrink-0 rounded-full px-3 text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:bg-accent active:text-foreground"
   >
     {p.children}
   </button>
@@ -548,15 +556,19 @@ export const Empty = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-export function Loading({ title, back }: { title: string; back?: string }) {
+export function Loading(p: { title: string; back?: string; children?: ReactNode }) {
+  const { title, back } = p;
   const rows = (
-    <div role="status" aria-label="正在读取">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className={line}>
-          <Skeleton className="h-4 w-48" />
-        </div>
-      ))}
-    </div>
+    <>
+      <div role="status" aria-label="正在读取">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={line}>
+            <Skeleton className="h-4 w-48" />
+          </div>
+        ))}
+      </div>
+      {p.children}
+    </>
   );
   return back ? (
     <Sub title={title} back={back}>

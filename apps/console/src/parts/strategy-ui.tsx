@@ -135,7 +135,6 @@ export function StrategyUI(p: Given) {
     () => ({ report: s.report, params: s.params, own: s.own, opens: s.opens }),
     [s.report, s.params, s.own, s.opens],
   );
-  const stamp = JSON.stringify(state);
   const { page } = p.data;
   const spec = useMemo(
     () => (p.readOnly ? withoutButtons(page!) : page) as unknown as Spec,
@@ -143,8 +142,9 @@ export function StrategyUI(p: Given) {
   );
   return (
     <Context value={p}>
-      {/* The provider reads its state once, so new figures are a new provider. */}
-      <JSONUIProvider key={stamp} registry={registry} initialState={state}>
+      {/* The provider takes what changed out of a new state and keeps the rest: what the reader
+          chose and opened stays while the figures move. */}
+      <JSONUIProvider registry={registry} initialState={state}>
         <Renderer spec={spec} registry={registry} />
       </JSONUIProvider>
     </Context>
@@ -249,7 +249,7 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
               </span>
             </span>
             {!words && last !== undefined && (
-              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 tabular-nums">
+              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 wrap-anywhere tabular-nums">
                 {last}
               </span>
             )}

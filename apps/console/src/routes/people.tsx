@@ -23,7 +23,7 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { floats } from "@/parts/glass";
+import { floats, Glass } from "@/parts/glass";
 import { Do, Sheet } from "@/parts/sheet";
 
 export const Route = createFileRoute("/people")({ component: People });
@@ -40,7 +40,24 @@ function People() {
     name: string;
     secret: string;
   } | null>(null);
-  if (!data) return <Loading title="用户" back="/settings" />;
+  if (!data)
+    return (
+      <Loading title="用户" back="/settings">
+        {/* There before the users are, so that the bar beside it keeps its width. */}
+        <Beside>
+          <button
+            type="button"
+            aria-label="添加"
+            data-glass-host=""
+            disabled
+            className={cn(beside, floats, "text-dim!")}
+          >
+            <Glass />
+            <Plus />
+          </button>
+        </Beside>
+      </Loading>
+    );
 
   const next = () => {
     const kind = adding!;
@@ -119,7 +136,7 @@ function People() {
           <GlassMenuTrigger aria-label="添加" className={cn(beside, floats)}>
             <Plus />
           </GlassMenuTrigger>
-          <GlassMenuContent align="end" side="top" sideOffset={-60} className="rounded-3xl! p-2!">
+          <GlassMenuContent align="end" side="top" className="rounded-3xl! p-2!">
             <Item icon={Bot} onSelect={() => setAdding("add_agent")}>
               添加 Agent
             </Item>

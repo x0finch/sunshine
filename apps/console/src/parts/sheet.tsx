@@ -114,7 +114,7 @@ export const Aside = (p: {
     aria-label={p.label}
     onClick={p.onClick}
     className={cn(
-      "-mt-2 flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring",
+      "-mt-2 flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70",
       p.danger ? "text-loss" : "text-title",
     )}
   >

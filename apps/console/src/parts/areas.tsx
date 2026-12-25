@@ -139,7 +139,7 @@ export function Areas(p: {
             }}
             className="group/span flex h-9 items-end pl-0.5 outline-none"
           >
-            <span className="rounded-full px-2 text-[0.6875rem] leading-5 text-foreground/65 tabular-nums group-focus-visible/span:ring-2 group-focus-visible/span:ring-ring group-aria-pressed/span:bg-background/60 group-aria-pressed/span:text-foreground">
+            <span className="rounded-full px-2 text-[0.6875rem] leading-5 text-foreground/65 tabular-nums group-focus-visible/span:ring-2 group-focus-visible/span:ring-ring group-active/span:bg-background/60 group-aria-pressed/span:bg-background/60 group-aria-pressed/span:text-foreground">
               {n} 天
             </span>
           </button>

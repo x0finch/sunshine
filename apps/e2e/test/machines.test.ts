@@ -66,6 +66,50 @@ it("the question before a command goes through every state it has", async () => 
   await d.owner.chosen("恢复开仓", "确定");
 });
 
+it("an answer that never came is said, after the question was left, in words that can be read", async () => {
+  const page = d.owner.page;
+  /** How far the advice stands off its ground, as WCAG counts it: 4.5 is what small text needs. */
+  const contrast = () =>
+    page.evaluate(() => {
+      const toast = document.querySelector("[data-sonner-toast]")!;
+      const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+      const light = (...colors: string[]) => {
+        for (const c of colors) {
+          pen.fillStyle = c;
+          pen.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      const ground = getComputedStyle(toast).backgroundColor;
+      const words = getComputedStyle(toast.querySelector("[data-description]")!).color;
+      const [a, b] = [light(ground), light(ground, words)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+  for (const look of ["dark", "light"]) {
+    await page.evaluate((l) => localStorage.setItem("look", l), look);
+    await d.owner.go("/strategies/call-buyer");
+    await d.owner.menu("暂停开仓");
+    say("waiting");
+    await dialog().getByRole("button", { name: "确定" }).click();
+    await d.owner.press("不等了");
+    await dialog().waitFor({ state: "hidden" });
+    say("expired");
+    await d.owner.sees("先别再点，等它恢复后看一下结果");
+    expect(await contrast()).toBeGreaterThan(4.5);
+    await d.shot(d.owner, `phone-${look}-no-answer`);
+    d.s.tamper = undefined;
+    // The engine had it all the same.
+    await d.owner.go("/strategies/call-buyer");
+    await d.owner.sees("暂停中");
+    await d.owner.chosen("恢复开仓", "确定");
+  }
+  await page.evaluate(() => localStorage.setItem("look", "dark"));
+});
+
 it("the signing sheet goes through every state it has", async () => {
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
