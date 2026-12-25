@@ -25,7 +25,23 @@ play("what the owner signed is sent once and fills", async (s) => {
     "折合 0.01 BTC",
     "合计 不超过 0.0005 BTC，不含手续费",
   ]);
-  await s.told("每 BTC 不高于 0.05 BTC，折合 0.01 BTC，合计 不超过 0.0005 BTC");
+  expect(s.front.of("notice").at(-1)).toMatchObject({
+    asks: true,
+    message: {
+      tone: "sign",
+      what: "开仓待签名",
+      of: "试单",
+      lines: [
+        "买入 BTC 看涨期权，行权价 100,000",
+        expect.stringMatching(/^\d{4} 年 \d+ 月 \d+ 日到期$/),
+        "1 张，每 BTC 不高于 0.05 BTC",
+        "折合 0.01 BTC",
+        "合计 不超过 0.0005 BTC，不含手续费",
+      ],
+      quote: { from: "策略的说明，平台没有核对", text: "测试" },
+      open: { label: "去签名", path: `/orders/${o.id}?sign=true` },
+    },
+  });
   expect(bodyOf(o).px).toBe("0.05");
   expect(await s.sign(o)).toMatchObject({ ok: true });
   o = await s.order("filled");

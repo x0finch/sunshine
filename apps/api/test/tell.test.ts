@@ -7,18 +7,20 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import type { Env } from "../src/env.ts";
 import { sweep } from "../src/state.ts";
 import { tell } from "../src/tell.ts";
-import { setUp, start, sync, TELEGRAM, type Session, type Worker } from "./worker.ts";
+import { ORIGIN, setUp, start, sync, TELEGRAM, type Session, type Worker } from "./worker.ts";
 
 let w: Worker;
 let owner: Session;
 let said: string[] = [];
+let last: object = {};
 let down = false;
 const telegram = createServer((request, response) => {
   let body = "";
   request.on("data", (part) => (body += part));
   request.on("end", () => {
-    const { chat_id, text } = JSON.parse(body) as { chat_id: string; text: string };
-    said.push(`${request.url} ${chat_id} ${text}`);
+    const sent = JSON.parse(body) as { chat_id: string; text: string };
+    last = sent;
+    said.push(`${request.url} ${sent.chat_id} ${sent.text}`);
     response.writeHead(down ? 500 : 200).end("{}");
   });
 });
@@ -28,7 +30,7 @@ beforeAll(async () => {
   await new Promise<void>((up) => telegram.listen(0, "127.0.0.1", up));
   const url = `http://127.0.0.1:${(telegram.address() as AddressInfo).port}`;
   w = await start(url);
-  env = { ...TELEGRAM, TELEGRAM_URL: url, DB: db() } as Env;
+  env = { ...TELEGRAM, ORIGIN, TELEGRAM_URL: url, DB: db() } as Env;
   owner = await setUp(w);
 });
 afterAll(async () => {
@@ -43,11 +45,15 @@ beforeEach(async () => {
 });
 
 const TO = "/botbot-token/sendMessage 1 ";
+const NOTE = `${TO}ℹ️ `;
 let rev = 0;
 const notice = (text: string, about: string | null = null, more: object = {}) => ({
   rev: ++rev,
   kind: "notice",
-  data: { id: `n${rev}`, topic: "alert", asks: false, text, about, at: at(0), ...more },
+  data: {
+    ...{ id: `n${rev}`, topic: "alert", asks: false, about, at: at(0) },
+    message: { tone: "note", what: text, of: "", lines: [], quote: null, open: null, ...more },
+  },
 });
 const at = (ms: number) => new Date(Date.now() + ms).toISOString();
 const shown = async () =>
@@ -72,7 +78,7 @@ const silent = async () => {
 it("what the engine hands over reaches Telegram at once and is shown as sent", async () => {
   const one = notice("买入 BTC 看涨，已成交");
   await sync(w, [one]);
-  await expect.poll(() => said).toEqual([`${TO}买入 BTC 看涨，已成交`]);
+  await expect.poll(() => said).toEqual([`${NOTE}<b>买入 BTC 看涨，已成交</b>`]);
   await expect.poll(() => state(one.data.id)).toBe("sent");
   // The engine heard no answer and says it again.
   await sync(w, [one]);
@@ -81,13 +87,65 @@ it("what the engine hands over reaches Telegram at once and is shown as sent", a
   expect(await shown()).toMatchObject([{ id: one.data.id, state: "sent", count: 1 }]);
 });
 
+it("a message is laid out, with a button and the words of others apart", async () => {
+  const quote = { from: "策略的说明，平台没有核对", text: "<b>低</b> & 便宜" };
+  const open = { label: "去签名", path: "/orders/7?sign=true" };
+  const lines = ["买入 BTC 看涨期权", "1 张"];
+  await sync(w, [notice("开仓待签名", null, { tone: "sign", of: "试单", lines, quote, open })]);
+  await expect.poll(() => said.length).toBe(1);
+  expect(last).toEqual({
+    chat_id: "1",
+    text: `✍️ <b>试单 开仓待签名</b>
+买入 BTC 看涨期权
+1 张
+<blockquote><i>策略的说明，平台没有核对</i>
+&lt;b&gt;低&lt;/b&gt; &amp; 便宜</blockquote>`,
+    parse_mode: "HTML",
+    disable_notification: false,
+    link_preview_options: { is_disabled: true },
+    reply_markup: {
+      inline_keyboard: [[{ text: "去签名", url: `${ORIGIN}/orders/7?sign=true` }]],
+    },
+  });
+});
+
+it("only what nobody has to act on comes without a sound", async () => {
+  for (const [tone, quiet] of [
+    ["review", false],
+    ["bad", false],
+    ["says", false],
+    ["good", true],
+    ["note", true],
+  ] as const) {
+    said = [];
+    await sync(w, [notice(tone, null, { tone })]);
+    await expect.poll(async () => (await sync(w), said.length)).toBe(1);
+    expect(last).toMatchObject({ disable_notification: quiet });
+  }
+});
+
+it("whose words they are is said also when there is nothing beneath", async () => {
+  const quote = { from: "策略说的，平台没有核对", text: "" };
+  await sync(w, [notice("停止开新仓", null, { tone: "says", of: "试单", quote })]);
+  await expect
+    .poll(() => said)
+    .toEqual([
+      `${TO}💬 <b>试单 停止开新仓</b>\n<blockquote><i>策略说的，平台没有核对</i></blockquote>`,
+    ]);
+});
+
+it("long words of others are folded", async () => {
+  await sync(w, [notice("长", null, { quote: { from: "claude 的说明", text: "很".repeat(300) } })]);
+  await expect.poll(() => said[0]).toContain("<blockquote expandable>");
+});
+
 it("the same news twice is one message", async () => {
   await sync(w, [
     notice("试单 挂了", "down:trader"),
     notice("试单 挂了", "down:trader"),
     notice("试单 挂了", "down:trader"),
   ]);
-  await expect.poll(async () => (await sync(w), said)).toEqual([`${TO}（3 次）试单 挂了`]);
+  await expect.poll(async () => (await sync(w), said)).toEqual([`${NOTE}<b>试单 挂了（3 次）</b>`]);
   await expect.poll(shown).toMatchObject([{ state: "sent", count: 3 }]);
 });
 
@@ -95,7 +153,7 @@ it("several messages arrive one after the other, in order", async () => {
   await sync(w, [notice("一"), notice("二"), notice("三")]);
   await expect
     .poll(async () => (await sync(w), said), { interval: 200 })
-    .toEqual(["一", "二", "三"].map((t) => TO + t));
+    .toEqual(["一", "二", "三"].map((t) => `${NOTE}<b>${t}</b>`));
 });
 
 it("Telegram out of reach is shown, and the message arrives later", async () => {
@@ -134,7 +192,7 @@ it("two calls at once send a message once", async () => {
     .bind(at(0))
     .run();
   await Promise.all([tell(env), tell(env), tell(env)]);
-  expect(said).toEqual([`${TO}一次`]);
+  expect(said).toEqual([`${NOTE}<b>一次</b>`]);
 });
 
 it("one whose sending was cut off is sent again", async () => {
@@ -148,15 +206,19 @@ it("one whose sending was cut off is sent again", async () => {
   expect(await state("cut")).toBe("retrying");
   await waited(5_000);
   await minute();
-  expect(said).toEqual([`${TO}断了`]);
+  expect(said).toEqual([`${NOTE}<b>断了</b>`]);
 });
 
 it("an engine that sent its message itself is not echoed", async () => {
-  await sync(w, [notice("旧的", null, { state: "retrying", count: 2 })]);
+  const data = { ...{ id: "old", topic: "order", asks: false, about: null }, at: at(0) };
+  const text = "旧的，已成交 https://console.sunshine.test/orders/7";
+  await sync(w, [{ rev: ++rev, kind: "notice", data: { ...data, text, state: "retrying" } }]);
   await sync(w);
   await minute();
   expect(said).toEqual([]);
-  expect(await shown()).toMatchObject([{ text: "旧的", state: "sent" }]);
+  expect(await shown()).toMatchObject([
+    { message: { what: "旧的，已成交", open: { path: "/orders/7" } }, state: "sent" },
+  ]);
 });
 
 it("the owner hears that the engine is gone, and that it is back", async () => {
@@ -167,12 +229,12 @@ it("the owner hears that the engine is gone, and that it is back", async () => {
   await waited(90_000);
   await minute();
   expect(said).toEqual([
-    `${TO}引擎离线了，已经几分钟没有消息。恢复之前，你的签名送不到它那里；它一恢复就告诉你。`,
+    `${TO}⚠️ <b>引擎离线了</b>\n已经几分钟没有消息\n恢复之前，你的签名送不到它那里\n它一恢复就告诉你`,
   ]);
   await minute();
   expect(said).toHaveLength(1);
   await sync(w);
-  await expect.poll(() => said.slice(1)).toEqual([`${TO}引擎连上了。`]);
+  await expect.poll(() => said.slice(1)).toEqual([`${TO}✅ <b>引擎连上了</b>`]);
   expect(await shown()).toHaveLength(2);
 });
 

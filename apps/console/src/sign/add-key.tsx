@@ -88,7 +88,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     try {
       const r = await send(envelope);
       if (r.state === "applied") {
-        toast.success("已添加");
+        toast.success(`密钥“${name.trim()}” 已添加`);
         await client.invalidateQueries();
         return onClose();
       }

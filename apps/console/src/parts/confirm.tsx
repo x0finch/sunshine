@@ -35,16 +35,16 @@ export const STOP: Ask = {
   button: "停止",
   danger: true,
   wish: { kind: "stop", target: "engine" },
-  done: "已紧急停止",
+  done: "引擎已紧急停止",
   asked: true,
 };
 export const LIFT: Ask = {
   title: "解除紧急停止？",
   button: "解除",
   wish: { kind: "lift", target: "engine" },
-  done: "已解除紧急停止",
+  done: "引擎已解除紧急停止",
 };
-const LOST = "没有收到引擎的回复。先别再点，等引擎恢复后看一下结果";
+const LOST = ["引擎没有回复", "先别再点，等它恢复后看一下结果"] as const;
 const toEngine = (kind: Wish["kind"]) => !ANSWERED_HERE.has(kind);
 const Context = createContext<(ask: Ask) => void>(() => {});
 /** Every action the owner takes goes through this one dialog and its state machine. */
@@ -95,8 +95,8 @@ export function Confirms({ children }: { children: ReactNode }) {
     try {
       const r = await send(signed);
       if (r.state === "expired") {
-        if (answered("EXPIRED")) setWhy(LOST);
-        else toast.error(`${a.title.replace(/？$/, "")}：${LOST}`);
+        if (answered("EXPIRED")) setWhy(LOST.join("。"));
+        else toast.error(LOST[0], { description: `${a.title.replace(/？$/, "")}。${LOST[1]}` });
         return;
       }
       if (answered("RECEIVED")) setAsk(null);

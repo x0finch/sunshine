@@ -168,8 +168,7 @@ export class Strategy {
     const quiet = ctx.now.getTime() < (ctx.memory.quiet_until ?? 0);
     const short = held.length === 1 && held[0]!.size.isNegative() ? held[0]! : null;
     const odd = held.length > 0 && short === null;
-    if (odd)
-      this.once(ctx, "odd", "账户里的期权仓位不是“只有一个卖出仓位”，策略先不动。请你看一下");
+    if (odd) this.once(ctx, "odd", "先不动，等你看一下账户", "期权仓位不是“只有一个卖出仓位”");
     const free = (): boolean => !quiet && !busy() && !odd;
     if (free()) this.follow(ctx, short);
     this.guard(ctx, account, short);
@@ -188,7 +187,8 @@ export class Strategy {
       delete ctx.memory.opened;
       if (opened !== short.instrument)
         ctx.notify(
-          `接管了现有仓位：卖出 ${named(short.instrument)} × ${plain(short.size.neg())}，` +
+          "接管了现有仓位",
+          `卖出 ${named(short.instrument)} × ${plain(short.size.neg())}，` +
             `开仓均价 ${plain(short.price)} ${COIN}`,
         );
     } else if (!short && ctx.state === "holding") {
@@ -219,7 +219,7 @@ export class Strategy {
   halt(ctx: Context, why: string): void {
     if (ctx.memory.halt !== undefined) return;
     ctx.memory.halt = why;
-    ctx.notify(`停止开新仓：${why}。看过之后，在页面上点“解除停手”`);
+    ctx.notify("停止开新仓", `${why}。看过之后，在页面上点“解除停手”`);
   }
 
   // The day's decision.
@@ -240,7 +240,7 @@ export class Strategy {
     const average = this.average(prices, now);
     if (average === null) {
       if (now - due > 5 * MINUTE)
-        this.once(ctx, "prices", "30 天的 09:00 价格还不齐，今天的决策在等");
+        this.once(ctx, "prices", "今天的决策在等价格", "30 天的 09:00 价格还不齐");
       return;
     }
     const price = new Decimal(prices[today]!);
@@ -291,7 +291,7 @@ export class Strategy {
     );
     const size = lots(found.size);
     if (found.limit === null || size.lt(row.minSz))
-      return this.once(ctx, "bids", "买价太低，开仓单先不提，价格合适了再提");
+      return this.once(ctx, "bids", "先不提开仓单", "买价太低，价格合适了再提");
     const side = right === "P" ? "高于" : "不高于";
     const why =
       `09:00 UTC 价格 ${whole(price)} ${side} 30 天均线 ${whole(average)}，卖${RIGHTS[right]}。` +
@@ -340,11 +340,11 @@ export class Strategy {
 
   closeNow(ctx: Context): void {
     if (Object.keys(ctx.orders).length)
-      return ctx.notify("上一张单还没有结束，先处理它，再点“立即平仓”");
+      return ctx.notify("没有平仓", "上一张单还没有结束，先处理它，再点“立即平仓”");
     const { held } = this.account(ctx);
     const short = held[0];
     if (held.length !== 1 || !short!.size.isNegative())
-      return ctx.notify("现在没有可以平的卖出仓位");
+      return ctx.notify("没有平仓", "现在没有可以平的卖出仓位");
     this.follow(ctx, short!);
     ctx.memory.close = "你点了“立即平仓”";
     delete ctx.memory.left_open;
@@ -364,7 +364,7 @@ export class Strategy {
       short.size.neg(),
     );
     if (limit === null)
-      return this.once(ctx, "asks", "卖价太贵或者没有卖价，平仓单先不提，价格合适了再提");
+      return this.once(ctx, "asks", "先不提平仓单", "卖价太贵或者没有卖价，价格合适了再提");
     const order = {
       ...{ instrument, side: "buy", size: plain(size), price: plain(limit) },
       ...(short.isolated && { margin: "isolated" }),
@@ -389,7 +389,7 @@ export class Strategy {
       ctx.memory.quiet_until = ctx.now.getTime() + 10 * MINUTE;
       ctx.log(`${kind} ${JSON.stringify(order)}: ${said}`);
       const what = kind === "open" ? "开仓" : "平仓";
-      this.once(ctx, `refused ${kind}`, `${what}单提不出来：${said.slice(0, 200)}`);
+      this.once(ctx, `refused ${kind}`, `${what}单提不出来`, said.slice(0, 200));
       return false;
     }
   }
@@ -487,16 +487,16 @@ export class Strategy {
 
   skip(ctx: Context, why: string): void {
     this.done(ctx, `没有开仓：${why}`);
-    ctx.notify(`今天没有开仓：${why}`);
+    ctx.notify("今天没有开仓", why);
   }
 
   /** At most once a day for each thing. */
-  once(ctx: Context, key: string, text: string): void {
+  once(ctx: Context, key: string, what: string, more: string): void {
     const told = (ctx.memory.told ??= {});
     const today = dayOf(ctx.now.getTime());
     if (told[key] === today) return;
     told[key] = today;
-    ctx.notify(text);
+    ctx.notify(what, more);
   }
 
   show(

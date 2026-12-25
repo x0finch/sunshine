@@ -97,19 +97,33 @@ export interface KeyRecord {
   /** The state of `key_use`; null for a key the venue does not stop for lying unused. */
   use: string | null;
 }
+/** What a message says, in its parts; how they look is up to who shows them. */
+export interface Message {
+  /** To sign, to review, went well, went wrong, a strategy's own words, or only to know. */
+  tone: "sign" | "review" | "good" | "bad" | "says" | "note";
+  /** The strategy or key it is about, by name, and what became of it: read as one line. The name
+   * may be empty. */
+  of: string;
+  what: string;
+  lines: string[];
+  /** Words of a strategy or an agent, which the platform does not check. */
+  quote: { from: string; text: string } | null;
+  /** The page of the console that shows more. */
+  open: { label: string; path: string } | null;
+}
 /** A message to the owner, as the engine hands it over. */
 export interface Notice {
   id: string;
   topic: "order" | "code" | "strategy" | "alert" | "key";
   /** It asks for a decision, so it waits among the approvals and is no news. */
   asks: boolean;
-  text: string;
+  message: Message;
   /** Two that wait and are about the same thing become one. */
   about: string | null;
   at: string;
 }
 /** The same, as the console shows it. */
-export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "text" | "at"> {
+export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "message" | "at"> {
   state: string;
   count: number;
 }

@@ -28,7 +28,7 @@ play("a position sold elsewhere is taken over and held while its strike holds", 
   s.okx.spot = 101_000;
   await begin(s, "09:01", 50);
   await s.until(() => own(s).own === "holding" && decision(s).includes("继续持有"));
-  await s.told("接管了现有仓位：卖出 BTC 98,000 看跌");
+  await s.told("均线卖期权 接管了现有仓位\n卖出 BTC 98,000 看跌");
   expect(orders(s)).toBe(0);
 });
 
@@ -137,7 +137,7 @@ play("an account that cannot be read is not an empty one, and an odd one is left
   expect([own(s).own, orders(s)]).toEqual(["holding", 0]);
   s.okx.positions.set(`BTC-USD-${inDays(6)}-90000-P`, -1);
   s.okx.account_code = "0";
-  await s.told("策略先不动");
+  await s.told("均线卖期权 先不动，等你看一下账户");
   await Bun.sleep(2000);
   expect(orders(s)).toBe(0);
 });

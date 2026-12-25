@@ -60,7 +60,7 @@ function Order() {
       button: "拒绝",
       danger: true,
       wish: { kind: "reject_order", target: o.id },
-      done: "已拒绝",
+      done: `订单 #${o.id} 已拒绝`,
     });
   const now = signed
     ? "已签名，引擎还没有回复。结果出来前不要再签"

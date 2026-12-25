@@ -175,7 +175,16 @@ class Frontend {
   }
   /** What the owner is told. */
   get said(): string[] {
-    return this.of("notice").map((n) => n.text);
+    return this.of("notice").map(({ message: m }) =>
+      [
+        `${m.of} ${m.what}`.trim(),
+        ...m.lines,
+        ...(m.quote ? [m.quote.text] : []),
+        m.open?.path ?? "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
   }
   get log(): string[] {
     return this.of("log").map((x) => x.text);

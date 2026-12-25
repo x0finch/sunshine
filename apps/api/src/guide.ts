@@ -32,7 +32,9 @@ ctx offers, all of it without a promise to wait for:
   ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${VENUES.okx.publicPaths.join(" or ")}
   ctx.report({name: value})  what the page shows under /report/name
   ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
-  ctx.notify(text)           a Telegram message to the owner; use it sparingly; web addresses are taken out
+  ctx.notify(what, more)     a Telegram message to the owner; use it sparingly; web addresses are taken out.
+    what is said right after the strategy's name as one line, so leave the name out: at most 40
+    characters, "接管了现有仓位"; more has the details, "卖出 50 张，均价 0.05 BTC", or is left out
   ctx.log(text)              a line you can read back with read_logs
   ctx.propose(kind, order, why, minutes)  asks for one order; returns its id, throws with why not
     kind is "open" or "close"; order is one option, perpetual swap, future or spot pair of OKX:

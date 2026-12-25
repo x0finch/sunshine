@@ -24,6 +24,10 @@ let w: Worker;
 let owner: Session;
 let viewer: Session;
 let agent: string;
+const message = (what: string) => ({
+  ...{ tone: "note", what, of: "", lines: [], quote: null },
+  open: { label: "去看", path: "/keys?use=k1" },
+});
 const json = async <T>(r: Promise<Response> | Response) => (await (await r).json()) as T;
 
 beforeAll(async () => {
@@ -314,7 +318,7 @@ describe("what the engine reports", () => {
         id: "n1",
         topic: "strategy",
         asks: false,
-        text: "开始运行",
+        message: message("开始运行"),
         about: null,
         at,
       },
@@ -322,7 +326,12 @@ describe("what the engine reports", () => {
     {
       rev: 16,
       kind: "notice",
-      data: { id: "n2", topic: "code", asks: true, text: "等你审核", about: null, at },
+      data: { id: "n2", topic: "code", asks: true, message: message("等你审核"), about: null, at },
+    },
+    {
+      rev: 17,
+      kind: "notice",
+      data: { id: "n3", topic: "key", asks: false, message: message("快被停用"), about: null, at },
     },
   ];
   it("sent twice is stored once, and an older report never replaces a newer one", async () => {
@@ -341,9 +350,12 @@ describe("what the engine reports", () => {
     });
     expect(await json(w.call("/api/logs/vol-watch", { as: owner }))).toHaveLength(1);
     // What asks for a decision waits among the approvals and is no news.
+    // What is said of keys is the owner's alone.
+    const heard = async (as: Session) => json<{ id: string }[]>(w.call("/api/notices", { as }));
+    expect((await heard(owner)).map((n) => n.id)).toContain("n3");
     for (const as of [owner, viewer])
-      expect(await json(w.call("/api/notices", { as }))).toMatchObject([
-        { topic: "alert", text: "引擎连上了。" },
+      expect((await heard(as)).filter((n) => n.id !== "n3" || as === viewer)).toMatchObject([
+        { topic: "alert", message: { what: "引擎连上了" } },
         { id: "n1" },
       ]);
   });
