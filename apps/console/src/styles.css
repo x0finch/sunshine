@@ -139,7 +139,8 @@ a {
 /* A drop on what is chosen. Flat it is a quiet ground; risen (`--up`) it is clear, with a bright rim
    and the shade of its own edge. */
 .drop,
-.knob {
+.knob,
+.thumb {
   --up: 0;
   position: absolute;
   border-radius: 999px;
@@ -147,7 +148,8 @@ a {
   will-change: transform;
 }
 .drop::before,
-.knob::before {
+.knob::before,
+.thumb::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -161,7 +163,8 @@ a {
   opacity: calc(1 - var(--up) * 0.86);
 }
 .drop::after,
-.knob::after {
+.knob::after,
+.thumb::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -174,6 +177,48 @@ a {
     inset 0 0 0.5rem color-mix(in srgb, #fff 10%, transparent),
     0 0.4375rem 0.5rem rgb(0 0 0 / 0.14),
     0 0 0.25rem rgb(0 0 0 / 0.1);
+}
+/* What is slid to the end (`liquid/slide`): the track stays whole in every state, the thumb is
+   always clear glass, and the words go as it comes. */
+.slide {
+  --way: 0;
+  --at: 0px;
+  background: color-mix(in srgb, var(--title) 9%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--title) 14%, transparent);
+}
+.slide-fill {
+  position: absolute;
+  inset: 0.25rem auto 0.25rem 0.25rem;
+  width: calc(3.5rem + var(--at));
+  border-radius: 999px;
+  background: var(--primary);
+  opacity: min(1, var(--way) * 12);
+}
+.slide-words {
+  opacity: calc(1 - var(--way) * 1.7);
+}
+.thumb {
+  --up: inherit;
+  pointer-events: auto;
+  backdrop-filter: blur(3px);
+}
+.thumb:disabled {
+  pointer-events: none;
+}
+.slide:not([data-gone]) .thumb:disabled {
+  opacity: 0.5;
+}
+.slide[data-gone] .thumb {
+  color: var(--primary-foreground);
+}
+.thumb::before {
+  background: color-mix(in srgb, var(--title) 16%, transparent);
+}
+.slide[data-gone] .thumb::before {
+  background: rgb(0 0 0 / 0.22);
+}
+.thumb::after {
+  opacity: calc(0.65 + var(--up) * 0.35);
 }
 .seen {
   --near: 0;

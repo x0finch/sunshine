@@ -5,10 +5,26 @@ import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
 import type { VenueKey } from "@sunshine/venues/request";
 import { REQUEST_SECONDS, type Assertion, type Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
+import { ApiError } from "@/api";
 import { startAuthentication } from "@simplewebauthn/browser";
 
 const SALT = utf8("sunshine trade key 1");
 export class NoPrf extends Error {}
+/** The person cancelled, was not known, or has no such passkey here: a browser does not say which. */
+export class NotSeen extends Error {}
+
+/** Why nothing was signed, as a title and what helps. Seen or not is told apart: who was seen need
+ * not try their face again. `so` is what did not happen. */
+export function whyUnsigned(e: unknown, so: string, again = "可以再试一次"): [string, string] {
+  if (e instanceof ApiError) return [e.message, so];
+  if (e instanceof NotSeen) return [`刷脸没有完成，${so}`, again];
+  return [
+    `交易密钥打不开，${so}`,
+    e instanceof NoPrf
+      ? "请用 iOS 18.4 以上，或添加密钥时用的那台手机"
+      : "再试一次，还不行就到密钥页重新添加",
+  ];
+}
 
 /** When something is signed, and until when the engine may take it. */
 export const timed = (ahead: number) => {
@@ -34,6 +50,8 @@ export async function touch(
       ...(credential && { allowCredentials: [{ id: credential, type: "public-key" as const }] }),
       extensions: { prf: { eval: { first: SALT } } } as never,
     },
+  }).catch(() => {
+    throw new NotSeen();
   });
   const prf = (
     r.clientExtensionResults as { prf?: { results?: { first?: BufferSource | string } } }

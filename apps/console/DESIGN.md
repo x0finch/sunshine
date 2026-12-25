@@ -20,6 +20,9 @@ column in the middle.
   shrinks by itself to what it holds: nothing keeps room in it for what is still to come.
 - **What slides under a finger** (`liquid/`: the bar) is a drop that rises when held. Its
   springs are UiUi's, at four fifths of their time; change them there and nowhere else.
+- **Signing an order** is a slide to the end (`liquid/slide`): the track stays whole in every state,
+  and it acts as the finger lets go. Apple wants no gesture to be the only way, so a tap on the thumb
+  puts a button in its place. Nothing else is slid.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
   (`State`), and nothing is said at the top. Where the owner can put it right, it is a button that
@@ -75,7 +78,7 @@ column in the middle.
   stands on what needs the passkey and on nothing else. Stopping asks once, without the passkey: a round
   button's menu lies over it, and a second tap must not stop the engine.
 - **What went wrong** is red. What one field is to blame for stands under that field, until it is
-  changed. The rest is a toast, and what was typed stays. Only what must not go away by itself, as
+  changed. The rest is a toast that says which step failed and what helps, and what was typed stays. Only what must not go away by itself, as
   whether an order was sent, stays in the sheet (`Why`).
 
 ## Done means seen

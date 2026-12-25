@@ -1,7 +1,7 @@
 import { Button } from "@sunshine/kit/button";
 import { Drawer } from "@sunshine/kit/drawer";
 import { cn } from "@sunshine/kit/utils";
-import { CircleAlert, Fingerprint, type LucideIcon } from "lucide-react";
+import { CircleAlert, Fingerprint, X, type LucideIcon } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
 import { floats, Pane } from "./glass";
 
@@ -91,6 +91,8 @@ interface Sheet {
   /** Left out where only a button of its own may close it. */
   onClose?: () => void;
   title: string;
+  /** A button that closes it, before the title. */
+  close?: boolean;
   /** A picture over the title. */
   art?: ReactNode;
   /** What is done rarely, beside the title. */
@@ -130,8 +132,21 @@ export function Sheet(p: Sheet) {
               )}
               {it.art && <div className="px-6 pt-9 pb-2">{it.art}</div>}
               <div
-                className={cn("flex items-start gap-2.5 pr-5 pb-1 pl-6", it.art ? "pt-4" : "pt-7")}
+                className={cn(
+                  "flex gap-2.5 pb-1",
+                  it.close
+                    ? "items-center px-4 pt-5 text-center"
+                    : cn("items-start pr-5 pl-6", it.art ? "pt-4" : "pt-7"),
+                )}
               >
+                {it.close && (
+                  <Drawer.Close
+                    aria-label="关闭"
+                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-secondary text-title outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70"
+                  >
+                    <X className="size-5" />
+                  </Drawer.Close>
+                )}
                 <Drawer.Title className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
                   {it.title}
                 </Drawer.Title>
@@ -181,6 +196,8 @@ export function Do(p: {
   second?: boolean;
   danger?: boolean;
   signs?: boolean;
+  /** As high as the slide it stands for. */
+  tall?: boolean;
   disabled?: boolean;
 }) {
   return (
@@ -190,7 +207,7 @@ export function Do(p: {
       variant={p.second ? "secondary" : p.danger ? "destructive" : "default"}
       disabled={p.disabled}
       onClick={p.onClick}
-      className="h-13! text-base!"
+      className={p.tall ? "h-16! text-[1.0625rem]!" : "h-13! text-base!"}
     >
       {p.signs && <Fingerprint className="size-[1.1875rem]!" />}
       {p.children}

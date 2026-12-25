@@ -190,17 +190,17 @@ it("the signing sheet goes through every state it has", async () => {
     navigator.credentials.get = () =>
       new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
   });
-  await d.owner.press("签名并发送");
+  await d.owner.slide();
   await button("等你验证").waitFor();
   seen.signing_page.add("signing");
-  await d.owner.sees("什么都没发送");
+  await d.owner.sees("刷脸没有完成，订单没有发送");
   await d.shot(d.owner, "phone-sign-failed");
   await d.owner.finger(true);
 
   // Refused by the engine, and no word from it: both lead back to the order as it now is.
   const { sent } = await d.s.okx();
   say("waiting");
-  await d.owner.press("签名并发送");
+  await d.owner.slide();
   await button("引擎正在核对").waitFor();
   seen.signing_page.add("submitting");
   say("failed", "引擎说不行");
@@ -220,15 +220,19 @@ it("the signing sheet goes through every state it has", async () => {
   await d.owner.toSign(close);
   await button("签名并发送").waitFor();
   say("expired");
-  await d.owner.press("签名并发送");
+  await d.owner.slide();
   await d.owner.sees("引擎没有回复");
   d.s.tamper = undefined;
   // It had arrived, as the order itself says.
   await d.owner.go(`/orders/${close}`);
   await d.owner.status("已成交");
 
-  await d.owner.sign(await d.next());
+  await d.owner.toSign(await d.next());
+  await d.owner.slide();
+  await button("已提交").waitFor({ timeout: 60_000 });
   seen.signing_page.add("done");
+  await d.shot(d.owner, "phone-sign-done");
+  await dialog().waitFor({ state: "hidden" });
   await d.owner.page.waitForURL(`${CONSOLE}/orders/**`);
 });
 
