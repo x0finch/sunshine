@@ -180,6 +180,12 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   expect((await d.s.okx()).telegram).toContain("✅ <b>引擎连上了</b>");
   await d.owner.page.waitForTimeout(8000);
   expect(await fallen()).toBe(1);
-  await d.owner.go("/strategies/vol-watch");
+});
+
+it("a page whose engine is gone says how old its figures are", async () => {
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+  await d.s.kill("engine");
   await d.owner.sees("1 分钟前更新", 90);
 });
