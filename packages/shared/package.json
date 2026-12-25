@@ -7,11 +7,11 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "schemas": "node src/write-schemas.ts",
     "test": "vp test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@sunshine/venues": "workspace:*",
     "canonicalize": "catalog:",
     "zod": "catalog:"
   },

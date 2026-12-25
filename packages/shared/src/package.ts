@@ -1,13 +1,13 @@
-// What an agent submits: a strategy or a venue, as three small files. The same rules run where
-// a package is submitted and, from the schema written out of them, in the engine.
+// What an agent submits: a strategy, as three small files. The same rules run where
+// a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
+import { VENUES, type VenueId } from "@sunshine/venues/request";
 
 const slug = z
   .string()
   .regex(/^[a-z][a-z0-9-]{1,38}[a-z0-9]$/, "小写字母、数字和连字符，3 到 40 个字符");
 const key = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 const text = z.string().min(1).max(200);
-const https = z.string().regex(/^https:\/\/[a-z0-9.-]+$/);
 const scalar = z.union([z.number(), z.string().max(80)]);
 
 export const Param = z.strictObject({
@@ -26,8 +26,12 @@ export const StrategyManifest = z.strictObject({
   id: slug,
   name: z.string().max(40).regex(/\S/, "名字不能是空的"),
   kind: z.enum(["code", "agent", "monitor"]),
-  trades: z.boolean(),
-  venue: slug.describe("The venue package it reads from and trades on."),
+  keys: z
+    .array(z.enum(["read", "trade"]))
+    .max(2)
+    .refine((k) => new Set(k).size === k.length, "写重了")
+    .describe("What it does with keys: read the account, propose orders, both or neither."),
+  venue: z.enum(Object.keys(VENUES) as VenueId[]).describe("The exchange it reads and trades on."),
   every: z.int().min(1).max(86_400).describe("Seconds between two calls of tick()."),
   params: z.record(key, Param).default({}),
   commands: z
@@ -43,31 +47,20 @@ export const StrategyManifest = z.strictObject({
     .default({})
     .describe("Which state of this version each state of the version before continues in."),
 });
-export const VenueManifest = z.strictObject({
-  type: z.literal("venue"),
-  id: slug,
-  name: z.string().max(40).regex(/\S/, "名字不能是空的"),
-  live: https,
-  demo: https,
-  public: z.array(z.string().regex(/^\//)).max(40).describe("Path prefixes anyone may read."),
-  private: z
-    .array(z.string().regex(/^\//))
-    .max(40)
-    .describe("Path prefixes read with the read-only key."),
-  identity: z
-    .string()
-    .regex(/^\//)
-    .describe("A private path whose answer says whose key asks and what it may do."),
-  orders: z
-    .array(z.string().regex(/^\//))
-    .max(10)
-    .describe("Exact paths a signed order may go to."),
-  algorithm: z.enum(["okx-hmac-sha256"]),
-  window: z.int().min(5).max(60).describe("Seconds a signed request stays valid."),
-});
-export const Manifest = z.discriminatedUnion("type", [StrategyManifest, VenueManifest]);
-export type Manifest = z.infer<typeof Manifest>;
 export type StrategyManifest = z.infer<typeof StrategyManifest>;
+
+/** Whether it proposes orders. A version from before `keys` declares none and proposes nothing. */
+export const trades = (m: Pick<StrategyManifest, "keys">): boolean =>
+  m.keys?.includes("trade") ?? false;
+
+/** Whether it reads the account itself. */
+export const reads = (m: Pick<StrategyManifest, "keys">): boolean =>
+  m.keys?.includes("read") ?? false;
+
+/** The keys the owner picks for it. An order takes both, whatever the strategy itself reads: the
+ * platform looks orders and positions up with the read-only one. */
+export const keysOf = (m: Pick<StrategyManifest, "keys">): ("trade" | "read")[] =>
+  trades(m) ? ["trade", "read"] : (m.keys ?? []);
 
 /** Commands every strategy has, which the platform itself runs. */
 export const PLATFORM_COMMANDS: Record<string, { label: string; danger: boolean }> = {
@@ -146,12 +139,11 @@ export function pageProblems(page: PageSpec, m: StrategyManifest): string[] {
   walk(page.root);
   const funds = [...seen].filter((id) => page.elements[id]?.type === "Funds").length;
   if (funds > 1) out.push("ui.json: more than one Funds");
-  if (m.trades && funds === 0) out.push("ui.json: a strategy that trades shows its Funds");
+  if (trades(m) && funds === 0) out.push("ui.json: a strategy that trades shows its Funds");
   return out;
 }
 
-export function manifestProblems(m: Manifest): string[] {
-  if (m.type === "venue") return [];
+export function manifestProblems(m: StrategyManifest): string[] {
   const out: string[] = [];
   const states = Object.keys(m.states.labels);
   const known = (s: string, at: string) =>
@@ -160,7 +152,7 @@ export function manifestProblems(m: Manifest): string[] {
   for (const t of m.states.transitions)
     for (const s of [...t.from, t.to]) known(s, "states.transitions");
   for (const s of Object.values(m.carries)) known(s, "carries");
-  if (m.kind === "monitor" && m.trades) out.push("manifest.json: a monitor does not trade");
+  if (m.kind === "monitor" && trades(m)) out.push("manifest.json: a monitor does not trade");
   for (const name of Object.keys(m.commands))
     if (name in PLATFORM_COMMANDS || name in m.params)
       out.push(`manifest.json: command ${name} is taken`);
@@ -183,13 +175,13 @@ export function inRange(p: Param, v: unknown): boolean {
   );
 }
 
-const CODE = { strategy: "strategy.py", venue: "venue.py" } as const;
+export const CODE = "strategy.ts";
 export const MAX_PACKAGE_BYTES = 128 * 1024;
 
 /** The files of a package read and checked; every problem at once, so an agent fixes them in one go. */
 export function readPackage(
   files: Record<string, string>,
-): { ok: true; manifest: Manifest } | { ok: false; problems: string[] } {
+): { ok: true; manifest: StrategyManifest } | { ok: false; problems: string[] } {
   const no = (...problems: string[]) => ({ ok: false as const, problems });
   if (Object.values(files).reduce((n, f) => n + f.length, 0) > MAX_PACKAGE_BYTES)
     return no("larger than 128 KB");
@@ -203,22 +195,18 @@ export function readPackage(
     }
   };
   try {
-    const m = Manifest.safeParse(parse("manifest.json"));
+    const m = StrategyManifest.safeParse(parse("manifest.json"));
     if (!m.success)
       return no(...m.error.issues.map((i) => `manifest.json ${where(i.path)}${i.message}`));
     const manifest = m.data;
     const problems = manifestProblems(manifest);
-    const code = CODE[manifest.type];
-    if (!files[code]?.trim()) problems.push(`${code} is missing`);
-    const allowed =
-      manifest.type === "strategy" ? [code, "manifest.json", "ui.json"] : [code, "manifest.json"];
+    if (!files[CODE]?.trim()) problems.push(`${CODE} is missing`);
     for (const f of Object.keys(files))
-      if (!allowed.includes(f)) problems.push(`${f} is not part of a package`);
-    if (manifest.type === "strategy") {
-      const page = PageSpec.safeParse(parse("ui.json"));
-      if (page.success) problems.push(...pageProblems(page.data, manifest));
-      else problems.push(...page.error.issues.map((i) => `ui.json ${where(i.path)}${i.message}`));
-    }
+      if (![CODE, "manifest.json", "ui.json"].includes(f))
+        problems.push(`${f} is not part of a package`);
+    const page = PageSpec.safeParse(parse("ui.json"));
+    if (page.success) problems.push(...pageProblems(page.data, manifest));
+    else problems.push(...page.error.issues.map((i) => `ui.json ${where(i.path)}${i.message}`));
     return problems.length ? { ok: false, problems } : { ok: true, manifest };
   } catch (e) {
     return no((e as Error).message);

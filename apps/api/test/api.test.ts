@@ -210,7 +210,7 @@ describe("an agent", () => {
     ).toContain("vol-watch@1");
     const changed = {
       ...watcher(),
-      "strategy.py": `${watcher()["strategy.py"]}        ctx.log("看过了")\n`,
+      "strategy.ts": `${watcher()["strategy.ts"]}// 看过了\n`,
     };
     expect(
       (
@@ -315,15 +315,14 @@ describe("what the engine reports", () => {
         topic: "strategy",
         asks: false,
         text: "开始运行",
-        state: "sent",
-        count: 1,
+        about: null,
         at,
       },
     },
     {
       rev: 16,
       kind: "notice",
-      data: { id: "n2", topic: "code", asks: true, text: "等你审核", state: "sent", count: 1, at },
+      data: { id: "n2", topic: "code", asks: true, text: "等你审核", about: null, at },
     },
   ];
   it("sent twice is stored once, and an older report never replaces a newer one", async () => {
@@ -343,7 +342,10 @@ describe("what the engine reports", () => {
     expect(await json(w.call("/api/logs/vol-watch", { as: owner }))).toHaveLength(1);
     // What asks for a decision waits among the approvals and is no news.
     for (const as of [owner, viewer])
-      expect(await json(w.call("/api/notices", { as }))).toMatchObject([{ id: "n1" }]);
+      expect(await json(w.call("/api/notices", { as }))).toMatchObject([
+        { topic: "alert", text: "引擎连上了。" },
+        { id: "n1" },
+      ]);
   });
   it("what a strategy has is one figure a day, its last, by the reader's own midnight", async () => {
     const funds = { metric: "funds", coin: "BTC", now: 0.03 };
@@ -438,7 +440,7 @@ it("the guide shows the example the engine's tests run, and it passes the check 
     {},
   ) as object;
   expect(JSON.stringify(fresh)).toBe(JSON.stringify(example));
-  expect(guide).toContain(example["strategy.py"]);
+  expect(guide).toContain(example["strategy.ts"]);
   expect(
     JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
   ).toMatchObject({ ok: true });

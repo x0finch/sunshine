@@ -1,7 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
-import { PLATFORM_COMMANDS, type StrategyManifest } from "@sunshine/shared/package";
+import { PLATFORM_COMMANDS, trades, type StrategyManifest } from "@sunshine/shared/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { amount, decimals } from "@sunshine/shared/funds";
@@ -34,7 +34,7 @@ import {
   Warn,
   warnButton,
 } from "@/parts/frame";
-import { KeyPicker, useUsable } from "@/parts/keys";
+import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { StrategyUI } from "@/parts/strategy-ui";
@@ -57,13 +57,13 @@ function Strategy() {
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
-  const manifest = data?.manifest?.type === "strategy" ? data.manifest : null;
+  const manifest = data?.manifest ?? null;
   const command = useCallback(
     (name: string) => {
       const c = PLATFORM_COMMANDS[name] ?? manifest!.commands[name]!;
       ask({
         // The one thing nobody would guess: what it holds stays open.
-        title: `${manifest!.name}：${c.label}${name === "take_off" && manifest!.trades ? "，持仓不会自动平掉" : ""}？`,
+        title: `${manifest!.name}：${c.label}${name === "take_off" && trades(manifest!) ? "，持仓不会自动平掉" : ""}？`,
         button: "确定",
         danger: c.danger,
         wish: { kind: "command", target: id, name, value: null },
@@ -186,7 +186,7 @@ function Strategy() {
         ) : (
           <p className="px-5 pt-6 text-sm text-dim">还没有上线</p>
         )}
-        {manifest.trades && <Orders id={id} signed={board?.signed ?? []} />}
+        {trades(manifest) && <Orders id={id} signed={board?.signed ?? []} />}
       </Thing>
       <Sheets>{tab === "versions" && <Versions data={data} onClose={close} />}</Sheets>
       <Sheets>{tab === "logs" && owner && <Logs id={id} onClose={close} />}</Sheets>
@@ -201,7 +201,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose:
   const { s, manifest } = p;
   const ask = useAsk();
   const [picked, setKeys] = useState<Keys>(s.keys);
-  const keys = useUsable(picked, true);
+  const { keys, missing } = needed(manifest, useUsable(picked, true));
   const same = keys.trade === s.keys.trade && keys.read === s.keys.read;
   return (
     <Sheet
@@ -211,7 +211,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose:
       foot={
         <Do
           signs
-          disabled={same || (manifest.trades && !(keys.trade && keys.read))}
+          disabled={same || !!missing}
           onClick={() => {
             p.onClose();
             ask({
@@ -227,7 +227,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose:
         </Do>
       }
     >
-      <KeyPicker venue={manifest.venue} trades={manifest.trades} value={keys} set={setKeys} />
+      <KeyPicker manifest={manifest} value={keys} set={setKeys} />
     </Sheet>
   );
 }
@@ -252,7 +252,7 @@ function Orders({ id, signed }: { id: string; signed: string[] }) {
 
 const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: "text-warning" };
 function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
-  const params = data.manifest?.type === "strategy" ? data.manifest.params : {};
+  const params = data.manifest?.params ?? {};
   const funds = data.strategy?.funds;
   const digits = decimals(funds?.now ?? 0);
   return (

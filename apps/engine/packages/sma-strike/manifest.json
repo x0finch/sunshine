@@ -1,0 +1,71 @@
+{
+  "type": "strategy",
+  "id": "sma-strike",
+  "name": "均线卖期权",
+  "kind": "code",
+  "keys": ["read", "trade"],
+  "venue": "okx",
+  "every": 60,
+  "params": {
+    "leverage": { "label": "杠杆", "unit": " 倍", "default": 1, "options": [0.5, 1, 1.5, 2] },
+    "target_days": {
+      "label": "目标到期",
+      "unit": " 天",
+      "default": 14,
+      "options": [7, 10, 14, 21, 30]
+    },
+    "min_days": { "label": "最短到期", "unit": " 天", "default": 8, "options": [3, 5, 8, 10, 14] },
+    "max_days": {
+      "label": "最长到期",
+      "unit": " 天",
+      "default": 21,
+      "options": [10, 14, 21, 30, 45]
+    },
+    "max_spread": {
+      "label": "买卖价差超过多少不卖",
+      "unit": "%",
+      "default": 25,
+      "options": [10, 15, 25, 35, 50]
+    },
+    "emergency_loss": {
+      "label": "浮亏超过权益多少就平仓",
+      "unit": "%",
+      "default": 15,
+      "options": [5, 10, 15, 20]
+    },
+    "max_daily_loss": {
+      "label": "一天跌多少就停手",
+      "unit": "%",
+      "default": 8,
+      "options": [3, 5, 8, 10]
+    },
+    "window": {
+      "label": "开仓最晚等到决策后",
+      "unit": " 小时",
+      "default": 6,
+      "options": [3, 6, 9, 12]
+    }
+  },
+  "commands": {
+    "close_now": { "label": "立即平仓", "danger": true },
+    "clear_halt": { "label": "解除停手", "danger": true }
+  },
+  "states": {
+    "initial": "watching",
+    "labels": { "watching": "空仓", "opening": "等开仓", "holding": "持仓中", "closing": "等平仓" },
+    "transitions": [
+      { "from": ["watching"], "on": "found", "to": "holding" },
+      { "from": ["watching"], "on": "open_proposed", "to": "opening" },
+      { "from": ["opening"], "on": "open_ended", "to": "watching" },
+      { "from": ["holding"], "on": "close_proposed", "to": "closing" },
+      { "from": ["closing"], "on": "close_ended", "to": "holding" },
+      { "from": ["holding"], "on": "gone", "to": "watching" }
+    ]
+  },
+  "carries": {
+    "watching": "watching",
+    "opening": "opening",
+    "holding": "holding",
+    "closing": "closing"
+  }
+}

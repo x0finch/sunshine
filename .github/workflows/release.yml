@@ -56,6 +56,10 @@ jobs:
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .node-version
+      - run: npm install --global "$(jq -r .packageManager package.json)"
       # Before anything is touched: every setting is there and the hosts fit together.
       - name: Settings
         env:
@@ -65,14 +69,9 @@ jobs:
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
-        run: python3 scripts/release_settings.py
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sunshine/console build
+        run: node scripts/release_settings.ts
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @sunshine/console build
         env:
           VITE_BUILD: ${{ github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
@@ -86,27 +85,29 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: |
           set -euo pipefail
-          find_db() { pnpm exec wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
+          find_db() { bunx wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
           id=$(find_db)
           if [ -z "$id" ]; then
-            pnpm exec wrangler d1 create sunshine
+            bunx wrangler d1 create sunshine
             id=$(find_db)
           fi
           test -n "$id"
           sed -i "s/\"database_id\": \"local\"/\"database_id\": \"$id\"/" wrangler.jsonc
           hash() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
           jq -n --arg s "$(hash "$SETUP_CODE")" --arg e "$(hash "$ENGINE_TOKEN")" \
-            '{SETUP_HASH: $s, ENGINE_HASH: $e}' > "$RUNNER_TEMP/hashes.json"
-          pnpm exec wrangler d1 migrations apply sunshine --remote
-          pnpm exec wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/hashes.json" \
-            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST"
+            '{SETUP_HASH: $s, ENGINE_HASH: $e, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
+            > "$RUNNER_TEMP/secrets.json"
+          bunx wrangler d1 migrations apply sunshine --remote
+          bunx wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
+            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \
+            --var "TELEGRAM_CHAT:$TELEGRAM_CHAT"
       - name: Engine
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
-          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
         run: |
           set -euo pipefail
@@ -114,8 +115,9 @@ jobs:
             echo "::error::FLY_API_TOKEN 打不开 $APP，用 fly tokens create deploy -a $APP 重新生成"
             exit 1
           fi
-          # The app was v2's, and a secret of these names would win over fly.toml.
-          for name in DRY_RUN TRADING_ENABLED; do
+          # The app was v2's, and a secret of the first two names would win over fly.toml. Telegram's
+          # belong to the console alone.
+          for name in DRY_RUN TRADING_ENABLED TELEGRAM_TOKEN TELEGRAM_CHAT; do
             if jq -e --arg n "$name" 'any(.[]; .name == $n)' <<< "$names" > /dev/null; then
               flyctl secrets unset "$name" --stage --app "$APP"
             fi
@@ -124,19 +126,12 @@ jobs:
           if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = 0 ]; then
             flyctl volumes create data --app "$APP" --region "$REGION" --size 1 --yes
           fi
-          # The keys at the exchange are bound to this address: never a second one.
-          ips=$(flyctl ips list --app "$APP" --json)
-          if ! jq -e 'any(.[]; any(.[]; . == "egress_v4"))' <<< "$ips" > /dev/null; then
-            flyctl ips allocate-egress --app "$APP" --region "$REGION" --yes
-          fi
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
           CONSOLE_ORIGIN=https://$CONSOLE_HOST
           RP_ID=$CONSOLE_HOST
           OWNER_KEYS=$OWNER_KEYS
           ENGINE_TOKEN=$ENGINE_TOKEN
-          TELEGRAM_TOKEN=$TELEGRAM_TOKEN
-          TELEGRAM_CHAT=$TELEGRAM_CHAT
           HEARTBEAT_URL=$HEARTBEAT_URL
           END
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
@@ -151,16 +146,10 @@ jobs:
           sleep 45
           if ! machines | jq -e --argjson since "$since" 'length > 0 and all(.[]; .state == "started"
               and all(.events[]?; .type != "exit" or .timestamp < $since))' > /dev/null; then
-            flyctl logs --app "$APP" --no-tail | grep -A 30 Traceback | tail -40 || true
+            flyctl logs --app "$APP" --no-tail | grep -A 30 -iE "error|panic" | tail -40 || true
             echo "::error::引擎启动后没有留在运行状态，看上面的日志"
             exit 1
           fi
-          {
-            echo "## 引擎的出口地址"
-            echo '```'
-            flyctl ips list --app "$APP"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
       - name: What is left for the owner
         run: |
           {
@@ -168,9 +157,9 @@ jobs:
             if [ "$OWNER_KEYS" = "[]" ]; then
               echo "1. 用手机打开 https://$CONSOLE_HOST/setup ，输入 SETUP_CODE，创建通行密钥。"
               echo "2. 点“连接引擎”，把里面的值存成环境变量 OWNER_KEYS，再运行一次 Release。"
-              echo "3. 在 OKX 同一个账户下建两把密钥，都绑定上面的 IPv4 地址："
+              echo "3. 在 OKX 同一个账户下建两把密钥，不用绑定 IP："
               echo "   交易密钥给读取和交易权限，不给提币权限；只读密钥只给读取权限。"
-              echo "4. 批准交易所包后，在“密钥”页添加这两把。"
+              echo "4. 在“密钥”页添加这两把。"
             else
               echo "没有要做的了。"
             fi

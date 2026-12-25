@@ -1,7 +1,5 @@
 # Context for the engine's image, built from the repository root.
 **/node_modules
-**/.venv
-**/__pycache__
 **/dist
 **/.vite
 **/.wrangler
@@ -9,8 +7,8 @@
 .github
 **/.env
 **/.env.*
-apps/api
-apps/console
-apps/e2e
-apps/engine/tests
-packages
+apps/*/*
+!apps/*/package.json
+packages/kit/src
+packages/*/test
+!apps/engine/src

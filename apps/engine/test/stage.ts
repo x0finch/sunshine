@@ -1,0 +1,460 @@
+// The engine as it runs, between a stand-in for OKX and one for the frontend. The owner's phone is
+// played by its keys: a passkey, the trade key and the seal.
+import { test } from "bun:test";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
+import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
+import { VENUES, type VenueKey } from "@sunshine/venues/request";
+import type { SyncBody } from "@sunshine/shared/records";
+import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
+import { seal } from "@sunshine/shared/seal";
+import { Engine } from "../src/app.ts";
+import { Config, PACE } from "../src/config.ts";
+import type { Package } from "../src/store.ts";
+import { iso } from "../src/util.ts";
+import { scene as counted } from "./made.ts";
+import { expiries, Okx, READ, TRADE } from "./okx.ts";
+
+const PACKAGES = join(import.meta.dirname, "../packages");
+export const RP = "sunshine.test";
+export const ORIGIN = "https://console.sunshine.test";
+type Json = Record<string, any>;
+export type Files = Record<string, string>;
+const OKX = VENUES.okx;
+
+/** A trader that does what its commands say, so a test decides when it proposes. */
+const TRADER = `
+import { inspect } from "node:util";
+export class Strategy {
+  start(ctx) { ctx.memory.starts = (ctx.memory.starts ?? 0) + 1; }
+  tick(ctx) {
+    ctx.report({ starts: ctx.memory.starts, ended: ctx.memory.ended ?? [] });
+    ctx.metric("funds", 0.02 + (ctx.memory.made ?? 0));
+  }
+  order(ctx, order) {
+    (ctx.memory.ended ??= []).push([order.id, order.state]);
+    if (order.state === "filled") ctx.move(order.kind === "open" ? "bought" : "sold");
+    this.tick(ctx);
+  }
+  async command(ctx, name, value) {
+    const order = { instrument: INSTRUMENT, side: "buy", size: value || "1", price: "0.05" };
+    if (name === "buy") ctx.propose("open", order, "测试", 10);
+    else if (name === "sell") ctx.propose("close", { ...order, side: "sell" }, "测试", 10);
+    else if (name === "exit") process.exit(3);
+    else if (name === "hang") for (;;);
+    else if (name === "raise") {
+      ctx.memory.never = true;
+      throw new Error("坏了");
+    } else if (name === "earn") {
+      ctx.memory.made = Number(value);
+      this.tick(ctx);
+    } else if (name === "try") {
+      const run = new Function("ctx", "load", "return (async () => (" + value + "))()");
+      try {
+        ctx.log(inspect(await run(ctx, (it) => import(it))));
+      } catch (e) {
+        ctx.log(e.name + ": " + (e.code ?? "") + " " + e.message);
+      }
+    }
+  }
+}
+`;
+export const INSTRUMENT = `BTC-USD-${expiries()[2]}-100000-C`;
+
+export function trader({ code = "", ...changes }: Json = {}): Files {
+  const names = ["buy", "sell", "exit", "hang", "raise", "earn", "try"];
+  const manifest = {
+    ...{ type: "strategy", id: "trader", name: "试单", kind: "code", keys: ["trade"] },
+    ...{ venue: "okx", every: 1 },
+    params: { size: { label: "大小", default: 1, options: [1, 2, 3] } },
+    commands: Object.fromEntries(names.map((n) => [n, { label: n }])),
+    states: {
+      initial: "flat",
+      labels: { flat: "空仓", holding: "持仓中" },
+      transitions: [
+        { from: ["flat"], on: "bought", to: "holding" },
+        { from: ["holding"], on: "sold", to: "flat" },
+      ],
+    },
+    carries: { flat: "flat", holding: "holding" },
+    ...changes,
+  };
+  const f = { type: "Funds", props: { metric: "funds", coin: "BTC" } };
+  const page = { root: "p", elements: { p: { type: "Stack", children: ["f"] }, f } };
+  return {
+    "strategy.ts": `// @ts-nocheck\nconst INSTRUMENT = "${INSTRUMENT}";\n${TRADER}${code}`,
+    "manifest.json": JSON.stringify(manifest),
+    "ui.json": JSON.stringify(page),
+  };
+}
+
+export function folder(name: string): Files {
+  const files = readdirSync(join(PACKAGES, name)).filter((f) => /\.(ts|json)$/.test(f));
+  return Object.fromEntries(files.map((f) => [f, readFileSync(join(PACKAGES, name, f), "utf8")]));
+}
+
+interface Upload {
+  rev: number;
+  kind: string;
+  data: Json;
+}
+
+/** What the engine talks to: it hands over what waits and keeps what it is told. */
+class Frontend {
+  down = false;
+  /** The next answers are lost after the frontend stored what came. */
+  lose = 0;
+  requests: Json[] = [];
+  packages: Package[] = [];
+  uploads = new Map<number, Upload>();
+  readonly #records = new Map<string, Upload>();
+  authorized = true;
+  url = "";
+  port = 0;
+  readonly #hold: { on: boolean; held: boolean } = { on: false, held: false };
+  readonly #server: Server = createServer((q, r) => {
+    void (async () => {
+      const raw = await text(q);
+      if (this.#hold.on) {
+        // Nothing of it is stored, and it is never answered.
+        this.#hold.held = true;
+        return;
+      }
+      this.authorized &&= q.headers.authorization === "Bearer engine-token";
+      if (this.down) return void r.writeHead(503).end();
+      const answer = this.#sync(JSON.parse(raw) as SyncBody);
+      if (this.lose > 0) {
+        this.lose--;
+        return void q.socket.destroy();
+      }
+      r.end(JSON.stringify(answer));
+    })();
+  });
+
+  async up(): Promise<void> {
+    await new Promise<void>((done) => this.#server.listen(0, "127.0.0.1", done));
+    this.port = (this.#server.address() as AddressInfo).port;
+    this.url = `http://127.0.0.1:${this.port}`;
+  }
+  close(): void {
+    this.#server.close();
+    this.#server.closeAllConnections();
+  }
+  /** From here on a call reaches it and gets lost before anything of it is stored. */
+  hold(on: boolean): void {
+    this.#hold.on = on;
+    if (!on) this.#server.closeAllConnections();
+  }
+  get held(): boolean {
+    return this.#hold.held;
+  }
+
+  #sync(body: SyncBody): Json {
+    for (const u of body.uploads as Upload[]) {
+      this.uploads.set(u.rev, u);
+      const key = `${u.kind} ${u.data.id ?? ""}`;
+      if (u.rev >= (this.#records.get(key)?.rev ?? 0)) this.#records.set(key, u);
+    }
+    const answered = new Set(this.of("answer").map((a) => a.id));
+    return {
+      now: iso(new Date()),
+      requests: this.requests.filter((r) => !answered.has(r.request.id)),
+      packages: this.packages.filter((p) => p.seq > body.after).slice(0, 5),
+    };
+  }
+
+  of(kind: string): Json[] {
+    return [...this.uploads.values()]
+      .filter((u) => u.kind === kind)
+      .sort((a, b) => a.rev - b.rev)
+      .map((u) => u.data);
+  }
+  /** What the owner is told. */
+  get said(): string[] {
+    return this.of("notice").map((n) => n.text);
+  }
+  get log(): string[] {
+    return this.of("log").map((x) => x.text);
+  }
+  ids(kind: string): string[] {
+    return [...this.#records.values()].filter((u) => u.kind === kind).map((u) => u.data.id);
+  }
+  /** Undefined until it was told of it. */
+  find(kind: string, id: string): Json | undefined {
+    return this.#records.get(`${kind} ${id}`)?.data;
+  }
+  record(kind: string, id: string): Json {
+    const found = this.find(kind, id);
+    if (!found) throw new Error(`no ${kind} ${id}`);
+    return found;
+  }
+}
+
+/** Those that need no passkey: they only stop something. */
+const PLAIN = ["reject_order", "reject_version", "ban", "stop", "rename", "remove_key"];
+
+export class Stage {
+  readonly okx = new Okx();
+  readonly front = new Frontend();
+  config!: Config;
+  #engine: Engine | null = null;
+  /** The library's keys a strategy approved here gets. */
+  keys: { trade: string | null; read: string | null } = { trade: null, read: null };
+  #shift = 0;
+  readonly #passkey: KeyObject;
+  readonly #credential = randomBytes(16).toString("base64url");
+  readonly #spki: string;
+
+  constructor() {
+    const made = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    this.#passkey = made.privateKey;
+    this.#spki = made.publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+  }
+
+  async set({ dir, pace, ...changes }: Json & { dir: string }): Promise<this> {
+    await Promise.all([this.okx.up(), this.front.up()]);
+    const { heartbeat, ...config } = changes;
+    this.config = new Config({
+      data: join(dir, "engine"),
+      url: this.front.url,
+      token: "engine-token",
+      owner: [{ credential_id: this.#credential, spki: this.#spki }],
+      rpId: RP,
+      origin: ORIGIN,
+      trading: true,
+      venueUrls: { okx: this.okx.url },
+      heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
+      // Confining takes root; the test of the confinement itself always has it.
+      unconfined: process.getuid!() !== 0,
+      pace: { ...PACE, sync: 0.1, poll: 0.5, ...pace },
+      ...config,
+    });
+    return this;
+  }
+
+  get engine(): Engine {
+    return this.#engine!;
+  }
+  /** How many seconds everyone's clock is ahead. */
+  get shift(): number {
+    return this.#shift;
+  }
+  set shift(seconds: number) {
+    this.#shift = seconds;
+    this.okx.ahead = seconds * 1000;
+  }
+  now = (): Date => new Date(Date.now() + this.#shift * 1000);
+  later(seconds: number): string {
+    return iso(new Date(this.now().getTime() + seconds * 1000));
+  }
+
+  // The engine's life.
+
+  async up(): Promise<void> {
+    this.#engine = new Engine(this.config, fetch, this.now);
+    await this.#engine.run();
+  }
+  /** Ends the engine as a power cut would: nothing is said to anyone, storage as it is. */
+  crash(): Promise<void> {
+    return this.engine.close();
+  }
+  async close(): Promise<void> {
+    await this.#engine?.close();
+    this.okx.close();
+    this.front.close();
+  }
+
+  async until<T>(what: () => T, seconds = 20): Promise<NonNullable<T>> {
+    const end = performance.now() + seconds * 1000;
+    for (;;) {
+      const value = what();
+      if (value) return value;
+      if (performance.now() > end)
+        throw new Error(`did not happen in ${seconds}s: ${String(what)}`);
+      await Bun.sleep(30);
+    }
+  }
+
+  // The agent.
+
+  async submit(files: Files, base = ""): Promise<string> {
+    const name = (JSON.parse(files["manifest.json"]!) as { id: string }).id;
+    const n = 1 + this.front.packages.filter((p) => p.package === name).length;
+    const id = `${name}@${n}`;
+    this.front.packages.push({
+      ...{ seq: this.front.packages.length + 1, id, package: name, n, base, files },
+      ...{ hash: hex(await hashOf(files)), author: "claude", note: "测试" },
+      created_at: iso(this.now()),
+    } as Package);
+    return id;
+  }
+
+  // The owner.
+
+  async passkey(request: Json, origin = ORIGIN): Promise<Assertion> {
+    const sha = (data: string | Buffer): Buffer => createHash("sha256").update(data).digest();
+    const auth = Buffer.concat([sha(RP), Buffer.from([5, 0, 0, 0, 0])]);
+    const challenge = Buffer.from(await hashOf(request)).toString("base64url");
+    const client = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge, origin }));
+    return {
+      credentialId: this.#credential,
+      authenticatorData: auth.toString("base64url"),
+      clientDataJson: client.toString("base64url"),
+      signature: sign("sha256", Buffer.concat([auth, sha(client)]), this.#passkey).toString(
+        "base64url",
+      ),
+    };
+  }
+
+  request(kind: string, target: string, more: Json = {}): Json {
+    return { id: crypto.randomUUID(), kind, target, expires_at: this.later(100), ...more };
+  }
+  async ask(kind: string, target: string, more: Json = {}): Promise<Json> {
+    const r = this.request(kind, target, more);
+    return this.send(r, PLAIN.includes(kind) ? null : await this.passkey(r));
+  }
+  command(name: string, value: unknown = null, target = "trader"): Promise<Json> {
+    return this.ask("command", target, { name, value });
+  }
+  /** A command to the trader, without waiting for what comes of it. */
+  async askAndGo(name: string): Promise<void> {
+    const request = this.request("command", "trader", { name, value: null });
+    this.front.requests.push({ request, assertion: await this.passkey(request), sealed: null });
+  }
+  send(request: Json, assertion: unknown, sealed: unknown = null): Promise<Json> {
+    this.front.requests.push({ request, assertion, sealed });
+    return this.answer(request.id as string);
+  }
+  answer(id: string): Promise<Json> {
+    return this.until(() => this.front.of("answer").find((a) => a.id === id));
+  }
+
+  async approve(version: string, kind = "approve"): Promise<Json> {
+    await this.until(() => this.front.find("version", version));
+    const { hash, files } = this.front.packages.find((p) => p.id === version)!;
+    if (kind === "roll_back") return this.ask(kind, version, { hash });
+    const declared: string[] = JSON.parse(files["manifest.json"]!).keys ?? [];
+    const { trade, read } = this.keys;
+    const keys = {
+      trade: declared.includes("trade") ? trade : null,
+      read: declared.length ? read : null,
+    };
+    return this.ask(kind, version, { hash, keys });
+  }
+
+  /** What the console does with a key typed in: a read-only one is sealed to the engine, of a
+   * trade key only one signed question. Returns its entry and the answer. */
+  async addKey(
+    role: "trade" | "read",
+    key: VenueKey = role === "trade" ? TRADE : READ,
+    name: string = role,
+  ): Promise<[id: string, answer: Json]> {
+    const at = iso(this.now());
+    const id = crypto.randomUUID();
+    const r = this.request("add_key", id, { name, role, venue: "okx", signed_at: at });
+    const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
+    const bound = await keyBinding({ target: id, role, venue: "okx" });
+    const sealed = await this.seal(value, bound);
+    return [id, await this.send(r, await this.passkey(r), sealed)];
+  }
+
+  /** What the console does to use a trade key once: one signed question, sealed to the engine. */
+  async useKey(id: string, key: VenueKey = TRADE): Promise<Json> {
+    const at = iso(this.now());
+    const r = this.request("use_key", id, { signed_at: at });
+    const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
+    const bound = await keyBinding({ target: id, role: "trade", venue: "okx" });
+    return this.send(r, await this.passkey(r), await this.seal(signed, bound));
+  }
+
+  async seal(value: unknown, bound: Bytes): Promise<Sealed> {
+    const engine = await this.until(() => this.front.find("engine", ""));
+    return seal(engine.seal_key as string, value, bound);
+  }
+
+  /** What the phone makes of an order: it signs exactly what it shows. */
+  async signature(
+    order: Json,
+    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: VenueKey } = {},
+  ): Promise<[request: Json, assertion: Assertion, sealed: Sealed]> {
+    const shown = structuredClone(order.shown) as Json;
+    tamper(shown);
+    const at = iso(this.now());
+    const content = await hashOf(shown);
+    const sealed = await this.seal(await OKX.signOrder(shown.request, key, at), content);
+    const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
+    return [r, await this.passkey(r), sealed];
+  }
+  async sign(order: Json): Promise<Json> {
+    return this.send(...(await this.signature(order)));
+  }
+
+  // Shorthands.
+
+  /** The newest order, once it is in this state. */
+  async order(state: string, seconds = 20): Promise<Json> {
+    return this.until(() => {
+      const newest = this.front.ids("order").sort((a, b) => Number(b) - Number(a))[0];
+      const o = newest && this.front.record("order", newest);
+      return o && o.state === state ? o : null;
+    }, seconds);
+  }
+  async fillLibrary(): Promise<void> {
+    for (const role of ["trade", "read"] as const) {
+      const [id, answer] = await this.addKey(role);
+      if (!answer.ok) throw new Error(answer.text as string);
+      this.keys[role] = id;
+    }
+  }
+  /** An engine with its keys. */
+  async open(): Promise<void> {
+    await this.up();
+    await this.fillLibrary();
+  }
+  /** The same with the trader running. */
+  async trading(): Promise<void> {
+    await this.open();
+    await this.done(this.approve(await this.submit(trader())));
+    await this.until(() => this.trader?.state === "running");
+  }
+  get trader(): Json {
+    return this.front.find("strategy", "trader")!;
+  }
+  async done(answer: Promise<Json>): Promise<void> {
+    const { ok, text: why } = await answer;
+    if (!ok) throw new Error(`refused: ${why}`);
+  }
+  async buy(): Promise<Json> {
+    await this.done(this.command("buy"));
+    return this.order("waiting");
+  }
+  /** Waits for a line of the log or a message with these words. */
+  logged(words: string): Promise<unknown> {
+    return this.until(() => this.front.log.some((t) => t.includes(words)));
+  }
+  told(words: string): Promise<unknown> {
+    return this.until(() => this.front.said.some((t) => t.includes(words)));
+  }
+}
+
+export const temporary = (): string => mkdtempSync("/tmp/engine-test-");
+
+/** A scene on a stage of its own; they play side by side. */
+export function play(name: string, scene: (s: Stage) => Promise<void>, config: Json = {}): void {
+  const played = counted();
+  test.concurrent(name, async () => {
+    played();
+    const dir = temporary();
+    const s = await new Stage().set({ dir, ...config });
+    try {
+      await scene(s);
+    } finally {
+      await s.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

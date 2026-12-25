@@ -9,8 +9,9 @@
 
 # The order path, what the apps must agree on, and the page the trade key is opened on.
 /apps/console/src/sign/          @x0finch
-/apps/engine/src/engine/         @x0finch
+/apps/engine/src/                @x0finch
 /apps/engine/packages/           @x0finch
 /apps/api/migrations/            @x0finch
 /contracts/                      @x0finch
 /packages/shared/                @x0finch
+/packages/venues/                @x0finch

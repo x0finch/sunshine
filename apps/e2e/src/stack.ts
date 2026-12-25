@@ -1,5 +1,5 @@
 // The whole of v3 on one machine: the Worker, the console and the engine as they are
-// deployed. Only OKX and Telegram are stand-ins. `pnpm --filter @sunshine/e2e stack`
+// deployed. Only OKX and Telegram are stand-ins. `bun run --filter @sunshine/e2e stack`
 // runs it until it is stopped; the drills in test/ start their own.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
@@ -24,7 +24,7 @@ const QUIET = { WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "fa
 export const CONSOLE = `https://console.${RP}:${TLS}`;
 const PORTS = { console: 9787, okx: 9790 };
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
-/** The keys the stand-in for OKX knows (tests/fake_okx.py). */
+/** The keys the stand-in for OKX knows (apps/engine/test/okx.ts). */
 export const KEYS = {
   交易: { "API Key": "trade-key", "Secret Key": "trade-secret", Passphrase: "trade-pass" },
   只读: { "API Key": "read-key", "Secret Key": "read-secret", Passphrase: "read-pass" },
@@ -82,7 +82,7 @@ export class Stack {
   log = (name: string): string => readFileSync(join(this.dir, `${name}.log`), "utf8");
 
   build(): void {
-    execFileSync("pnpm", ["run", "build"], {
+    execFileSync("bun", ["run", "build"], {
       cwd: join(ROOT, "apps/console"),
       stdio: "pipe",
     });
@@ -102,6 +102,9 @@ export class Stack {
       ORIGIN: CONSOLE,
       SETUP_HASH: sha256(this.setupCode),
       ENGINE_HASH: sha256(this.engineToken),
+      TELEGRAM_URL: OKX,
+      TELEGRAM_TOKEN: "bot",
+      TELEGRAM_CHAT: "1",
     });
     this.run(
       "api",
@@ -118,12 +121,7 @@ export class Stack {
       ],
       "apps/api",
     );
-    this.run(
-      "okx",
-      "uv",
-      ["run", "--no-sync", "python", "-m", "tests.fake_okx", String(PORTS.okx)],
-      "apps/engine",
-    );
+    this.run("okx", "bun", ["test/okx.ts", String(PORTS.okx)], "apps/engine");
     const up = (port: number, path: string) => async () =>
       (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).ok;
     await until(up(PORTS.console, "/api/me"), "the Worker", () => this.log("api"));
@@ -135,7 +133,7 @@ export class Stack {
   }
 
   startEngine(env: Record<string, string> = {}): void {
-    this.run("engine", "uv", ["run", "--no-sync", "python", "-m", "engine"], "apps/engine", {
+    this.run("engine", "bun", ["src/main.ts"], "apps/engine", {
       DATA_DIR: join(this.dir, "engine"),
       CONSOLE_URL: `http://127.0.0.1:${PORTS.console}`,
       ENGINE_TOKEN: this.engineToken,
@@ -144,9 +142,6 @@ export class Stack {
       CONSOLE_ORIGIN: CONSOLE,
       TRADING_ENABLED: "true",
       VENUE_URLS: JSON.stringify({ okx: OKX }),
-      TELEGRAM_URL: OKX,
-      TELEGRAM_TOKEN: "bot",
-      TELEGRAM_CHAT: "1",
       ...env,
     });
   }

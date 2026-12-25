@@ -10,7 +10,7 @@ const BUILD = String(import.meta.env.VITE_BUILD ?? "").slice(0, 7);
 /** What runs here, and whether it does. */
 export function About(p: { open: boolean; onClose: () => void }) {
   const { data } = useQuery(queries.board);
-  const { link, engine, venues } = data ?? {};
+  const { link, engine } = data ?? {};
   return (
     <Sheet {...p} title="关于">
       <dl className="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2.5 leading-6 tabular-nums [&_dt]:text-muted-foreground">
@@ -23,12 +23,6 @@ export function About(p: { open: boolean; onClose: () => void }) {
         </dd>
         <dt>上次连接</dt>
         <dd>{link?.last_seen ? ago(link.last_seen) : "还没有"}</dd>
-        {venues?.map((v) => (
-          <div key={v.id} className="contents">
-            <dt>{v.name} 接口</dt>
-            <dd>第 {v.n} 版</dd>
-          </div>
-        ))}
       </dl>
     </Sheet>
   );

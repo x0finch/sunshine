@@ -1,14 +1,14 @@
 // What each endpoint and tool costs in CPU with as much stored as there can be, in milliseconds:
-// `pnpm --filter @sunshine/api cpu [part of a name]`. Cloudflare allows 10 on the free plan, and
+// `bun run --filter @sunshine/api cpu [part of a name]`. Cloudflare allows 10 on the free plan, and
 // waiting for the database is not counted. The first figure is the usual, the second that of the
 // first call in a new process, where nothing is compiled yet.
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cases, fill, type Call } from "./load.ts";
 import { record, replay, requestOf, type Tape } from "./replay.ts";
-import { ENGINE_HASH, ORIGIN, SETUP_HASH, start } from "./worker.ts";
+import { ENGINE_HASH, ORIGIN, SETUP_HASH, start, TELEGRAM } from "./worker.ts";
 
-const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH };
+const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH, ...TELEGRAM };
 const FILE = "/tmp/one-call.json";
 const used = (since: NodeJS.CpuUsage) => {
   const { user, system } = process.cpuUsage(since);

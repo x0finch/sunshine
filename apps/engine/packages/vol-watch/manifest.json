@@ -3,7 +3,7 @@
   "id": "vol-watch",
   "name": "期权波动率监控",
   "kind": "monitor",
-  "trades": false,
+  "keys": [],
   "venue": "okx",
   "every": 60,
   "params": {

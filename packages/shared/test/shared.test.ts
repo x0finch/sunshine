@@ -1,12 +1,8 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { amount, daily, decimals, together } from "../src/funds.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
-import { readPackage } from "../src/package.ts";
-import { manifestSchema } from "../src/schemas.ts";
+import { keysOf, readPackage } from "../src/package.ts";
 import { watcher } from "./samples.ts";
-
-const root = new URL("../../../contracts/", import.meta.url);
 
 describe("a state machine", () => {
   for (const [name, m] of Object.entries(MACHINES)) {
@@ -72,7 +68,7 @@ describe("a package", () => {
     [
       "trades and no funds to show",
       "manifest.json",
-      (v: any) => Object.assign(v, { kind: "code", trades: true }),
+      (v: any) => Object.assign(v, { kind: "code", keys: ["trade"] }),
       "shows its Funds",
     ],
     [
@@ -90,9 +86,11 @@ describe("a package", () => {
     [
       "a monitor that trades",
       "manifest.json",
-      (v: any) => (v.trades = true),
+      (v: any) => (v.keys = ["trade"]),
       "a monitor does not trade",
     ],
+    ["a key it could not have", "manifest.json", (v: any) => (v.keys = ["withdraw"]), "keys"],
+    ["no word on keys", "manifest.json", (v: any) => delete v.keys, "keys"],
     [
       "a command named like the platform's",
       "manifest.json",
@@ -109,15 +107,21 @@ describe("a package", () => {
     const r = change(file, edit);
     expect(r.ok ? "" : r.problems.join("\n")).toContain(why);
   });
-  it("is refused with a file that is not part of it", () => {
-    expect(readPackage({ ...watcher(), "extra.py": "x" })).toMatchObject({ ok: false });
+  it.each([
+    [[], []],
+    [["read"], ["read"]],
+    // The platform looks its orders up, whether it reads the account itself or not.
+    [["trade"], ["trade", "read"]],
+    [
+      ["read", "trade"],
+      ["trade", "read"],
+    ],
+  ] as const)("that declares %j takes %j of the owner", (keys, needed) => {
+    expect(keysOf({ keys: [...keys] })).toEqual([...needed]);
   });
-});
-
-it("the engine's manifest schema is the one written from this code", () => {
-  expect(
-    JSON.parse(readFileSync(new URL("schemas/package_manifest.schema.json", root), "utf8")),
-  ).toEqual(JSON.parse(JSON.stringify(manifestSchema())));
+  it("is refused with a file that is not part of it", () => {
+    expect(readPackage({ ...watcher(), "strategy.py": "x" })).toMatchObject({ ok: false });
+  });
 });
 
 describe("what a strategy has, day by day", () => {

@@ -1,4 +1,5 @@
 import { hashOf, hex } from "@sunshine/shared/bytes";
+import { venueName, VENUES, isVenue, summaryOf } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {
@@ -8,16 +9,18 @@ import {
   type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
+import { priceOf, titleOf } from "@sunshine/venues/request";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { Do, Sheet, Why } from "@/parts/sheet";
-import { left } from "@/words";
-import { ALGORITHMS } from "./algorithms";
-import { seal } from "./seal";
+import { ESTIMATED, left, UNCHECKED } from "@/words";
+import { seal } from "@sunshine/shared/seal";
 import { open as unlock, touch } from "./vault";
 
+const FACTS =
+  "grid grid-cols-[4.5rem_1fr] gap-x-4 gap-y-2 leading-6 tabular-nums [&_dt]:text-muted-foreground";
 const TOO_LATE = "这张单快过期了，不能再签名";
 
 /** What stands in the way of a signature now, in the order a person should hear it. */
@@ -30,7 +33,11 @@ function whyNot(p: OrderPage, submitting: boolean): string {
   return "";
 }
 
-/** Signs one order. The trade key is opened here, for as long as the signing takes. */
+/** Seconds a signature on it lasts: that much time it must have left. */
+const secondsOf = (venue: string): number => (isVenue(venue) ? VENUES[venue].signatureSeconds : 0);
+
+/** Signs one order. What it says is read here, out of the very request that is signed. The trade
+ * key is opened here, for as long as the signing takes. */
 export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useMe();
   const client = useQueryClient();
@@ -68,7 +75,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const open = ["waiting", "resign"].includes(order.state);
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
-        Date.parse(order.shown.expires_at) - Date.now() - off > order.shown.window * 1000;
+        Date.parse(order.shown.expires_at) - Date.now() - off > secondsOf(order.shown.venue) * 1000;
       if (!open) setWhy(`这张单${label("order", order.state)}，不能再签名`);
       else if (!time) setWhy(TOO_LATE);
       move(open && time ? "SIGNABLE" : "NOT_SIGNABLE");
@@ -90,18 +97,21 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const t = setInterval(() => {
       tick((n) => n + 1);
       const s = o?.shown;
-      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= s.window * 1000)
+      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.venue) * 1000)
         if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
     }, 1000);
     return () => clearInterval(t);
   }, [o, ahead, move]);
 
+  const summary = o ? summaryOf(o.shown) : null;
   const sign = async () => {
-    if (!page || !key || !me || !move("CONFIRM")) return;
-    setWhy("");
+    if (!page || !key || !me) return;
     const { shown } = page.order;
+    if (!isVenue(shown.venue) || summary === null || !move("CONFIRM")) return;
+    setWhy("");
+    const venue = VENUES[shown.venue];
     const content = await hashOf(shown);
-    // The exchange's 30 seconds start here; the engine's clock and this one were just compared.
+    // The venue's 30 seconds start here; the engine's clock and this one were just compared.
     const at = new Date(Date.now() + ahead);
     const request: OwnerRequest = {
       id: crypto.randomUUID(),
@@ -119,12 +129,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         key.credential,
       );
       const opened = await unlock(shown.key, key, secret);
-      const headers = await ALGORITHMS[shown.algorithm]!.sign(
-        opened,
-        request.signed_at,
-        shown.request,
-      );
-      const sealed = await seal(page.engine, headers, content);
+      const signed = await venue.signOrder(shown.request, opened, request.signed_at);
+      const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
     } catch {
       setWhy("没有通过验证，什么都没发送");
@@ -148,14 +154,15 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     await load();
   };
 
-  const body = o ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
-  const unknown = o && !ALGORITHMS[o.shown.algorithm];
-  const said = unknown ? "这个版本的页面还不会签这种单，请刷新" : why;
+  const body =
+    o && summary ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
+  const unread = o !== undefined && summary === null;
+  const said = unread ? "这份请求里有看不懂的内容，不能签名" : why;
   return (
     <Sheet
       open
       onClose={onClose}
-      title={o?.shown.title ?? "正在读取"}
+      title={summary ? titleOf(summary) : o ? "看不懂的订单" : "正在读取"}
       foot={
         <>
           {said && <Why>{said}</Why>}
@@ -171,7 +178,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
           ) : (
             <Do
               signs
-              disabled={state !== "ready" || blocked !== "" || unknown}
+              disabled={state !== "ready" || blocked !== "" || unread}
               onClick={() => void sign()}
             >
               {{
@@ -187,14 +194,18 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     >
       {o && (
         <>
-          <dl className="grid grid-cols-[4.5rem_1fr] gap-x-4 gap-y-2 leading-6 tabular-nums [&_dt]:text-muted-foreground">
-            <dt>价格</dt>
-            <dd>{o.shown.price}</dd>
-            <dt>最大亏损</dt>
-            <dd>{o.kind === "close" ? "平仓，不增加" : `${o.shown.loss}，不含手续费`}</dd>
+          <dl className={FACTS}>
+            {summary && (
+              <>
+                <dt>价格</dt>
+                <dd>{priceOf(summary)}</dd>
+                <dt>方式</dt>
+                <dd>{summary.terms.join("；")}</dd>
+              </>
+            )}
             <dt>账户</dt>
             <dd>
-              {o.shown.venue}，{o.shown.account}
+              {venueName(o.shown.venue)}，{o.shown.account}
               {o.shown.demo && <span className="text-warning">，模拟盘</span>}
             </dd>
             {state !== "closed" && (
@@ -206,12 +217,24 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               </>
             )}
           </dl>
+          <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{ESTIMATED}</h3>
+          <dl className={FACTS}>
+            {[...o.shown.estimate, ["持仓", o.shown.position] as const].map(([k, v]) => (
+              <Fragment key={k}>
+                <dt>{k}</dt>
+                <dd>{v}</dd>
+              </Fragment>
+            ))}
+          </dl>
+          <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{UNCHECKED}</h3>
+          <p className="leading-6">{o.why}</p>
           <h3 className="pt-5 pb-2 text-[0.8125rem] text-dim">真正签名的内容</h3>
           <div className="-mx-2 rounded-[1.375rem] bg-title/6 px-4 py-3 font-mono text-xs leading-[1.375rem]">
             <div className="break-all">
               <span className="text-muted-foreground">{o.shown.request.method}</span>{" "}
-              {o.shown.request.path}
+              {o.shown.request.url}
             </div>
+            {unread && <div className="break-all">{o.shown.request.body}</div>}
             {body.map(([k, v]) => (
               <div key={k} className="flex gap-4">
                 <span className="w-16 shrink-0 text-muted-foreground">{k}</span>

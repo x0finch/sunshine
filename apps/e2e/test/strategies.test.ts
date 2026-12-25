@@ -123,9 +123,9 @@ it("taken off and put back", async () => {
 
 it("a strategy that falls is shown as fallen, and said once", async () => {
   const files = example("vol-watch", fast(1));
-  files["strategy.py"] = files["strategy.py"]!.replace(
-    "def tick(self, ctx):",
-    "def tick(self, ctx):\n        import os; os._exit(3)",
+  files["strategy.ts"] = files["strategy.ts"]!.replace(
+    "tick(ctx: Context): void {",
+    "tick(ctx: Context): void {\n    process.exit(3);",
   );
   await d.agent.submit(files, "会挂的版本", "vol-watch@1");
   await d.owner.approve("vol-watch@2");
@@ -135,6 +135,7 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   const fallen = async () =>
     (await d.s.okx()).telegram.filter((t) => t.startsWith("期权波动率监控 挂了，正在重启")).length;
   await expect.poll(fallen).toBe(1);
+  expect((await d.s.okx()).telegram).toContain("引擎连上了。");
   await d.owner.page.waitForTimeout(8000);
   expect(await fallen()).toBe(1);
 });

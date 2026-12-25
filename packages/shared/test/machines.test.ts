@@ -1,0 +1,101 @@
+// Every state machine in contracts/machines is complete: nothing unreachable, no dead end, no two
+// answers to one event. The broken machines below prove the check sees each of those.
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vite-plus/test";
+import { z } from "zod";
+import { MACHINES, type Machine } from "../src/machine.ts";
+
+const contracts = new URL("../../../contracts/", import.meta.url);
+const text = (path: string): string => readFileSync(new URL(path, contracts), "utf8");
+const schema = z.fromJSONSchema(JSON.parse(text("schemas/machine.schema.json")) as never);
+
+function problems(m: Machine): string[] {
+  const read = schema.safeParse(m);
+  if (!read.success) return read.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+  const states = Object.keys(m.states);
+  const events = Object.keys(m.events);
+  const named = new Set([
+    m.initial,
+    ...m.transitions.flatMap((t) => [...t.from, ...(t.to ? [t.to] : [])]),
+  ]);
+  const used = new Set(m.transitions.map((t) => t.on));
+  const found = [
+    ...[...named].filter((s) => !states.includes(s)).map((s) => `unknown state ${s}`),
+    ...[...used].filter((e) => !events.includes(e)).map((e) => `unknown event ${e}`),
+    ...events.filter((e) => !used.has(e)).map((e) => `unused event ${e}`),
+  ];
+  if (found.length) return found;
+
+  const answers = new Map<string, (string | undefined)[]>();
+  const leads = new Map(states.map((s) => [s, new Set<string>()]));
+  for (const t of m.transitions)
+    for (const state of t.from) {
+      const on = `${state} on ${t.on}`;
+      answers.set(on, [...(answers.get(on) ?? []), t.when]);
+      leads.get(state)!.add(t.to ?? state);
+      if (!t.to && !t.do) found.push(`${on} does nothing`);
+    }
+  for (const [on, guards] of answers)
+    if (guards.slice(0, -1).includes(undefined) || new Set(guards).size < guards.length)
+      found.push(`ambiguous: ${on}`);
+
+  const reach = (start: string): Set<string> => {
+    const seen = new Set([start]);
+    // A set goes on over what is added while it is gone through.
+    for (const s of seen) for (const to of leads.get(s)!) seen.add(to);
+    return seen;
+  };
+  const final = new Set(states.filter((s) => m.states[s]!.final));
+  const fromStart = reach(m.initial);
+  for (const s of states) {
+    const on = leads.get(s)!;
+    if (!fromStart.has(s)) found.push(`unreachable: ${s}`);
+    if (final.has(s) && on.size) found.push(`final but left: ${s}`);
+    if (!final.has(s) && ![...on].some((to) => to !== s)) found.push(`dead end: ${s}`);
+    if (final.size && ![...reach(s)].some((to) => final.has(to))) found.push(`never ends: ${s}`);
+  }
+  return found;
+}
+
+it("every machine is one of the contracts, and every contract is used", () => {
+  const files = readdirSync(new URL("machines/", contracts));
+  expect(Object.keys(MACHINES).sort()).toEqual(files.map((f) => f.replace(".json", "")).sort());
+});
+it.each(Object.entries(MACHINES))("%s is complete", (_, m) => {
+  expect(problems(m)).toEqual([]);
+});
+
+const upload = structuredClone(MACHINES.upload);
+const all = upload.transitions;
+it.each([
+  ["unused event LINK_UP", { transitions: all.slice(1) }],
+  ["unused event ERROR", { initial: "uploading", transitions: all.toSpliced(2, 1) }],
+  ["unknown state nowhere", { initial: "nowhere" }],
+  [
+    "ambiguous: buffered on LINK_UP",
+    { transitions: [...all, { from: ["buffered"], on: "LINK_UP", to: "stored" }] },
+  ],
+  [
+    "final but left: stored",
+    { transitions: [...all, { from: ["stored"], on: "ERROR", to: "buffered" }] },
+  ],
+  ["unreachable: lost", { states: { ...upload.states, lost: { label: "丢失", meaning: "x" } } }],
+  [
+    "never ends: buffered",
+    { transitions: all.map((t) => (t.on === "CONFIRMED" ? { ...t, to: "buffered" } : t)) },
+  ],
+  ["Unrecognized key", { colour: "red" }],
+] as [string, object][])("an incomplete machine is refused: %s", (problem, edit) => {
+  expect(problems({ ...upload, ...edit }).join("\n")).toContain(problem);
+});
+
+describe("an order", () => {
+  it("is never sent again without a new signature", () => {
+    const { transitions } = MACHINES.order;
+    const sending = transitions.filter((t) => t.do?.includes("send_request"));
+    expect(transitions.filter((t) => t.to === "recorded")).toEqual(sending);
+    expect(sending).toMatchObject([
+      { from: ["waiting", "resign"], on: "SIGNED", when: "acceptable" },
+    ]);
+  });
+});

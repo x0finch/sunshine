@@ -1,12 +1,16 @@
 {
   "description": "A Telegram message to the owner.",
-  "owner": "engine",
+  "owner": "frontend",
   "scope": "one per message",
   "initial": "pending",
   "states": {
     "pending": {
-      "label": "已产生",
+      "label": "等待发送",
       "meaning": "Not sent yet."
+    },
+    "sending": {
+      "label": "发送中",
+      "meaning": "On its way to Telegram; nobody else sends it meanwhile."
     },
     "retrying": {
       "label": "重试中",
@@ -19,20 +23,26 @@
     },
     "merged": {
       "label": "已合并",
-      "meaning": "The same thing was said a moment ago; it was only counted.",
+      "meaning": "A later one says the same thing and counts it.",
+      "final": true
+    },
+    "dropped": {
+      "label": "不用发了",
+      "meaning": "It was over before anybody had to know.",
       "final": true
     },
     "failed": {
       "label": "发送失败",
-      "meaning": "Given up; the console shows it in red.",
+      "meaning": "Given up; the console says so.",
       "final": true
     }
   },
   "events": {
-    "REPEATED": "The same message was sent within the cooldown.",
+    "TAKEN": "Its turn has come.",
+    "REPEATED": "A later message about the same thing waits too.",
+    "OVER": "The engine is back before it was said to be gone.",
     "ACCEPTED": "Telegram took it.",
-    "ERROR": "Sending failed.",
-    "RESTARTED": "The engine started and found it here."
+    "ERROR": "Sending failed, or nothing was heard of it in time."
   },
   "transitions": [
     {
@@ -42,33 +52,33 @@
       "do": ["count_repeat"]
     },
     {
-      "from": ["pending", "retrying"],
-      "on": "ACCEPTED",
-      "to": "sent",
-      "do": ["store_copy"]
+      "from": ["pending"],
+      "on": "OVER",
+      "to": "dropped"
     },
     {
-      "from": ["pending"],
+      "from": ["pending", "retrying"],
+      "on": "TAKEN",
+      "to": "sending",
+      "do": ["send"]
+    },
+    {
+      "from": ["sending"],
+      "on": "ACCEPTED",
+      "to": "sent"
+    },
+    {
+      "from": ["sending"],
       "on": "ERROR",
+      "when": "tries_left",
       "to": "retrying",
       "do": ["send_later"]
     },
     {
-      "from": ["retrying"],
-      "on": "ERROR",
-      "when": "tries_left",
-      "do": ["send_later"]
-    },
-    {
-      "from": ["retrying"],
+      "from": ["sending"],
       "on": "ERROR",
       "to": "failed",
       "do": ["show_on_console"]
-    },
-    {
-      "from": ["pending", "retrying"],
-      "on": "RESTARTED",
-      "do": ["send_now"]
     }
   ]
 }

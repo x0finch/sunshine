@@ -1,19 +1,10 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { Manifest } from "./package.ts";
+import type { OrderRequest } from "@sunshine/venues/request";
+import type { StrategyManifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
-export interface Leg {
-  side: "buy" | "sell";
-  name: string;
-  size: string;
-  price: string;
-}
-export interface VenueRequest {
-  method: string;
-  path: string;
-  body: string;
-}
-/** Everything the owner sees before signing; its hash is what the passkey signs. */
+/** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
+ * nothing here but the request: the phone reads it out of that itself (summaryOf). */
 export interface ShownOrder {
   id: string;
   venue: string;
@@ -23,16 +14,12 @@ export interface ShownOrder {
   account: string;
   strategy: string;
   demo: boolean;
-  algorithm: string;
-  window: number;
-  title: string;
-  legs: Leg[];
-  price: string;
-  /** The most it can lose and in which coin; empty for an order that closes. */
-  loss: string;
+  /** What the engine worked out, for information: what becomes of the position, and what the order
+   * comes to by the size of a contract, each a label and words. */
   position: string;
+  estimate: [label: string, words: string][];
   expires_at: string;
-  request: VenueRequest;
+  request: OrderRequest;
 }
 export interface OrderRecord {
   id: string;
@@ -92,7 +79,7 @@ export interface VersionRecord {
 }
 export interface VersionFiles {
   files: Record<string, string>;
-  manifest: Manifest;
+  manifest: StrategyManifest;
 }
 export interface KeyRecord {
   id: string;
@@ -107,16 +94,24 @@ export interface KeyRecord {
   /** The key's name at the venue. */
   label: string;
   reason: string;
+  /** The state of `key_use`; null for a key the venue does not stop for lying unused. */
+  use: string | null;
 }
-export interface NoticeRecord {
+/** A message to the owner, as the engine hands it over. */
+export interface Notice {
   id: string;
   topic: "order" | "code" | "strategy" | "alert" | "key";
   /** It asks for a decision, so it waits among the approvals and is no news. */
   asks: boolean;
   text: string;
+  /** Two that wait and are about the same thing become one. */
+  about: string | null;
+  at: string;
+}
+/** The same, as the console shows it. */
+export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "text" | "at"> {
   state: string;
   count: number;
-  at: string;
 }
 export interface EngineRecord {
   stop: string;
@@ -158,7 +153,7 @@ export type Upload =
       kind: "version";
       data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
     }
-  | { rev: number; kind: "notice"; data: NoticeRecord }
+  | { rev: number; kind: "notice"; data: Notice }
   | { rev: number; kind: "key"; data: KeyRecord }
   | { rev: number; kind: "engine"; data: EngineRecord }
   | { rev: number; kind: "transition"; data: Transition }

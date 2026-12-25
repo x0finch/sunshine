@@ -1,0 +1,274 @@
+// The key library: what may enter it, who may use it, and that the trade key is never here.
+import { expect } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { READ, TRADE, typed } from "./okx.ts";
+import { play, trader, type Stage } from "./stage.ts";
+
+const OTHER = typed("read-2", "secret-2", "pass-2");
+const off = async (s: Stage): Promise<void> => {
+  await s.command("take_off");
+  await s.until(() => s.trader.state === "off");
+};
+
+for (const [role, okx, why] of [
+  ["trade", { perm: "read_only,trade,withdraw" }, "可以提币"],
+  ["trade", { perm: "read_only" }, "不能交易"],
+  ["read", { perm: "read_only,trade" }, "不只能读"],
+  ["read", { perm: "read_only,something_new" }, "不只能读"],
+] as const)
+  play(`a key that may do too much or too little stays out: ${role} ${why}`, async (s) => {
+    await s.up();
+    Object.assign(s.okx.keys[(role === "trade" ? TRADE : READ).key!]!, okx);
+    const [id, answer] = await s.addKey(role);
+    expect(answer.text).toContain(why);
+    expect(s.front.record("key", id).state).toBe("refused");
+  });
+
+/** An engine with keys whose trade key is bound to no IP. */
+async function unbound(s: Stage, begin: () => Promise<void>): Promise<string> {
+  s.okx.keys[TRADE.key!]!.ip = "";
+  await begin();
+  return s.keys.trade!;
+}
+const use = (s: Stage, id: string): string => s.front.record("key", id).use;
+const DAY = 86_400;
+const reminded = (s: Stage): string[] => s.front.said.filter((t) => t.includes("天没用了"));
+
+play("a trade key without an IP is told of before the venue stops it, once", async (s) => {
+  const id = await unbound(s, () => s.open());
+  expect(use(s, id)).toBe("recent");
+  expect(s.front.record("key", s.keys.read!).use).toBeNull();
+  s.shift = 9.9 * DAY;
+  s.engine.keys.remind();
+  s.shift = 10.1 * DAY;
+  s.engine.keys.remind();
+  await s.told("交易密钥“trade”已经 10 天没用了，满 14 天交易所会停用它");
+  expect(use(s, id)).toBe("idle");
+  s.shift = 11 * DAY;
+  await s.crash();
+  await s.up();
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toHaveLength(1);
+  expect(reminded(s)[0]).toContain(`/keys?use=${id}`);
+  // One question the phone signs with it, and the days are counted anew.
+  expect(await s.useKey(id)).toMatchObject({ ok: true });
+  await s.until(() => use(s, id) === "recent");
+  s.shift = 20 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toHaveLength(1);
+  expect(s.okx.sent).toEqual([]);
+});
+
+play("an order counts as a use, and a key bound to an IP needs none", async (s) => {
+  const id = await unbound(s, () => s.trading());
+  s.shift = 9 * DAY;
+  expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+  await s.order("filled");
+  s.shift = 18 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect([use(s, id), ...reminded(s)]).toEqual(["recent"]);
+});
+
+play("a key bound to an IP is never told of", async (s) => {
+  await s.open();
+  s.shift = 30 * DAY;
+  s.engine.keys.remind();
+  await Bun.sleep(500);
+  expect(reminded(s)).toEqual([]);
+  expect(use(s, s.keys.trade!)).toBeNull();
+});
+
+play("only this trade key renews itself, and one the venue stopped is dead", async (s) => {
+  const id = await unbound(s, () => s.open());
+  expect((await s.useKey(id, READ)).text).toBe("签名用的不是这把密钥");
+  expect((await s.useKey(s.keys.read!)).text).toBe("这把交易密钥不能用了");
+  s.okx.account_code = "50001";
+  expect((await s.useKey(id)).text).toContain("没有回应");
+  expect(s.front.record("key", id).state).toBe("usable");
+  s.okx.account_code = "0";
+  s.okx.gone.push(TRADE.key!);
+  expect((await s.useKey(id)).text).toContain("不认识这把密钥");
+  await s.until(() => s.front.record("key", id).state === "dead");
+  await s.told("密钥“trade”失效了");
+});
+
+play("a key the venue does not know or already here stays out", async (s) => {
+  await s.up();
+  const wrong = { ...READ, secret: "another-secret" };
+  expect((await s.addKey("read", wrong))[1].text).toContain("Secret");
+  expect((await s.addKey("read", READ, "第一把"))[1]).toMatchObject({ ok: true });
+  expect((await s.addKey("read"))[1].text).toContain("里已经有这把了，叫“第一把”");
+});
+
+play("the engine never holds the trade key nor the read key in the open", async (s) => {
+  await s.trading();
+  expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+  await s.order("filled");
+  const { data } = s.config;
+  const stored = Buffer.concat(
+    readdirSync(data, { recursive: true, withFileTypes: true })
+      .filter((f) => f.isFile())
+      .map((f) => readFileSync(join(f.parentPath, f.name))),
+  );
+  expect(stored.includes("trader")).toBe(true);
+  const told = JSON.stringify([...s.front.uploads.values()]);
+  for (const { secret, passphrase } of [TRADE, READ])
+    for (const word of [secret!, passphrase!]) {
+      expect(stored.includes(word)).toBe(false);
+      expect(told).not.toContain(word);
+    }
+});
+
+play("a strategy that trades needs both keys of one account", async (s) => {
+  await s.up();
+  const version = await s.submit(trader());
+  expect((await s.approve(version)).text).toBe("要选一把交易密钥");
+  [s.keys.trade] = await s.addKey("trade");
+  // It only declared to trade; the platform looks its orders up with the other.
+  expect((await s.approve(version)).text).toBe("要选一把只读密钥");
+  s.okx.keys[READ.key!]!.uid = "200";
+  [s.keys.read] = await s.addKey("read");
+  expect((await s.approve(version)).text).toContain("同一个账户");
+  // Neither role stands in for the other.
+  s.keys.read = s.keys.trade;
+  expect((await s.approve(version)).text).toContain("不能用");
+});
+
+play("a strategy gets the keys it declared and no others", async (s) => {
+  await s.open();
+  const reads = await s.submit(trader({ keys: ["read"] }));
+  const { hash } = s.front.packages.at(-1)!;
+  expect((await s.ask("approve", reads, { hash, keys: s.keys })).text).toBe(
+    "这个策略不需要交易密钥",
+  );
+  await s.done(s.approve(reads));
+  await s.command("try", 'ctx.read("/api/v5/account/config").data[0].uid');
+  await s.logged("'100'");
+  await s.command("buy");
+  await s.logged("没有下单权限");
+  // One that only trades has a read-only key too, but it is the platform's.
+  await s.done(s.approve(await s.submit(trader())));
+  await s.command("try", 'ctx.read("/api/v5/account/config").data[0].uid');
+  await s.logged("没有声明要看账户");
+  await s.command("try", 'ctx.read("/api/v5/market/index-tickers", { instId: "BTC-USD" }).code');
+  await s.logged("'0'");
+  // One that needs none gets none.
+  const none = await s.submit(trader({ keys: [] }));
+  const asked = { hash: s.front.packages.at(-1)!.hash, keys: { trade: null, read: s.keys.read } };
+  expect((await s.ask("approve", none, asked)).text).toBe("这个策略不需要只读密钥");
+  await s.done(s.approve(none));
+});
+
+play("an order is signed with the strategy's own key and no other", async (s) => {
+  await s.trading();
+  const o = await s.buy();
+  expect(o.shown.key).toBe(s.keys.trade);
+  const signed = await s.signature(o, { key: READ });
+  expect((await s.send(...signed)).text).toContain("不是这个策略的交易密钥");
+  expect(s.okx.sent).toEqual([]);
+  expect(await s.sign(o)).toMatchObject({ ok: true });
+});
+
+play("a key in use stays and one that is not goes for good", async (s) => {
+  await s.trading();
+  const { trade, read } = s.keys as { trade: string; read: string };
+  expect((await s.ask("remove_key", read)).text).toContain("试单");
+  expect(await s.ask("rename", read, { name: "日常查询" })).toMatchObject({ ok: true });
+  expect(s.front.record("key", read).name).toBe("日常查询");
+  expect((await s.ask("rename", read, { name: "trade" })).text).toContain("已经有一把");
+  expect((await s.addKey("read", READ, "trade"))[1].text).toContain("已经有一把");
+  expect(await s.ask("rename", "account:okx:100", { name: "主账户" })).toMatchObject({ ok: true });
+  for (const k of [trade, read]) expect(s.front.record("key", k).account_name).toBe("主账户");
+  s.okx.mode = "lost_filled";
+  s.okx.lookups_fail = true;
+  await s.sign(await s.buy());
+  await s.order("checking");
+  await off(s);
+  // What became of the order is still asked with it.
+  expect((await s.ask("remove_key", read)).text).toContain("等它们结束");
+  s.okx.lookups_fail = false;
+  await s.order("filled");
+  expect(await s.ask("remove_key", read)).toMatchObject({ ok: true });
+  expect(s.front.record("key", read).state).toBe("removed");
+  // It would run on a key that is gone.
+  expect(await s.command("start")).toMatchObject({ ok: false });
+});
+
+play("a key without a name gets the venue's or a number", async (s) => {
+  await s.up();
+  const [first] = await s.addKey("read", READ, "");
+  expect(s.front.record("key", first).name).toBe("engine");
+  for (const [n, label] of [
+    [1, "engine"],
+    [2, ""],
+    [3, ""],
+  ] as const) {
+    const key = typed(`read-${n}`, `secret-${n}`, `pass-${n}`);
+    s.okx.add(key, { ...s.okx.keys[READ.key!], label });
+    const [id, answer] = await s.addKey("read", key, "");
+    expect(answer).toMatchObject({ ok: true });
+    expect(s.front.record("key", id).name).toBe(`只读 ${n}`);
+  }
+});
+
+play("an account goes with all its keys or with none", async (s) => {
+  await s.trading();
+  const states = (): string[] =>
+    [s.keys.trade, s.keys.read].map((k) => s.front.record("key", k!).state as string);
+  expect((await s.ask("remove_key", "account:okx:100")).text).toContain("试单");
+  expect(states()).toEqual(["usable", "usable"]);
+  await off(s);
+  expect(await s.ask("remove_key", "account:okx:100")).toMatchObject({ ok: true });
+  expect(states()).toEqual(["removed", "removed"]);
+  expect((await s.ask("remove_key", "account:okx:100")).text).toContain("没有这一项");
+});
+
+play("a key deleted at the venue is seen, said and replaced", async (s) => {
+  await s.trading();
+  const old = s.keys.read!;
+  s.okx.gone.push(READ.key!);
+  await s.engine.keys.recheck();
+  await s.until(() => s.front.record("key", old).state === "dead");
+  await s.until(() =>
+    s.front.said.some((t) => t.includes("失效了") && t.includes("试单 要换一把")),
+  );
+  expect(s.trader.trouble).toContain("只读密钥不能用");
+  await s.command("buy");
+  await s.logged("密钥不能用了");
+  // A new key of the same account takes its place, and the strategy goes on.
+  s.okx.add(OTHER, s.okx.keys[READ.key!]!);
+  const [read, answer] = await s.addKey("read", OTHER);
+  expect(answer).toMatchObject({ ok: true });
+  const keys = { trade: s.keys.trade, read };
+  expect(await s.ask("set_keys", "trader", { keys })).toMatchObject({ ok: true });
+  expect(await s.ask("remove_key", old)).toMatchObject({ ok: true });
+  expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+});
+
+play("a key typed on another site is refused", async (s) => {
+  await s.up();
+  const more = { name: "x", role: "read", venue: "okx", signed_at: "2026-01-01T00:00:00.000Z" };
+  const r = s.request("add_key", crypto.randomUUID(), more);
+  const sealed = await s.seal(READ, new Uint8Array());
+  // A site under the same domain, for which the owner's passkey would answer too.
+  const elsewhere = await s.passkey(r, "https://other.sunshine.test");
+  expect((await s.send(r, elsewhere, sealed)).text).toContain("通行密钥");
+  expect(s.engine.store.all("exchange_key")).toEqual([]);
+});
+
+for (const code of ["50001", "50011", "50102"])
+  play(`a venue that is busy says nothing of a key: ${code}`, async (s) => {
+    await s.trading();
+    s.okx.account_code = code;
+    await s.engine.keys.recheck();
+    expect(await s.engine.keys.readKey(s.keys.read)).not.toBeNull();
+    s.okx.add(OTHER, s.okx.keys[READ.key!]!);
+    expect((await s.addKey("read", OTHER, "新的"))[1].text).toContain("没有回应");
+    s.okx.account_code = "0";
+    expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+    await s.order("filled");
+  });

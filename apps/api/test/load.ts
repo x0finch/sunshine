@@ -15,7 +15,7 @@ export interface Case {
 
 const example = (id: string) =>
   Object.fromEntries(
-    ["strategy.py", "venue.py", "manifest.json", "ui.json"].flatMap((f) => {
+    ["strategy.ts", "manifest.json", "ui.json"].flatMap((f) => {
       try {
         const at = new URL(`../../engine/packages/${id}/${f}`, import.meta.url);
         return [[f, readFileSync(fileURLToPath(at.href), "utf8")]];
@@ -28,9 +28,9 @@ const example = (id: string) =>
 const sized = (id: string, name: string, bytes: number, salt: string) => {
   const f = example("call-buyer");
   f["manifest.json"] = JSON.stringify({ ...JSON.parse(f["manifest.json"]!), id, name });
-  const line = `# ${salt} "why" \\ ${"x".repeat(60)}\n`;
+  const line = `// ${salt} "why" \\ ${"x".repeat(60)}\n`;
   const left = bytes - Object.values(f).reduce((n, t) => n + t.length, 0) - 1000;
-  if (left > 0) f["strategy.py"] += line.repeat(Math.floor(left / line.length));
+  if (left > 0) f["strategy.ts"] += line.repeat(Math.floor(left / line.length));
   return f;
 };
 
@@ -46,23 +46,8 @@ export async function fill(w: h.Worker) {
     for (let i = 0; i < rows.length; i += 50)
       await w.db.batch(rows.slice(i, i + 50).map((r) => w.db.prepare(sql).bind(...r)) as never);
   };
-  const venue = example("okx");
   const V =
     "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
-  await put(V, [
-    [
-      "okx@1",
-      "okx",
-      "venue",
-      1,
-      "h",
-      "",
-      "OKX 交易所包",
-      JSON.stringify(venue),
-      ago(HOUR),
-      "current",
-    ],
-  ]);
   // Ten strategies with a hundred versions each; one of them as large as a package may be.
   for (let s = 0; s < 10; s++) {
     const id = `strategy-${s}`;
@@ -130,13 +115,14 @@ export async function fill(w: h.Worker) {
         kind: "open",
         why: "平值波动率低于门槛，买入看涨期权。".repeat(5),
         shown: {
-          title: "买入 BTC 100,000 看涨 1 月 22 日 × 2",
-          price: "0.05 BTC",
-          loss: "0.1 BTC",
-          lines: Array.from({ length: 12 }, (_, j) => [`第 ${j} 项`, "0.0512 BTC"]),
-          method: "POST",
-          path: "/api/v5/trade/order",
-          body: JSON.stringify({ instId: "BTC-USD-270122-100000-C", px: "0.05", sz: "2" }),
+          venue: "okx",
+          position: "开仓",
+          estimate: [["折合", "0.02 BTC"]],
+          request: {
+            method: "POST",
+            url: "https://www.okx.com/api/v5/trade/order",
+            body: JSON.stringify({ instId: "BTC-USD-270122-100000-C", px: "0.05", sz: "2" }),
+          },
         },
         hash: "f".repeat(64),
         created_at: ago((1000 - i) * HOUR),
@@ -147,23 +133,12 @@ export async function fill(w: h.Worker) {
     ]),
   );
   await put(
-    R,
+    "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', ?2, ?3, 'sent', ?4, ?4)",
     Array.from({ length: 2000 }, (_, i) => [
-      "notice",
       `n${i}`,
-      i + 1,
-      null,
-      "sent",
+      i % 3 === 0 ? 1 : 0,
+      "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
       ago(i * HOUR),
-      JSON.stringify({
-        id: `n${i}`,
-        topic: "alert",
-        asks: i % 3 === 0,
-        text: "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
-        state: "sent",
-        count: 1,
-        at: ago(i * HOUR),
-      }),
     ]),
   );
   const keyIds = Array.from({ length: 20 }, () => crypto.randomUUID());
@@ -229,7 +204,7 @@ export async function fill(w: h.Worker) {
         ago(HOUR),
       ]),
     );
-  // The longest a line can be is 4000 characters: a traceback.
+  // The longest a line can be is 4000 characters: a trace.
   await put(
     "INSERT INTO logs VALUES (?,?,?,?,?,?)",
     Array.from({ length: 400 }, (_, i) => [
@@ -238,7 +213,7 @@ export async function fill(w: h.Worker) {
       "strategy-0@99",
       ago(HOUR),
       "error",
-      i < 200 ? "看过行情，没有机会，继续等。" : 'Traceback "x" 出错了\n'.repeat(200),
+      i < 200 ? "看过行情，没有机会，继续等。" : 'TypeError "x" 出错了\n'.repeat(200),
     ]),
   );
   await put(
@@ -321,6 +296,17 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       ...h.post({ after, uploads: uploads(n, bytes) }),
       as: h.ENGINE,
     }));
+  const news = each("POST /engine/sync news", "/engine/sync", async () => ({
+    ...h.post({
+      after: 1e6,
+      uploads: Array.from({ length: 3 }, () => ({
+        rev: ++rev,
+        kind: "notice",
+        data: { id: `new${rev}`, topic: "alert", asks: false, text: "x", about: "x", at: ago(0) },
+      })),
+    }),
+    as: h.ENGINE,
+  }));
   const key = o.owner.key;
   const challenge = async () =>
     ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
@@ -370,7 +356,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/versions/strategy-1@100", ", 2 × 128 KB"),
     get("/api/notices"),
     get("/api/logs/strategy-0"),
-    get("/api/logs/strategy-1", ", 200 tracebacks"),
+    get("/api/logs/strategy-1", ", 200 traces"),
     get("/api/keys"),
     get(`/api/keys/${o.key}/locked`),
     get("/api/people"),
@@ -379,6 +365,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
     engine("empty", 1e6, 0),
+    news,
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),
@@ -398,7 +385,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 128 KB"),
     mcp("read_orders", () => ({})),
     mcp("read_logs", () => ({ strategy: "strategy-0" })),
-    mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 tracebacks"),
+    mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 traces"),
     mcp("check_package", (i) => ({ files: sized("new-one", "新的", 0, `c${i}`) })),
     mcp(
       "check_package",

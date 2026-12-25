@@ -2,6 +2,7 @@ import { Input } from "@sunshine/kit/input";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
+import { venueName } from "@sunshine/venues/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -14,6 +15,7 @@ import { Glass, floats } from "@/parts/glass";
 import { accountOf } from "@/parts/keys";
 import { Aside, Do, Sheet, Sheets } from "@/parts/sheet";
 import { AddKey } from "@/sign/add-key";
+import { UseKey } from "@/sign/use-key";
 import {
   Beside,
   beside,
@@ -28,17 +30,21 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { ROLE } from "@/words";
+import { ROLE, type Role } from "@/words";
 
 export const Route = createFileRoute("/keys")({
-  validateSearch: z.object({ add: z.literal(true).optional().catch(undefined) }),
+  validateSearch: z.object({
+    add: z.enum(["read", "trade"]).optional().catch(undefined),
+    use: z.string().optional().catch(undefined),
+  }),
   component: Keys,
 });
 
 function Keys() {
-  const { add } = Route.useSearch();
+  const { add, use } = Route.useSearch();
   const go = Route.useNavigate();
-  const adding = (add: true | undefined) => void go({ search: { add }, replace: true });
+  const adding = (add: Role | undefined) => void go({ search: { add }, replace: true });
+  const using = (use: string | undefined) => void go({ search: { use }, replace: true });
   const owner = useOwner();
   const { data } = useQuery({ ...queries.keys, enabled: owner });
   const strategies = useQuery(queries.board).data?.strategies ?? [];
@@ -46,7 +52,6 @@ function Keys() {
   const [open, setOpen] = useState<string | null>(null);
   const [naming, setNaming] = useState<{ target: string; name: string } | null>(null);
   if (!data) return <Loading title="密钥" back="/settings" />;
-  const venue = (id: string) => data.venues.find((v) => v.id === id)?.name ?? id;
   const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
@@ -64,11 +69,13 @@ function Keys() {
     strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
   const nameOf = (k: KeyRecord) => k.name || "新密钥";
   const shown = data.keys.find((k) => k.id === open);
+  const used = data.keys.find((k) => k.id === use && k.role === "trade" && k.state === "usable");
+  const idle = (k: KeyRecord) => k.state === "usable" && k.use === "idle";
   return (
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${venue(first!.venue)} ${accountOf(first!)}`;
+        const title = `${venueName(first!.venue)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label
@@ -118,6 +125,7 @@ function Keys() {
                           {label("exchange_key", k.state)}
                         </span>
                       )}
+                      {idle(k) && <span className="text-warning">{label("key_use", "idle")}</span>}
                       <span>{users ? `${users} 个策略在用` : "没有策略在用"}</span>
                     </Parts>
                   }
@@ -131,6 +139,19 @@ function Keys() {
         open={shown !== undefined}
         onClose={() => setOpen(null)}
         title={shown ? nameOf(shown) : ""}
+        foot={
+          shown &&
+          idle(shown) && (
+            <Do
+              onClick={() => {
+                setOpen(null);
+                using(shown.id);
+              }}
+            >
+              用一次
+            </Do>
+          )
+        }
         beside={
           shown &&
           shown.state !== "checking" && (
@@ -171,6 +192,9 @@ function Keys() {
                   "状态",
                   `${label("exchange_key", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
                 ],
+                ...(idle(shown)
+                  ? [["提醒", "太久没用，快被交易所停用了"] as [string, string]]
+                  : []),
                 ["在用它的", usersOf(shown).join("、") || "没有"],
               ]}
             />
@@ -183,14 +207,17 @@ function Keys() {
           type="button"
           aria-label="添加密钥"
           data-glass-host=""
-          onClick={() => adding(true)}
+          onClick={() => adding("read")}
           className={cn(beside, floats)}
         >
           <Glass />
           <Plus />
         </button>
       </Beside>
-      <Sheets>{add && <AddKey library={data} onClose={() => adding(undefined)} />}</Sheets>
+      <Sheets>
+        {add && <AddKey library={data} role={add} onClose={() => adding(undefined)} />}
+        {used && <UseKey of={used} engine={data.seal_key} onClose={() => using(undefined)} />}
+      </Sheets>
       <Sheet
         open={naming !== null}
         onClose={() => setNaming(null)}

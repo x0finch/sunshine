@@ -3,12 +3,7 @@ import { defineConfig } from "vite-plus";
 export default defineConfig({
   lint: {
     plugins: ["typescript"],
-    ignorePatterns: [
-      "**/routeTree.gen.ts",
-      "apps/engine/**",
-      "packages/kit/src/ui/**",
-      "apps/console/src/glass/**",
-    ],
+    ignorePatterns: ["**/routeTree.gen.ts", "packages/kit/src/ui/**", "apps/console/src/glass/**"],
     options: { typeAware: true, typeCheck: true },
     rules: {
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
@@ -33,9 +28,8 @@ export default defineConfig({
   },
   fmt: {
     printWidth: 100,
-    // Prose and the Python engine keep their own formatting.
+    // Prose keeps its own formatting.
     ignorePatterns: [
-      "apps/engine/**",
       "**/*.md",
       "**/routeTree.gen.ts",
 

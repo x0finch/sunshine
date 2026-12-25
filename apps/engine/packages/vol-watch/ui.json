@@ -4,9 +4,19 @@
     "page": { "type": "Stack", "children": ["chart", "now", "surface", "settings", "actions"] },
     "now": { "type": "Section", "props": { "title": "行情" }, "children": ["figures"] },
     "figures": { "type": "Row", "children": ["price", "expiry"] },
-    "price": { "type": "Metric", "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } } },
-    "expiry": { "type": "Metric", "props": { "label": "取自到期日", "value": { "$state": "/report/expiry" } } },
-    "surface": { "type": "Section", "props": { "title": "隐含波动率（%），按到期日和行权价" }, "children": ["heat"] },
+    "price": {
+      "type": "Metric",
+      "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } }
+    },
+    "expiry": {
+      "type": "Metric",
+      "props": { "label": "取自到期日", "value": { "$state": "/report/expiry" } }
+    },
+    "surface": {
+      "type": "Section",
+      "props": { "title": "隐含波动率（%），按到期日和行权价" },
+      "children": ["heat"]
+    },
     "heat": {
       "type": "Heatmap",
       "props": {

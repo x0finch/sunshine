@@ -16,9 +16,7 @@ import { readRequest } from "./requests.ts";
 
 const Files = z
   .record(z.string().max(60), z.string())
-  .describe(
-    "File name to its whole text: strategy.py or venue.py, manifest.json, and for a strategy ui.json",
-  );
+  .describe("File name to its whole text: strategy.ts, manifest.json and ui.json");
 
 export async function submit(
   env: Env,
@@ -122,7 +120,7 @@ export const TOOLS = {
   guide: tool({
     roles: ["agent"],
     title: "How to write a package",
-    text: "Read this first: what a strategy or venue package is, with a whole example.",
+    text: "Read this first: what a strategy package is, with a whole example.",
     input: {},
     run: async () => GUIDE,
   }),
@@ -172,7 +170,7 @@ export const TOOLS = {
       strategy,
       message: z
         .record(z.string().max(80), z.json())
-        .describe("What that strategy's code understands; read its strategy.py"),
+        .describe("What that strategy's code understands; read its strategy.ts"),
     },
     run: async (a, env, who) => tell(env, who.name, a.strategy, a.message),
   }),
@@ -217,7 +215,7 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
         { name: "sunshine", version: "3.0.0" },
         {
           instructions:
-            "You write strategies and venues for Sunshine as packages. You read and submit; the owner approves, signs and commands. Call guide first.",
+            "You write strategies for Sunshine as packages. You read and submit; the owner approves, signs and commands. Call guide first.",
         },
       );
       for (const [name, t] of Object.entries(TOOLS) as [string, Tool<z.ZodRawShape>][]) {

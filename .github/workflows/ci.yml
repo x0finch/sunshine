@@ -20,42 +20,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
-        with:
-          version: "0.11.32"
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-          cache: pnpm
+      - run: npm install --global "$(jq -r .packageManager package.json)"
       - run: bash scripts/check.sh
 
   builds:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @sunshine/console build
-      - run: pnpm --filter @sunshine/api build
+      - run: npm install --global "$(jq -r .packageManager package.json)"
+      - run: bun install --frozen-lockfile
+      - run: bun run --filter @sunshine/console build
+      - run: bun run --filter @sunshine/api build
 
   engine:
     # As root, so every test runs package code confined, as the engine's own machine does.
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/engine
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: actions/setup-node@v5
         with:
-          version: "0.11.32"
-      - run: uv sync --frozen
-      - run: sudo -E env "PATH=$PATH" uv run --frozen pytest -q -p no:cacheprovider
+          node-version-file: .node-version
+      - run: npm install --global "$(jq -r .packageManager package.json)"
+      - run: bun install --frozen-lockfile
+      - run: sudo -E env "PATH=$PATH" bun run test
+        working-directory: apps/engine
 
   image:
     # The deploy image must build and its engine must stay up, though it finds no console here;
@@ -79,4 +73,4 @@ jobs:
           sleep 10
           docker logs engine
           test "$(docker inspect -f '{{.State.Running}}' engine)" = true
-          docker logs engine 2>&1 | grep -q "sync: ConnectError"
+          docker logs engine 2>&1 | grep -qE "sync: (ENOTFOUND|EAI_AGAIN|ConnectionRefused)"

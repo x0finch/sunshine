@@ -16,7 +16,11 @@ const KEYS_THAT_WITHDRAW = {
 it("a trading strategy needs a key chosen before it is approved", async () => {
   await d.agent.submit(eager(), "波动率低时买看涨期权");
   await d.owner.go("/versions/call-buyer@1");
-  const no = d.owner.page.getByRole("button", { name: "先选密钥" });
+  // Both are named from the start, and whose the second one is.
+  await d.owner.sees("交易密钥");
+  await d.owner.sees("平台用");
+  await d.owner.sees("先选交易密钥");
+  const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
@@ -59,6 +63,24 @@ it("a phone that has nothing but the passkey opens the trade key", async () => {
   await d.owner.status("已成交");
 });
 
+it("a trade key is used once with the passkey, so the exchange does not stop it", async () => {
+  await d.owner.go("/keys");
+  await d.owner.press(/^手机下单/);
+  await d.owner.sees("可用");
+  const id = await d.owner.page.evaluate(async () => {
+    const { keys } = (await (await fetch("/api/keys")).json()) as {
+      keys: { id: string; name: string }[];
+    };
+    return keys.find((k) => k.name === "手机下单")!.id;
+  });
+  // As the message in Telegram leads there.
+  await d.owner.go(`/keys?use=${id}`);
+  await d.owner.sees("不下单");
+  await d.shot(d.owner, "phone-use-key");
+  await d.owner.press("验证一次");
+  await d.owner.sees("用过一次了");
+});
+
 it("a key is renamed, and one in use cannot be removed", async () => {
   await d.owner.go("/keys");
   await d.owner.ofKey("日常查询", "重命名");
@@ -91,9 +113,9 @@ it("a name as long as allowed leaves the page whole", async () => {
 it("a strategy is given other keys, and what it had proposed goes", async () => {
   await d.s.okx({
     known: [
-      ["trade-key", "trade-secret", "trade-pass"],
-      ["read-key", "read-secret", "read-pass"],
-      ["read-2", "secret-2", "pass-2"],
+      { key: "trade-key", secret: "trade-secret", passphrase: "trade-pass" },
+      { key: "read-key", secret: "read-secret", passphrase: "read-pass" },
+      { key: "read-2", secret: "secret-2", passphrase: "pass-2" },
     ],
     keys: { ...KEYS_AS_THEY_ARE, "read-2": KEYS_AS_THEY_ARE["read-key"] },
   });

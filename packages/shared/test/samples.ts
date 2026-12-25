@@ -1,11 +1,12 @@
 export const watcher = (): Record<string, string> => ({
-  "strategy.py": "class Strategy:\n    def tick(self, ctx):\n        ctx.report(iv=52.4)\n",
+  "strategy.ts":
+    "export class Strategy {\n  tick(ctx: any): void {\n    ctx.report({ iv: 52.4 });\n  }\n}\n",
   "manifest.json": JSON.stringify({
     type: "strategy",
     id: "vol-watch",
     name: "期权波动率监控",
     kind: "monitor",
-    trades: false,
+    keys: [],
     venue: "okx",
     every: 60,
     params: { alert_iv: { label: "超过多少提醒", unit: "%", default: 65, options: [55, 65, 75] } },

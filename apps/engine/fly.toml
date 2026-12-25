@@ -1,7 +1,7 @@
 # The engine: one machine only, two would each send what is signed. The app was v2's, which is
 # given up.
 #
-# The Release workflow makes its volume and its fixed outgoing address, and sets its secrets from
+# The Release workflow makes its volume and sets its secrets from
 # the GitHub environment.
 # A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
 app = "sunshine-engine"
@@ -10,19 +10,19 @@ kill_signal = "SIGTERM"
 kill_timeout = 30
 
 [env]
-  # Real money. Every order still waits for the owner's signature.
-  DRY_RUN = "false"
-  TRADING_ENABLED = "true"
+# Real money. Every order still waits for the owner's signature.
+DRY_RUN = "false"
+TRADING_ENABLED = "true"
 
 [mounts]
-  source = "data"
-  destination = "/data"
+source = "data"
+destination = "/data"
 
 # No service at all: the engine connects out and opens no port.
 
 [[restart]]
-  policy = "always"
+policy = "always"
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
+size = "shared-cpu-1x"
+memory = "256mb"

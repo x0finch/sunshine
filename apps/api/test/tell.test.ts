@@ -1,0 +1,199 @@
+// What reaches the owner's Telegram, with a stand-in for Telegram alone.
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { MACHINES } from "@sunshine/shared/machine";
+import type { NoticeRecord } from "@sunshine/shared/records";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vite-plus/test";
+import type { Env } from "../src/env.ts";
+import { sweep } from "../src/state.ts";
+import { tell } from "../src/tell.ts";
+import { setUp, start, sync, TELEGRAM, type Session, type Worker } from "./worker.ts";
+
+let w: Worker;
+let owner: Session;
+let said: string[] = [];
+let down = false;
+const telegram = createServer((request, response) => {
+  let body = "";
+  request.on("data", (part) => (body += part));
+  request.on("end", () => {
+    const { chat_id, text } = JSON.parse(body) as { chat_id: string; text: string };
+    said.push(`${request.url} ${chat_id} ${text}`);
+    response.writeHead(down ? 500 : 200).end("{}");
+  });
+});
+let env: Env;
+const db = () => w.db as unknown as D1Database;
+beforeAll(async () => {
+  await new Promise<void>((up) => telegram.listen(0, "127.0.0.1", up));
+  const url = `http://127.0.0.1:${(telegram.address() as AddressInfo).port}`;
+  w = await start(url);
+  env = { ...TELEGRAM, TELEGRAM_URL: url, DB: db() } as Env;
+  owner = await setUp(w);
+});
+afterAll(async () => {
+  await w.mf.dispose();
+  telegram.close();
+});
+beforeEach(async () => {
+  await db().prepare("DELETE FROM notices").run();
+  await db().prepare("UPDATE engine_link SET state = 'online'").run();
+  said = [];
+  down = false;
+});
+
+const TO = "/botbot-token/sendMessage 1 ";
+let rev = 0;
+const notice = (text: string, about: string | null = null, more: object = {}) => ({
+  rev: ++rev,
+  kind: "notice",
+  data: { id: `n${rev}`, topic: "alert", asks: false, text, about, at: at(0), ...more },
+});
+const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+const shown = async () =>
+  (await (await w.call("/api/notices", { as: owner })).json()) as NoticeRecord[];
+const state = (id: string) =>
+  db().prepare("SELECT state FROM notices WHERE id = ?").bind(id).first<string>("state");
+const waited = (ms: number) =>
+  db()
+    .prepare("UPDATE notices SET due = strftime('%Y-%m-%dT%H:%M:%fZ', due, ?)")
+    .bind(`-${ms / 1000} seconds`)
+    .run();
+/** The schedule, as Cloudflare runs it every minute. */
+const minute = async () => {
+  await sweep(db());
+  await tell(env);
+};
+const silent = async () => {
+  await db().prepare("UPDATE engine_link SET last_seen = ?").bind(at(-60_000)).run();
+  await minute();
+};
+
+it("what the engine hands over reaches Telegram at once and is shown as sent", async () => {
+  const one = notice("买入 BTC 看涨，已成交");
+  await sync(w, [one]);
+  await expect.poll(() => said).toEqual([`${TO}买入 BTC 看涨，已成交`]);
+  await expect.poll(() => state(one.data.id)).toBe("sent");
+  // The engine heard no answer and says it again.
+  await sync(w, [one]);
+  await sync(w);
+  expect(said).toHaveLength(1);
+  expect(await shown()).toMatchObject([{ id: one.data.id, state: "sent", count: 1 }]);
+});
+
+it("the same news twice is one message", async () => {
+  await sync(w, [
+    notice("试单 挂了", "down:trader"),
+    notice("试单 挂了", "down:trader"),
+    notice("试单 挂了", "down:trader"),
+  ]);
+  await expect.poll(async () => (await sync(w), said)).toEqual([`${TO}（3 次）试单 挂了`]);
+  await expect.poll(shown).toMatchObject([{ state: "sent", count: 3 }]);
+});
+
+it("several messages arrive one after the other, in order", async () => {
+  await sync(w, [notice("一"), notice("二"), notice("三")]);
+  await expect
+    .poll(async () => (await sync(w), said), { interval: 200 })
+    .toEqual(["一", "二", "三"].map((t) => TO + t));
+});
+
+it("Telegram out of reach is shown, and the message arrives later", async () => {
+  down = true;
+  const one = notice("提醒");
+  await sync(w, [one]);
+  await expect.poll(async () => (await shown())[0]?.state).toBe("retrying");
+  down = false;
+  await minute();
+  expect(said).toHaveLength(1);
+  await waited(5_000);
+  await minute();
+  expect(said).toHaveLength(2);
+  expect((await shown())[0]?.state).toBe("sent");
+});
+
+it("a message Telegram never takes is given up and shown so", async () => {
+  down = true;
+  const one = notice("提醒");
+  await sync(w, [one]);
+  await expect.poll(() => state(one.data.id)).toBe("retrying");
+  for (let i = 0; i < 8; i++) {
+    await waited(600_000);
+    await minute();
+  }
+  expect(said).toHaveLength(6);
+  expect((await shown())[0]?.state).toBe("failed");
+});
+
+it("two calls at once send a message once", async () => {
+  await sync(w);
+  await db()
+    .prepare(
+      "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES ('x', 'alert', 0, '一次', 'pending', ?1, ?1)",
+    )
+    .bind(at(0))
+    .run();
+  await Promise.all([tell(env), tell(env), tell(env)]);
+  expect(said).toEqual([`${TO}一次`]);
+});
+
+it("one whose sending was cut off is sent again", async () => {
+  await db()
+    .prepare(
+      "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES ('cut', 'alert', 0, '断了', 'sending', ?1, ?1)",
+    )
+    .bind(at(0))
+    .run();
+  await minute();
+  expect(await state("cut")).toBe("retrying");
+  await waited(5_000);
+  await minute();
+  expect(said).toEqual([`${TO}断了`]);
+});
+
+it("an engine that sent its message itself is not echoed", async () => {
+  await sync(w, [notice("旧的", null, { state: "retrying", count: 2 })]);
+  await sync(w);
+  await minute();
+  expect(said).toEqual([]);
+  expect(await shown()).toMatchObject([{ text: "旧的", state: "sent" }]);
+});
+
+it("the owner hears that the engine is gone, and that it is back", async () => {
+  await silent();
+  // Nothing yet: a release restarts it too.
+  expect(said).toEqual([]);
+  expect(await shown()).toEqual([]);
+  await waited(90_000);
+  await minute();
+  expect(said).toEqual([
+    `${TO}引擎离线了，已经几分钟没有消息。恢复之前，你的签名送不到它那里；它一恢复就告诉你。`,
+  ]);
+  await minute();
+  expect(said).toHaveLength(1);
+  await sync(w);
+  await expect.poll(() => said.slice(1)).toEqual([`${TO}引擎连上了。`]);
+  expect(await shown()).toHaveLength(2);
+});
+
+it("an engine back within a moment is no news at all", async () => {
+  await silent();
+  await sync(w);
+  await waited(90_000);
+  await minute();
+  await minute();
+  expect(said).toEqual([]);
+  expect(await shown()).toEqual([]);
+});
+
+it("above, a message took every turn it has", async () => {
+  const { results } = await db()
+    .prepare(
+      "SELECT DISTINCT from_state || ' ' || event || ' ' || to_state turn FROM transitions WHERE machine = 'notice'",
+    )
+    .all<{ turn: string }>();
+  const defined = MACHINES.notice!.transitions.flatMap((t) =>
+    t.from.map((from) => `${from} ${t.on} ${t.to ?? from}`),
+  );
+  expect(results.map((r) => r.turn).sort()).toEqual(defined.sort());
+});

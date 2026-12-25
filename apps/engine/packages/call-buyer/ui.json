@@ -5,17 +5,34 @@
     "funds": { "type": "Funds", "props": { "metric": "funds", "coin": "BTC" } },
     "now": { "type": "Section", "props": { "title": "行情" }, "children": ["figures"] },
     "figures": { "type": "Row", "children": ["spot"] },
-    "spot": { "type": "Metric", "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } } },
+    "spot": {
+      "type": "Metric",
+      "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } }
+    },
     "chart": { "type": "Section", "props": { "title": "平值波动率" }, "children": ["line"] },
     "line": { "type": "LineChart", "props": { "metric": "iv", "unit": "%" } },
     "position": { "type": "Section", "props": { "title": "持仓" }, "children": ["held", "close"] },
-    "held": { "type": "Table", "props": { "columns": ["合约", "数量", "成本", "现值"], "rows": { "$state": "/report/position" } } },
-    "settings": { "type": "Section", "props": { "title": "参数" }, "children": ["capital", "budget", "below", "profit"] },
+    "held": {
+      "type": "Table",
+      "props": {
+        "columns": ["合约", "数量", "成本", "现值"],
+        "rows": { "$state": "/report/position" }
+      }
+    },
+    "settings": {
+      "type": "Section",
+      "props": { "title": "参数" },
+      "children": ["capital", "budget", "below", "profit"]
+    },
     "capital": { "type": "Setting", "props": { "param": "capital" } },
     "budget": { "type": "Setting", "props": { "param": "budget" } },
     "below": { "type": "Setting", "props": { "param": "buy_below" } },
     "profit": { "type": "Setting", "props": { "param": "take_profit" } },
-    "close": { "type": "Row", "children": ["sell"], "visible": { "$state": "/own", "eq": "holding" } },
+    "close": {
+      "type": "Row",
+      "children": ["sell"],
+      "visible": { "$state": "/own", "eq": "holding" }
+    },
     "sell": { "type": "Button", "props": { "command": "close_now" } }
   }
 }
