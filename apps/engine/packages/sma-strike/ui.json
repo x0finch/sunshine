@@ -25,7 +25,8 @@
     },
     "closing": {
       "type": "Status",
-      "props": { "label": "平仓", "value": { "$state": "/report/closing" } }
+      "props": { "label": "平仓计划", "value": { "$state": "/report/closing" } },
+      "visible": { "$state": "/report/planned", "eq": "yes" }
     },
     "close": {
       "type": "Row",
