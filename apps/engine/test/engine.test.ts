@@ -144,7 +144,8 @@ play(
     const good = await s.submit(trader({ code: "\n// 2\n" }));
     await s.until(() => s.front.find("version", good));
     await s.done(s.approve(good));
-    await s.until(() => s.trader.version === good && s.trader.state === "running");
+    // Each start is counted: the first version's, this one's, and then the one after the crash.
+    await s.until(() => s.trader.version === good && s.trader.report.starts === 2);
     await s.crash();
     const db = new Database(join(s.config.data, "engine.db"));
     const old = db.query("SELECT data FROM packages WHERE id = 'trader@1'").get() as {
@@ -157,7 +158,7 @@ play(
     db.query("UPDATE packages SET data = ? WHERE id = 'trader@1'").run(JSON.stringify(p));
     db.close();
     await s.up();
-    await s.until(() => s.trader.state === "running" && s.trader.report.starts === 2);
+    await s.until(() => s.trader.state === "running" && s.trader.report.starts === 3);
     await s.done(s.approve("trader@1", "roll_back"));
     await s.until(() => s.trader.version === "trader@1" && s.trader.state === "running");
     // The same page in a new version is refused.
