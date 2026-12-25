@@ -19,6 +19,9 @@ it("an order is read, signed on the phone and fills, and is sent once", async ()
 it("closing takes a second signature and gives the position up", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
+  const button = await d.owner.page.getByRole("button", { name: "立即平仓" }).boundingBox();
+  const { width } = d.owner.page.viewportSize()!;
+  expect(Math.round(width - button!.x - button!.width)).toBe(20);
   await d.owner.done("立即平仓", "确定");
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);

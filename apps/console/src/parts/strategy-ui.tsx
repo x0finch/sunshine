@@ -49,7 +49,7 @@ const PARTS: Record<ComponentName, (p: Of<ComponentName>) => ReactNode> = {
   Funds: () => <Having />,
   Stack: ({ children }) => <div>{children}</div>,
   Row: ({ children }) => (
-    <div className="flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:gap-2">
+    <div className="flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:justify-end [&:has(>button)]:gap-2">
       {children}
     </div>
   ),
