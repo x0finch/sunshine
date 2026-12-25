@@ -1,5 +1,5 @@
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { venueName, VENUES, isVenue, summaryOf } from "@sunshine/venues/request";
+import { headOf, isVenue, priceOf, summaryOf, venueName, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {
@@ -9,19 +9,34 @@ import {
   type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
-import { priceOf, titleOf } from "@sunshine/venues/request";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Check, ChevronRight, Fingerprint, LoaderCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
+import { LiquidSlide } from "@/liquid/slide";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { seal } from "@sunshine/shared/seal";
-import { open as unlock, touch } from "./vault";
+import { open as unlock, touch, whyUnsigned } from "./vault";
 
-const FACTS =
-  "grid grid-cols-[4.5rem_1fr] gap-x-4 gap-y-2 leading-6 tabular-nums [&_dt]:text-muted-foreground";
 const TOO_LATE = "这张单快过期了，不能再签名";
+
+/** How long it says that the order was handed over, before it closes. */
+const SAID = 1000;
+
+const PANEL = "rounded-[1.375rem] bg-title/6";
+const LINE = "flex min-h-11 items-center justify-between gap-6 px-4 py-2";
+const Line = (p: { name: string; children: ReactNode }) => (
+  <div className={LINE}>
+    <dt className="shrink-0 text-muted-foreground">{p.name}</dt>
+    <dd className="min-w-0 text-right wrap-anywhere tabular-nums">{p.children}</dd>
+  </div>
+);
+const Head = (p: { children: ReactNode }) => (
+  <h3 className="px-4 pt-5 pb-2 text-[0.8125rem] text-dim">{p.children}</h3>
+);
 
 /** What stands in the way of a signature now, in the order a person should hear it. */
 function whyNot(p: OrderPage, submitting: boolean): string {
@@ -48,6 +63,14 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   /** Why it cannot be signed just now, though it may be again soon. */
   const [blocked, setBlocked] = useState("");
   const [ahead, setAhead] = useState(0);
+  /** The very request is shown when asked for. */
+  const [whole, setWhole] = useState(false);
+  const request = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (whole) request.current?.scrollIntoView({ block: "nearest" });
+  }, [whole]);
+  /** A button instead of the slide, for who tapped it. */
+  const [tapped, setTapped] = useState(false);
   const now = useRef(state);
   const [, tick] = useState(0);
 
@@ -76,9 +99,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
         Date.parse(order.shown.expires_at) - Date.now() - off > secondsOf(order.shown.venue) * 1000;
-      if (!open) setWhy(`这张单${label("order", order.state)}，不能再签名`);
-      else if (!time) setWhy(TOO_LATE);
-      move(open && time ? "SIGNABLE" : "NOT_SIGNABLE");
+      if (open && time) move("SIGNABLE");
+      // One handed over meanwhile is no news to who signed it.
+      else if (move("NOT_SIGNABLE"))
+        setWhy(open ? TOO_LATE : `这张单${label("order", order.state)}，不能再签名`);
     } catch (e) {
       setBlocked(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
@@ -93,6 +117,15 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     return () => clearInterval(t);
   }, [load]);
   const o = page?.order;
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => {
+    if (state !== "done") return;
+    const t = setTimeout(() => close.current(), SAID);
+    return () => clearTimeout(t);
+  }, [state]);
   useEffect(() => {
     const t = setInterval(() => {
       tick((n) => n + 1);
@@ -132,8 +165,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const signed = await venue.signOrder(shown.request, opened, request.signed_at);
       const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
-    } catch {
-      setWhy("没有通过验证，什么都没发送");
+    } catch (e) {
+      const again = tapped ? "可以再试一次" : "可以再滑一次";
+      const [title, description] = whyUnsigned(e, "订单没有发送", again);
+      toast.error(title, { description });
       move("SIGN_FAILED");
       return;
     }
@@ -142,13 +177,15 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const r = await send(envelope);
       if (r.state === "applied") {
         move("TAKEN");
-        await client.invalidateQueries();
-        return onClose();
+        return void client.invalidateQueries();
       }
-      setWhy(r.state === "failed" ? r.answer : "引擎没有回复。先别重签，关掉这里看一下结果");
+      if (r.state === "failed") toast.error(r.answer);
+      else setWhy("引擎没有回复。先别重签，关掉这里看一下结果");
       move(r.state === "failed" ? "RETURNED" : "NO_ANSWER");
     } catch (e) {
-      setWhy(e instanceof ApiError ? e.message : "提交时出错了");
+      // Turned away it was not sent. Without an answer nobody knows, and that must stay to be read.
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) toast.error(e.message);
+      else setWhy("不知道订单有没有送到。先别重签，关掉这里看一下结果");
       move("RETURNED");
     }
     await load();
@@ -157,12 +194,28 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const body =
     o && summary ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
   const unread = o !== undefined && summary === null;
+  const gone = ["signing", "submitting", "done"].includes(state);
+  const may = state === "ready" && blocked === "" && !unread;
+  const doing = {
+    signing: "等你验证",
+    submitting: "引擎正在核对",
+    done: "已提交",
+    loading: "正在读取",
+  }[state];
   const said = unread ? "这份请求里有看不懂的内容，不能签名" : why;
   return (
     <Sheet
       open
       onClose={onClose}
-      title={summary ? titleOf(summary) : o ? "看不懂的订单" : "正在读取"}
+      close
+      title={summary ? "确认订单" : o ? "看不懂的订单" : "正在读取"}
+      beside={
+        <span className="min-w-11 text-right text-[0.8125rem] text-muted-foreground tabular-nums">
+          {o &&
+            state !== "closed" &&
+            left(new Date(Date.parse(o.shown.expires_at) - ahead).toISOString())}
+        </span>
+      }
       foot={
         <>
           {said && <Why>{said}</Why>}
@@ -175,73 +228,107 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
             <Do second onClick={onClose}>
               关闭
             </Do>
-          ) : (
-            <Do
-              signs
-              disabled={state !== "ready" || blocked !== "" || unread}
-              onClick={() => void sign()}
-            >
-              {{
-                signing: "等你验证",
-                submitting: "引擎正在核对",
-                done: "已提交",
-                loading: "正在读取",
-              }[state] ?? "签名并发送"}
+          ) : tapped ? (
+            <Do signs tall disabled={!may} onClick={() => void sign()}>
+              {doing ?? "签名并发送"}
             </Do>
+          ) : (
+            <LiquidSlide
+              label={doing ?? "签名并发送"}
+              icon={
+                state === "done" ? (
+                  <Check />
+                ) : gone ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <Fingerprint />
+                )
+              }
+              gone={gone}
+              disabled={!may}
+              onEnd={() => {
+                void sign();
+                return now.current === "signing";
+              }}
+              onTap={() => setTapped(true)}
+            >
+              {doing ?? "滑动签名并发送"}
+            </LiquidSlide>
           )}
         </>
       }
     >
       {o && (
         <>
-          <dl className={FACTS}>
+          {summary && (
+            <div className="pb-5 text-center">
+              <p className="text-[1.75rem] leading-tight font-semibold text-title">
+                {headOf(summary).does}
+              </p>
+              {headOf(summary).what.map((w) => (
+                <p key={w} className="pt-1.5 text-muted-foreground">
+                  {w}
+                </p>
+              ))}
+            </div>
+          )}
+          <dl className={`${PANEL} py-1`}>
             {summary && (
               <>
-                <dt>价格</dt>
-                <dd>{priceOf(summary)}</dd>
-                <dt>方式</dt>
-                <dd>{summary.terms.join("；")}</dd>
+                <Line name="价格">{priceOf(summary)}</Line>
+                <Line name="方式">
+                  {summary.terms.map((t) => (
+                    <span key={t} className="block">
+                      {t}
+                    </span>
+                  ))}
+                </Line>
               </>
             )}
-            <dt>账户</dt>
-            <dd>
+            <Line name="账户">
               {venueName(o.shown.venue)}，{o.shown.account}
               {o.shown.demo && <span className="text-warning">，模拟盘</span>}
-            </dd>
-            {state !== "closed" && (
-              <>
-                <dt>剩余时间</dt>
-                <dd className="text-warning">
-                  {left(new Date(Date.parse(o.shown.expires_at) - ahead).toISOString())}
-                </dd>
-              </>
-            )}
+            </Line>
           </dl>
-          <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{ESTIMATED}</h3>
-          <dl className={FACTS}>
+          <Head>{ESTIMATED}</Head>
+          <dl className={`${PANEL} py-1`}>
             {[...o.shown.estimate, ["持仓", o.shown.position] as const].map(([k, v]) => (
-              <Fragment key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </Fragment>
+              <Line key={k} name={k}>
+                {v}
+              </Line>
             ))}
           </dl>
-          <h3 className="pt-5 pb-1 text-[0.8125rem] text-dim">{UNCHECKED}</h3>
-          <p className="leading-6 wrap-anywhere">{o.why}</p>
-          <h3 className="pt-5 pb-2 text-[0.8125rem] text-dim">真正签名的内容</h3>
-          <div className="-mx-2 rounded-[1.375rem] bg-title/6 px-4 py-3 font-mono text-xs leading-[1.375rem]">
-            <div className="break-all">
-              <span className="text-muted-foreground">{o.shown.request.method}</span>{" "}
-              {o.shown.request.url}
-            </div>
-            {unread && <div className="break-all">{o.shown.request.body}</div>}
-            {body.map(([k, v]) => (
-              <div key={k} className="flex gap-4">
-                <span className="w-16 shrink-0 text-muted-foreground">{k}</span>
-                <span className="break-all">{typeof v === "string" ? v : JSON.stringify(v)}</span>
+          <Head>{UNCHECKED}</Head>
+          <p className="px-4 leading-6 wrap-anywhere">{o.why}</p>
+          <button
+            type="button"
+            aria-expanded={whole || unread}
+            onClick={() => setWhole(!whole)}
+            className={`mt-5 w-full outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70 ${PANEL} ${LINE}`}
+          >
+            真正签名的内容
+            <ChevronRight
+              className={`size-4 text-muted-foreground ${whole || unread ? "rotate-90" : ""}`}
+            />
+          </button>
+          {(whole || unread) && (
+            <div
+              ref={request}
+              className={`mt-2 scroll-mb-3 px-4 py-3 font-mono text-xs leading-[1.375rem] ${PANEL}`}
+            >
+              <div className="break-all">
+                <span className="text-muted-foreground">{o.shown.request.method}</span>{" "}
+                {o.shown.request.url}
               </div>
-            ))}
-          </div>
+              {unread && <div className="break-all">{o.shown.request.body}</div>}
+              {body.map(([k, v]) => (
+                <div key={k} className="flex gap-4">
+                  <span className="w-16 shrink-0 text-muted-foreground">{k}</span>
+                  <span className="break-all">{typeof v === "string" ? v : JSON.stringify(v)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </>
       )}
     </Sheet>

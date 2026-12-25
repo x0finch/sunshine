@@ -7,16 +7,20 @@ it("an order is read, signed on the phone and fills, and is sent once", async ()
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
   await d.owner.toSign(id);
-  await d.owner.sees(/^买入 BTC 看涨期权，行权价 [\d,]+，\d{4} 年 \d+ 月 \d+ 日到期，2 张$/);
+  await d.owner.sees("买入 2 张");
+  await d.owner.sees(/^BTC 看涨期权，行权价 [\d,]+$/);
+  await d.owner.sees(/^\d{4} 年 \d+ 月 \d+ 日到期$/);
   await d.owner.sees("引擎算的，仅供参考");
-  await d.owner.sees("真正签名的内容");
   await d.shot(d.owner, "phone-sign");
-  await d.owner.press("签名并发送");
+  await d.owner.press("真正签名的内容");
+  await d.owner.sees("clOrdId");
+  await d.shot(d.owner, "phone-sign-whole");
+  await d.owner.slide();
   await d.owner.status("已成交");
   expect((await d.s.okx()).sent).toBe(1);
 });
 
-it("closing takes a second signature and gives the position up", async () => {
+it("closing takes a second signature: a slide that stops short sends nothing, and a tap gives a button", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
   await d.owner.done("立即平仓", "确定");
@@ -25,7 +29,35 @@ it("closing takes a second signature and gives the position up", async () => {
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
   await d.owner.sees("2 → 0");
-  await d.owner.sign(id);
+  const { sent } = await d.s.okx();
+  await d.owner.toSign(id);
+  const { page } = d.owner;
+  const sign = page.getByRole("button", { name: "签名并发送" });
+  const start = (await sign.boundingBox())!.x;
+  await d.owner.slide(0.9);
+  await expect.poll(async () => Math.abs((await sign.boundingBox())!.x - start) < 1).toBe(true);
+  expect(await sign.isEnabled()).toBe(true);
+  expect((await d.s.okx()).sent).toBe(sent);
+
+  // The face was known, yet the passkey gives out nothing to open the key with.
+  await page.evaluate(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = async (x) => {
+      const c = (await real(x)) as PublicKeyCredential;
+      Object.defineProperty(c, "getClientExtensionResults", { value: () => ({}) });
+      return c;
+    };
+  });
+  await d.owner.slide();
+  await d.owner.sees("交易密钥打不开，订单没有发送");
+  await d.shot(d.owner, "phone-sign-locked");
+  expect((await d.s.okx()).sent).toBe(sent);
+  await d.owner.finger(true);
+
+  await sign.tap();
+  await page.getByText("滑动签名并发送").waitFor({ state: "detached" });
+  await d.shot(d.owner, "phone-sign-tapped");
+  await sign.tap();
   await d.owner.status("已成交");
   expect((await d.s.okx()).sent).toBe(2);
 });
@@ -99,7 +131,7 @@ it("signed as the engine died, it is not offered to be signed again until the en
   const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
   await expect.poll(() => sign.isEnabled()).toBe(true);
   await d.s.kill("engine");
-  await sign.click();
+  await d.owner.slide();
   await d.owner.status("不要再签", 60);
   await d.owner.go(`/orders/${id}`);
   await d.owner.status("已签名，引擎还没有回复");
@@ -121,8 +153,8 @@ it("an order changed on its way to the phone is not sent", async () => {
   d.s.tamper = (body) => body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`);
   await d.owner.toSign(id);
   // It shows what it would sign, not what the engine meant.
-  await d.owner.sees("到期，9 张");
-  await d.owner.press("签名并发送");
+  await d.owner.sees("买入 9 张");
+  await d.owner.slide();
   await d.owner.sees("和引擎的建议单不一样");
   d.s.tamper = undefined;
   expect((await d.s.okx()).sent).toBe(sent);

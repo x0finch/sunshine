@@ -346,14 +346,17 @@ export const Tag = ({ of }: { of: TagOf }) => (
   </span>
 );
 
-/** Only the chosen one has a ground. */
+/** Parts of one list, each as wide as the next, as Apple has its segmented control. */
 export function Tabs(p: {
   value: string;
   set: (v: string) => void;
   items: readonly (readonly [string, string])[];
 }) {
   return (
-    <div role="tablist" className="flex items-center gap-1 px-3 pb-2">
+    <div
+      role="tablist"
+      className="mx-4 mb-3 grid auto-cols-fr grid-flow-col rounded-full bg-title/7 p-0.5"
+    >
       {p.items.map(([v, t]) => (
         <button
           key={v}
@@ -361,7 +364,8 @@ export function Tabs(p: {
           role="tab"
           aria-selected={v === p.value}
           onClick={() => p.set(v)}
-          className="h-9 rounded-full px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-accent aria-selected:bg-card aria-selected:text-foreground"
+          // Larger to a finger than to the eye.
+          className="relative h-9 rounded-full text-sm font-medium text-muted-foreground outline-none after:absolute after:inset-x-0 after:-inset-y-1 focus-visible:ring-2 focus-visible:ring-ring active:bg-title/8 aria-selected:bg-title/16 aria-selected:text-title"
         >
           {t}
         </button>
