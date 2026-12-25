@@ -2,6 +2,7 @@ import { venueName } from "@sunshine/venues/request";
 import { keysOf, reads, type StrategyManifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
+import { Skeleton } from "@sunshine/kit/skeleton";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@sunshine/kit/button";
 import { useState } from "react";
@@ -35,10 +36,11 @@ export function needed(manifest: StrategyManifest, chosen: Keys): { keys: Keys; 
 /** A row for each key a strategy needs, from the start: the read-only one follows the trade key's
  * account. */
 export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k: Keys) => void }) {
-  const library = useQuery(queries.keys).data;
+  const read = useQuery(queries.keys).data;
+  // Its rows stand from the start and are filled when the keys come: nothing beneath them moves.
+  const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<Role | null>(null);
-  if (!library) return null;
   const { venue } = p.manifest;
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
@@ -77,7 +79,9 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
           <span className="text-[0.8125rem] text-dim">引擎查询用</span>
         )}
       </span>
-      {list.length ? (
+      {!read ? (
+        <Skeleton role="status" aria-label="正在读取" className="h-9 w-32 rounded-full" />
+      ) : list.length ? (
         <Pick
           label={`${ROLE[role]}密钥`}
           value={p.value[role]}
@@ -90,7 +94,7 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
       ) : (
         <>
           <span className="flex-1 text-right text-dim">还没有</span>
-          <Button variant="secondary" size="sm" onClick={() => setAdding(role)}>
+          <Button variant="secondary" onClick={() => setAdding(role)}>
             添加密钥
           </Button>
         </>
@@ -99,16 +103,16 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
   );
   return (
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
-      {chosen && (
+      {(chosen || (!read && (p.value.trade ?? p.value.read))) && (
         <p className="pt-1 text-[0.8125rem] text-dim">
-          {venueName(venue)} {accountOf(chosen)}
+          {venueName(venue)} {chosen && accountOf(chosen)}
         </p>
       )}
       {trades && field("trade", usable("trade"))}
       {roles.includes("read") && field("read", usable("read", account))}
       <Sheets>
-        {adding && (
-          <AddKey library={library} role={adding} onClose={() => setAdding(null)} onAdded={added} />
+        {read && adding && (
+          <AddKey library={read} role={adding} onClose={() => setAdding(null)} onAdded={added} />
         )}
       </Sheets>
     </div>

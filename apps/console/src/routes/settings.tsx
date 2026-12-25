@@ -9,6 +9,8 @@ import { Emblem, Item, Page, Pick, Row } from "@/parts/frame";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
 
+/** Keeps the line beneath a title while what it says is read, so the title does not move. */
+const HELD = "\u00a0";
 const next = <ChevronRight aria-hidden className="size-[1.125rem] text-faint" />;
 
 function Settings() {
@@ -56,7 +58,9 @@ function Settings() {
             to="/people"
             face={<Emblem icon={Users} />}
             title="用户"
-            under={people && `${there(people.agents)} 个 Agent，${there(people.viewers)} 个只读`}
+            under={
+              people ? `${there(people.agents)} 个 Agent，${there(people.viewers)} 个只读` : HELD
+            }
             right={next}
           />
           <Row
@@ -65,7 +69,7 @@ function Settings() {
             title="密钥"
             under={
               !keys
-                ? ""
+                ? HELD
                 : !keys.length
                   ? "还没有"
                   : dead

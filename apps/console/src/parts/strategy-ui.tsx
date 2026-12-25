@@ -269,7 +269,7 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
               </span>
             </span>
             {!words && last !== undefined && (
-              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 tabular-nums">
+              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 wrap-anywhere tabular-nums">
                 {last}
               </span>
             )}

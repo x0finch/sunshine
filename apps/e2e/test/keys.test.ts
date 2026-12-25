@@ -96,7 +96,7 @@ it("a phone that has nothing but the passkey opens the trade key", async () => {
   expect(stored.filter((name) => name !== "look" && name !== "seen")).toEqual([]);
   const kept = await d.owner.page.evaluate(() => Object.values(localStorage).join());
   expect(kept).not.toMatch(/trade-(key|secret|pass)/);
-  await d.owner.press("签名并发送");
+  await d.owner.slide();
   await d.owner.status("已成交");
 });
 

@@ -35,7 +35,8 @@ export function Round(p: { label: string; to: string; children: ReactNode }) {
   );
 }
 
-/** What is done rarely, grown out of its own button. */
+/** What is done rarely, grown out of its own button and lying where the button was. A second tap
+ * lands on an item then, so none of them does anything before it has asked. */
 export function More(p: {
   label?: string;
   icon?: LucideIcon;
@@ -317,7 +318,8 @@ export const State = (p: {
 );
 /** A thing to do that stands beside the bar, level with it. */
 export function Beside({ children }: { children: ReactNode }) {
-  const [at, setAt] = useState<Element | null>(null);
+  // The bar is there already when one page gives way to another, so nothing beside it blinks.
+  const [at, setAt] = useState<Element | null>(() => document.querySelector("#beside"));
   // oxlint-disable-next-line react/set-state-in-effect
   useEffect(() => setAt(document.querySelector("#beside")), []);
   return at && createPortal(children, at);
@@ -344,14 +346,17 @@ export const Tag = ({ of }: { of: TagOf }) => (
   </span>
 );
 
-/** Only the chosen one has a ground. */
+/** Parts of one list, each as wide as the next, as Apple has its segmented control. */
 export function Tabs(p: {
   value: string;
   set: (v: string) => void;
   items: readonly (readonly [string, string])[];
 }) {
   return (
-    <div role="tablist" className="flex items-center gap-1 px-3 pb-2">
+    <div
+      role="tablist"
+      className="mx-4 mb-3 grid auto-cols-fr grid-flow-col rounded-full bg-title/7 p-0.5"
+    >
       {p.items.map(([v, t]) => (
         <button
           key={v}
@@ -359,7 +364,8 @@ export function Tabs(p: {
           role="tab"
           aria-selected={v === p.value}
           onClick={() => p.set(v)}
-          className="h-[2.125rem] rounded-full px-4 text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring aria-selected:bg-card aria-selected:text-foreground"
+          // Larger to a finger than to the eye.
+          className="relative h-9 rounded-full text-sm font-medium text-muted-foreground outline-none after:absolute after:inset-x-0 after:-inset-y-1 focus-visible:ring-2 focus-visible:ring-ring active:bg-title/8 aria-selected:bg-title/16 aria-selected:text-title"
         >
           {t}
         </button>
@@ -391,7 +397,10 @@ export const Chip = (p: {
   return p.to ? (
     <Link
       to={p.to}
-      className={cn(look, "outline-none focus-visible:ring-2 focus-visible:ring-ring")}
+      className={cn(
+        look,
+        "relative outline-none after:absolute after:inset-x-0 after:-inset-y-[0.3125rem] focus-visible:ring-2 focus-visible:ring-ring active:bg-accent",
+      )}
     >
       {p.children}
     </Link>
@@ -518,7 +527,11 @@ export function Row(p: {
 }
 /** Two or three parts of a line, kept apart by space. */
 export const Parts = ({ children }: { children: ReactNode }) => (
-  <span className="inline-flex max-w-full gap-2 *:shrink-0">{children}</span>
+  <span className="inline-flex max-w-full gap-2 align-bottom *:shrink-0">{children}</span>
+);
+/** The one part of them that may be long: it is cut, so that the others are read whole. */
+export const Long = ({ children }: { children: ReactNode }) => (
+  <span className="min-w-0 shrink! truncate">{children}</span>
 );
 /** A word to press at the end of a row, quieter than the row. */
 export const Quiet = (p: { label: string; onClick: () => void; children: ReactNode }) => (
@@ -526,7 +539,7 @@ export const Quiet = (p: { label: string; onClick: () => void; children: ReactNo
     type="button"
     aria-label={p.label}
     onClick={p.onClick}
-    className="-my-1.5 h-9 shrink-0 rounded-full px-3 text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+    className="-my-1.5 h-9 shrink-0 rounded-full px-3 text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:bg-accent active:text-foreground"
   >
     {p.children}
   </button>
@@ -548,15 +561,19 @@ export const Empty = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-export function Loading({ title, back }: { title: string; back?: string }) {
+export function Loading(p: { title: string; back?: string; children?: ReactNode }) {
+  const { title, back } = p;
   const rows = (
-    <div role="status" aria-label="正在读取">
-      {[0, 1, 2, 3].map((i) => (
-        <div key={i} className={line}>
-          <Skeleton className="h-4 w-48" />
-        </div>
-      ))}
-    </div>
+    <>
+      <div role="status" aria-label="正在读取">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className={line}>
+            <Skeleton className="h-4 w-48" />
+          </div>
+        ))}
+      </div>
+      {p.children}
+    </>
   );
   return back ? (
     <Sub title={title} back={back}>

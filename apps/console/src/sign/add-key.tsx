@@ -19,7 +19,7 @@ import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Pick } from "@/parts/frame";
 import { Do, Sheet } from "@/parts/sheet";
 import { ROLE, USE_OF, type Role } from "@/words";
-import { lock, NoPrf, timed, touch } from "./vault";
+import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */
@@ -96,13 +96,16 @@ export function AddKey(p: {
       };
     } catch (e) {
       move("SIGN_FAILED");
-      return void toast.error(
-        e instanceof NoPrf
-          ? "这个通行密钥不能用来加密，请用 iCloud 钥匙串（iOS 18.4 以上）或 Google 密码管理工具里的"
-          : e instanceof ApiError
-            ? e.message
-            : "没有通过验证，什么都没存",
-      );
+      const [title, description] =
+        e instanceof NotSeen || e instanceof ApiError
+          ? whyUnsigned(e, "密钥没有添加")
+          : e instanceof NoPrf
+            ? [
+                "这个通行密钥不能用来加密，密钥没有添加",
+                "请用 iCloud 钥匙串（iOS 18.4 以上）或 Google 密码管理工具里的",
+              ]
+            : ["加密时出错了，密钥没有添加", "可以再试一次"];
+      return void toast.error(title, { description });
     }
     move("SIGNED");
     try {

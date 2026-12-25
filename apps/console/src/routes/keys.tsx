@@ -51,7 +51,28 @@ function Keys() {
   const ask = useAsk();
   const [open, setOpen] = useState<string | null>(null);
   const [naming, setNaming] = useState<{ target: string; name: string } | null>(null);
-  if (!data) return <Loading title="密钥" back="/settings" />;
+  // There before the keys are, so that the bar beside it keeps its width.
+  const plus = (
+    <Beside>
+      <button
+        type="button"
+        aria-label="添加密钥"
+        data-glass-host=""
+        disabled={!data}
+        onClick={() => adding("read")}
+        className={cn(beside, floats, "disabled:text-dim!")}
+      >
+        <Glass />
+        <Plus />
+      </button>
+    </Beside>
+  );
+  if (!data)
+    return (
+      <Loading title="密钥" back="/settings">
+        {plus}
+      </Loading>
+    );
   const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
@@ -171,11 +192,11 @@ function Keys() {
                 onClick={() => {
                   setOpen(null);
                   ask({
-                    title: `删除“${shown.name}”？`,
+                    title: `删除“${nameOf(shown)}”？`,
                     button: "删除",
                     danger: true,
                     wish: { kind: "remove_key", target: shown.id },
-                    done: `密钥“${shown.name}” 已删除`,
+                    done: `密钥“${nameOf(shown)}” 已删除`,
                   });
                 }}
               />
@@ -208,18 +229,7 @@ function Keys() {
         )}
       </Sheet>
       {!data.keys.length && <Empty>还没有密钥</Empty>}
-      <Beside>
-        <button
-          type="button"
-          aria-label="添加密钥"
-          data-glass-host=""
-          onClick={() => adding("read")}
-          className={cn(beside, floats)}
-        >
-          <Glass />
-          <Plus />
-        </button>
-      </Beside>
+      {plus}
       <Sheets>
         {add && <AddKey library={data} role={add} onClose={() => adding(undefined)} />}
         {used && <UseKey of={used} engine={data.seal_key} onClose={() => using(undefined)} />}

@@ -4,7 +4,6 @@ import { label } from "@sunshine/shared/machine";
 import { PLATFORM_COMMANDS, trades, type StrategyManifest } from "@sunshine/shared/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
-import { amount, decimals } from "@sunshine/shared/funds";
 import type { StrategyPage as Data } from "@sunshine/shared/views";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -35,10 +34,10 @@ import {
   warnButton,
 } from "@/parts/frame";
 import { KeyPicker, needed, useUsable } from "@/parts/keys";
-import { OrderRow } from "@/parts/rows";
+import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { StrategyUI } from "@/parts/strategy-ui";
-import { ago, isStopped, KINDS, STANDING, standing, tone } from "@/words";
+import { ago, isStopped, KINDS, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
@@ -254,7 +253,6 @@ const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: 
 function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
   const params = data.manifest?.params ?? {};
   const funds = data.strategy?.funds;
-  const digits = decimals(funds?.now ?? 0);
   return (
     <Sheet open onClose={onClose} title="历史版本">
       <div className="-mx-6">
@@ -269,17 +267,10 @@ function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
                 <span>第 {v.n} 版</span>
                 <span className={VERSION_TONE[v.state]}>{label("package_version", v.state)}</span>
                 <span>{v.author}</span>
+                {v.result !== null && funds && <Moved n={v.result} funds={funds} />}
               </Parts>
             }
             end={ago(v.created_at)}
-            aside={
-              v.result !== null &&
-              funds && (
-                <span className={cn("shrink-0 tabular-nums", tone(v.result))}>
-                  {amount(v.result, digits, "+")} {funds.coin}
-                </span>
-              )
-            }
           />
         ))}
         {data.params.length > 0 && <Label>改过的参数</Label>}
