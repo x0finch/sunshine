@@ -1,7 +1,7 @@
 // The key library. A read-only key is kept as the phone sealed it and opened only to read; a trade
 // key never comes here: the phone proves it with one signed question the engine passes on.
 import { createHash } from "node:crypto";
-import { isExchange, type ExchangeKey, type SignedQuery } from "@sunshine/shared/exchange";
+import { isVenue, type KeyInfo, type SignedQuery, type VenueKey } from "@sunshine/venues/request";
 import { keysOf, type StrategyManifest } from "@sunshine/shared/package";
 import {
   keyBinding,
@@ -9,7 +9,6 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import type { KeyInfo } from "./exchange.ts";
 import type { Notices } from "./notify.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
@@ -80,8 +79,8 @@ export class Keys {
   }
 
   /** Whose key it is, or that the venue refuses it for good. Anything else is no answer. */
-  #who({ exchange }: Venue, answer: unknown): Said {
-    const said = exchange.parseKeyInfo(answer);
+  #who({ trading }: Venue, answer: unknown): Said {
+    const said = trading.parseKeyInfo(answer);
     if (said.kind === "unknown")
       throw new NoAnswer(`the venue said ${cut(said.reason, 80)} of the key`);
     return said;
@@ -97,26 +96,26 @@ export class Keys {
   /** Why it may not come in, or what the venue says of it. */
   async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<[why: string, found: Found]> {
     const { role } = k.data;
-    if (!isExchange(k.data.venue)) return ["引擎不认识这个交易所", {}];
+    if (!isVenue(k.data.venue)) return ["引擎不认识这个交易所", {}];
     const venue = this.#venues[k.data.venue];
-    const { exchange } = venue;
+    const { trading } = venue;
     let opened: unknown;
     try {
       opened = await this.#seal.open(sealed!, await this.#binding(k));
     } catch {
       return ["密钥的内容打不开，请重新添加", {}];
     }
-    const query = exchange.buildKeyInfoQuery();
+    const query = trading.buildKeyInfoQuery();
     let id: string, answer: unknown;
     if (role === "read") {
-      const key = opened as ExchangeKey;
-      const wanted = exchange.keyFields.map((f) => f.name);
+      const key = opened as VenueKey;
+      const wanted = trading.keyFields.map((f) => f.name);
       if (Object.keys(key).sort().join() !== wanted.sort().join())
         return ["密钥的格式不对，请重新添加", {}];
       id = key.key!;
       answer = await venue.fetchQuery(query, key);
     } else {
-      const signer = exchange.readSigner(query, opened, r.signed_at);
+      const signer = trading.readSigner(query, opened, r.signed_at);
       if (signer === null) return ["签名的格式不对，请重新添加", {}];
       id = signer;
       answer = await venue.fetchSigned(opened as SignedQuery);
@@ -181,10 +180,10 @@ export class Keys {
 
   // Using.
 
-  async readKey(id: string | null): Promise<ExchangeKey | null> {
+  async readKey(id: string | null): Promise<VenueKey | null> {
     const k = id === null ? null : this.#store.get("exchange_key", id);
     if (k === null || k.state !== "usable" || k.data.sealed === null) return null;
-    return (await this.#seal.open(k.data.sealed, await this.#binding(k))) as ExchangeKey;
+    return (await this.#seal.open(k.data.sealed, await this.#binding(k))) as VenueKey;
   }
 
   /** What the owner calls the account, or its number at the venue. */
@@ -290,9 +289,9 @@ export class Keys {
       try {
         const key = await this.readKey(k.id);
         if (key === null) continue;
-        if (!isExchange(k.data.venue)) continue;
+        if (!isVenue(k.data.venue)) continue;
         const venue = this.#venues[k.data.venue];
-        said = this.#who(venue, await venue.fetchQuery(venue.exchange.buildKeyInfoQuery(), key));
+        said = this.#who(venue, await venue.fetchQuery(venue.trading.buildKeyInfoQuery(), key));
       } catch (e) {
         log.warn(`key ${k.id}: ${nameOf(e)}`);
         continue;

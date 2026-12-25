@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import type { ExchangeKey } from "@sunshine/shared/exchange";
+import type { VenueKey } from "@sunshine/venues/request";
 
 type Row = Record<string, string>;
 type Headers = IncomingMessage["headers"];
@@ -13,7 +13,7 @@ interface Answer {
   msg: string;
   data: Row[];
 }
-export const typed = (key: string, secret: string, passphrase: string): ExchangeKey => ({
+export const typed = (key: string, secret: string, passphrase: string): VenueKey => ({
   key,
   secret,
   passphrase,
@@ -90,7 +90,7 @@ export class Okx {
     this.#server.close();
     this.#server.closeAllConnections();
   }
-  add(key: ExchangeKey, like: Row): void {
+  add(key: VenueKey, like: Row): void {
     this.known.push(key);
     this.keys[key.key!] = { ...like };
   }

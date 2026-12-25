@@ -16,6 +16,7 @@
         "@modelcontextprotocol/server": "^2.5.0",
         "@simplewebauthn/server": "^14.2.1",
         "@sunshine/shared": "workspace:*",
+        "@sunshine/venues": "workspace:*",
         "hono": "^5.0.4",
         "zod": "catalog:",
       },
@@ -39,6 +40,7 @@
         "@simplewebauthn/browser": "^14.0.0",
         "@sunshine/kit": "workspace:*",
         "@sunshine/shared": "workspace:*",
+        "@sunshine/venues": "workspace:*",
         "@tailwindcss/vite": "^4.3.5",
         "@tanstack/react-query": "^5.108.9",
         "@tanstack/react-router": "^1.171.0",
@@ -86,6 +88,7 @@
       "dependencies": {
         "@simplewebauthn/server": "^14.2.1",
         "@sunshine/shared": "workspace:*",
+        "@sunshine/venues": "workspace:*",
         "decimal.js": "^10.6.0",
       },
       "devDependencies": {
@@ -122,6 +125,7 @@
       "name": "@sunshine/shared",
       "version": "0.0.0",
       "dependencies": {
+        "@sunshine/venues": "workspace:*",
         "canonicalize": "catalog:",
         "zod": "catalog:",
       },
@@ -129,6 +133,17 @@
         "@types/node": "catalog:",
         "typescript": "catalog:",
         "vite-plus": "^1.9.0",
+      },
+    },
+    "packages/venues": {
+      "name": "@sunshine/venues",
+      "version": "0.0.0",
+      "dependencies": {
+        "decimal.js": "^10.6.0",
+      },
+      "devDependencies": {
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
       },
     },
   },
@@ -548,6 +563,8 @@
     "@sunshine/kit": ["@sunshine/kit@workspace:packages/kit"],
 
     "@sunshine/shared": ["@sunshine/shared@workspace:packages/shared"],
+
+    "@sunshine/venues": ["@sunshine/venues@workspace:packages/venues"],
 
     "@tailwindcss/node": ["@tailwindcss/node@4.3.5", "", { "dependencies": { "@jridgewell/remapping": "2.3.5", "enhanced-resolve": "5.27.2", "jiti": "2.7.0", "lightningcss": "1.33.0", "magic-string": "1.4.5", "source-map-js": "1.3.0", "tailwindcss": "4.3.5" } }, "sha512-yT53FzV4ke0cr/BguDxhWMpm5MJu1O2muzk+tKw6lKHjODAsYArBbWwFbJiaksfzFv1tpkO9QHGzmfs1hJT66g=="],
 

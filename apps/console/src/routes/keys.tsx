@@ -2,7 +2,7 @@ import { Input } from "@sunshine/kit/input";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { exchangeName } from "@sunshine/shared/exchange";
+import { venueName } from "@sunshine/venues/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -68,7 +68,7 @@ function Keys() {
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${exchangeName(first!.venue)} ${accountOf(first!)}`;
+        const title = `${venueName(first!.venue)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label

@@ -1,9 +1,9 @@
 // An order from proposal to the venue's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import { EXCHANGES, summaryOf } from "@sunshine/shared/exchange";
+import { VENUES, summaryOf } from "@sunshine/venues/request";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { priceOf, titleOf } from "@sunshine/shared/summary";
+import { priceOf, titleOf } from "@sunshine/venues/request";
 import { Config } from "../src/config.ts";
 import { Venue } from "../src/venue.ts";
 import { TRADE } from "./okx.ts";
@@ -235,7 +235,7 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const venue = new Venue("okx", config, http, () => at, stop);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
-  const signed = await EXCHANGES.okx.signOrder(order, TRADE, at.toISOString());
+  const signed = await VENUES.okx.signOrder(order, TRADE, at.toISOString());
   await venue.submitOrder(signed);
   const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
   await expect(venue.submitOrder(elsewhere)).rejects.toThrow("is not okx");

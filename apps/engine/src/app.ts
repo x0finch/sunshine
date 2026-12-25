@@ -12,7 +12,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { Venue, type Http, type Venues } from "./venue.ts";
+import { Venue, venuesFor, type Http, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 
 const log = logger("engine");
@@ -41,7 +41,7 @@ export class Engine {
     this.#http = http;
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
-    this.venues = { okx: new Venue("okx", config, http, now, this.#tasks.signal) };
+    this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
     const { store, venues } = this;
     this.notices = new Notices(store, config);
     this.keys = new Keys(store, this.#seal, this.notices, venues);

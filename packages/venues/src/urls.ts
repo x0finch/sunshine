@@ -1,6 +1,6 @@
-import type { Query } from "./exchange.ts";
+import type { Query } from "./types.ts";
 
-/** Where a query goes, by the exchange's own list of hosts. */
+/** Where a query goes, by the venue's own list of hosts. */
 export function urlOf(hosts: Record<string, string>, { path, query }: Query): string {
   const host = Object.entries(hosts).find(([start]) => path.startsWith(start))?.[1];
   if (host === undefined) throw new Error(`no host for ${path}`);

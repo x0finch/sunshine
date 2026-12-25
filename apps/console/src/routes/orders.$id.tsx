@@ -1,7 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
-import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/shared/exchange";
+import { venueName, summaryOf, titleOfOrder } from "@sunshine/venues/request";
 import { label } from "@sunshine/shared/machine";
-import { priceOf } from "@sunshine/shared/summary";
+import { priceOf } from "@sunshine/venues/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Activity, X } from "lucide-react";
@@ -106,7 +106,7 @@ function Order() {
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
           <Chip dim>
-            {exchangeName(shown.venue)}，{shown.account}
+            {venueName(shown.venue)}，{shown.account}
           </Chip>
           {shown.demo && <Chip warn>模拟盘</Chip>}
         </Chips>

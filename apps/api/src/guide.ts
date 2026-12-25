@@ -1,5 +1,5 @@
 import { COMPONENTS, PLATFORM_COMMANDS } from "@sunshine/shared/package";
-import { EXCHANGES } from "@sunshine/shared/exchange";
+import { VENUES } from "@sunshine/venues/request";
 import { example } from "./example.ts";
 
 const files = Object.entries(example)
@@ -29,7 +29,7 @@ ctx offers, all of it without a promise to wait for:
   ctx.memory                 an object of JSON values, kept across restarts and versions
   ctx.state                  the strategy's own state; ctx.move("event") follows a declared transition
   ctx.opens, ctx.orders      false while the owner paused opening; your orders not ended yet, by id
-  ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${EXCHANGES.okx.publicPaths.join(" or ")}
+  ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${VENUES.okx.publicPaths.join(" or ")}
   ctx.report({name: value})  what the page shows under /report/name
   ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
   ctx.notify(text)           a Telegram message to the owner; use it sparingly; web addresses are taken out
@@ -50,7 +50,7 @@ What a method did is stored whole when it returns, and none of it when it throws
 
 "keys" in the manifest says what the strategy itself does with the owner's keys:
   []                 reads public data only and proposes nothing
-  ["read"]           reads the account too: ${EXCHANGES.okx.privatePaths.join(", ")}
+  ["read"]           reads the account too: ${VENUES.okx.privatePaths.join(", ")}
   ["trade"]          proposes orders, and decides on public data only
   ["read", "trade"]  both
 Declare no more than you use: the owner sees it, and what is not declared is refused. For any that

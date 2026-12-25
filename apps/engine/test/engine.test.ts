@@ -1,5 +1,5 @@
 // Strategies, versions, the link and what a restart recovers.
-import { titleOfOrder } from "@sunshine/shared/exchange";
+import { titleOfOrder } from "@sunshine/venues/request";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { expect, test } from "bun:test";
 import { join } from "node:path";

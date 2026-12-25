@@ -1,13 +1,12 @@
-import { utf8, type Bytes } from "./bytes.ts";
 import type {
-  ExchangeBasics,
-  ExchangeKey,
+  VenueRequests,
+  VenueKey,
   OrderRequest,
   SignedOrderRequest,
   SignedQuery,
-} from "./exchange.ts";
-import type { Product } from "./summary.ts";
-import { urlOf } from "./urls.ts";
+} from "../types.ts";
+import type { Product } from "../summary.ts";
+import { urlOf } from "../urls.ts";
 
 const HOST = "https://www.okx.com";
 export const ORDER_PATH = "/api/v5/trade/order";
@@ -109,15 +108,16 @@ function summarizeOrder({ method, url, body }: OrderRequest) {
   return { side, ...found, size: sz, price: px, terms } as const;
 }
 
+const bytes = (text: string) => new TextEncoder().encode(text);
 async function hmac(secret: string, message: string): Promise<string> {
   const how = { name: "HMAC", hash: "SHA-256" };
-  const key = await crypto.subtle.importKey("raw", utf8(secret), how, false, ["sign"]);
-  const mac: Bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(message)));
+  const key = await crypto.subtle.importKey("raw", bytes(secret), how, false, ["sign"]);
+  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(message)));
   return btoa(String.fromCharCode(...mac));
 }
 
 const signed = async (
-  key: ExchangeKey,
+  key: VenueKey,
   at: string,
   method: string,
   url: string,
@@ -134,7 +134,7 @@ const HOSTS = { "/api/v5/": HOST };
 const deadline = (at: string): string => String(Date.parse(at) + SECONDS * 1000);
 const HEADERS = ["OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-TIMESTAMP", "OK-ACCESS-PASSPHRASE"];
 
-export const okx: ExchangeBasics = {
+export const okx: VenueRequests = {
   name: "OKX",
   keyFields: [
     { name: "key", label: "API Key" },

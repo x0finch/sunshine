@@ -1,5 +1,5 @@
-// An order in words. What an order is comes from the request that is signed (see exchange.ts); how
-// that is said is here, the same for every exchange, for the phone and for the engine's messages.
+// An order in words. What an order is comes from the request that is signed (see request.ts); how
+// that is said is here, the same for every venue, for the phone and for the engine's messages.
 
 export type Product =
   | {

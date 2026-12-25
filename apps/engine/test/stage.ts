@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { EXCHANGES, type ExchangeKey } from "@sunshine/shared/exchange";
+import { VENUES, type VenueKey } from "@sunshine/venues/request";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
@@ -24,7 +24,7 @@ export const RP = "sunshine.test";
 export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
-const OKX = EXCHANGES.okx;
+const OKX = VENUES.okx;
 
 /** A trader that does what its commands say, so a test decides when it proposes. */
 const TRADER = `
@@ -350,7 +350,7 @@ export class Stage {
    * trade key only one signed question. Returns its entry and the answer. */
   async addKey(
     role: "trade" | "read",
-    key: ExchangeKey = role === "trade" ? TRADE : READ,
+    key: VenueKey = role === "trade" ? TRADE : READ,
     name: string = role,
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
@@ -370,7 +370,7 @@ export class Stage {
   /** What the phone makes of an order: it signs exactly what it shows. */
   async signature(
     order: Json,
-    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: ExchangeKey } = {},
+    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: VenueKey } = {},
   ): Promise<[request: Json, assertion: Assertion, sealed: Sealed]> {
     const shown = structuredClone(order.shown) as Json;
     tamper(shown);

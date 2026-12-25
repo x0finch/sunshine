@@ -1,5 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "./exchange.ts";
+import type { OrderRequest } from "@sunshine/venues/request";
 import type { StrategyManifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 

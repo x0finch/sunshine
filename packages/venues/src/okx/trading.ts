@@ -3,12 +3,10 @@
 // An order is {instrument, side, size, price}: contracts, or for spot the coin; the price is of one
 // coin. It may say margin ("cross" unless "isolated") and fill ("partial" unless "all"). Nothing is
 // rounded: what does not fit is refused.
-import type { ExchangeBasics } from "@sunshine/shared/exchange";
-import { ORDER_PATH, ORDER_URL, readInstrument } from "@sunshine/shared/okx";
-import type { OrderRequest } from "@sunshine/shared/exchange";
-import type { Exchange, Intent, PreTradeData } from "./exchange.ts";
-import { Decimal, plain } from "./number.ts";
-import { Refused } from "./util.ts";
+import { Decimal, plain } from "../number.ts";
+import { Refused } from "../refused.ts";
+import type { Intent, OrderRequest, PreTradeData, VenueTrading } from "../types.ts";
+import { ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
 
 type Row = Record<string, any>;
 interface Answer {
@@ -147,7 +145,7 @@ function settings(
   return { tdMode, ...(reduces && { reduceOnly: true }) };
 }
 
-export const okx: Omit<Exchange, keyof ExchangeBasics> = {
+export const okx: VenueTrading = {
   buildPreTradeQueries(intent) {
     const { instrument, product } = read(intent);
     const family = instrument.split("-").slice(0, 2).join("-");

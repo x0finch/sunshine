@@ -1,5 +1,5 @@
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { exchangeName, EXCHANGES, isExchange, summaryOf } from "@sunshine/shared/exchange";
+import { venueName, VENUES, isVenue, summaryOf } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {
@@ -9,7 +9,7 @@ import {
   type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
-import { priceOf, titleOf } from "@sunshine/shared/summary";
+import { priceOf, titleOf } from "@sunshine/venues/request";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
@@ -34,8 +34,7 @@ function whyNot(p: OrderPage, submitting: boolean): string {
 }
 
 /** Seconds a signature on it lasts: that much time it must have left. */
-const secondsOf = (venue: string): number =>
-  isExchange(venue) ? EXCHANGES[venue].signatureSeconds : 0;
+const secondsOf = (venue: string): number => (isVenue(venue) ? VENUES[venue].signatureSeconds : 0);
 
 /** Signs one order. What it says is read here, out of the very request that is signed. The trade
  * key is opened here, for as long as the signing takes. */
@@ -108,11 +107,11 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const sign = async () => {
     if (!page || !key || !me) return;
     const { shown } = page.order;
-    if (!isExchange(shown.venue) || summary === null || !move("CONFIRM")) return;
+    if (!isVenue(shown.venue) || summary === null || !move("CONFIRM")) return;
     setWhy("");
-    const exchange = EXCHANGES[shown.venue];
+    const venue = VENUES[shown.venue];
     const content = await hashOf(shown);
-    // The exchange's 30 seconds start here; the engine's clock and this one were just compared.
+    // The venue's 30 seconds start here; the engine's clock and this one were just compared.
     const at = new Date(Date.now() + ahead);
     const request: OwnerRequest = {
       id: crypto.randomUUID(),
@@ -130,7 +129,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         key.credential,
       );
       const opened = await unlock(shown.key, key, secret);
-      const signed = await exchange.signOrder(shown.request, opened, request.signed_at);
+      const signed = await venue.signOrder(shown.request, opened, request.signed_at);
       const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
     } catch {
@@ -206,7 +205,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
             )}
             <dt>账户</dt>
             <dd>
-              {exchangeName(o.shown.venue)}，{o.shown.account}
+              {venueName(o.shown.venue)}，{o.shown.account}
               {o.shown.demo && <span className="text-warning">，模拟盘</span>}
             </dd>
             {state !== "closed" && (

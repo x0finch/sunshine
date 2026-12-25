@@ -1,4 +1,4 @@
-import { titleOfOrder } from "@sunshine/shared/exchange";
+import { titleOfOrder } from "@sunshine/venues/request";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";

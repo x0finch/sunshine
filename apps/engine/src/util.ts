@@ -1,7 +1,6 @@
 import { setTimeout as after } from "node:timers/promises";
 
-/** Said to the package, or by it, as it is. */
-export class Refused extends Error {}
+export { Refused } from "@sunshine/venues/trading";
 /** The package's code raised; `said` is the platform's own refusal when that is what it raised. */
 export class Failed extends Error {
   readonly said: string | null;

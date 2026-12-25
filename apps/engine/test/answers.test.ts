@@ -4,16 +4,16 @@
 // 2026-12-24. ccxt is taken from the fixed cases of CCXT. An answer that was ever read wrongly gets its file and its line here.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { summaryOf } from "@sunshine/shared/exchange";
-import { priceOf, titleOf } from "@sunshine/shared/summary";
-import { exchanges } from "../src/exchange.ts";
+import { summaryOf } from "@sunshine/venues/request";
+import { priceOf, titleOf } from "@sunshine/venues/request";
+import { TRADING } from "@sunshine/venues/trading";
 import { Refused } from "../src/util.ts";
 import { scene } from "./made.ts";
 
 // No engine runs in here; said, or made.ts would take the run for one of a part of the tests.
 scene()();
 
-const { okx } = exchanges;
+const { okx } = TRADING;
 type Row = Record<string, any>;
 const file = (name: string): Promise<any> =>
   Bun.file(join(import.meta.dirname, "answers", `${name}.json`)).json();

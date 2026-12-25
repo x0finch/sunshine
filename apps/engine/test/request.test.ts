@@ -1,8 +1,12 @@
 // What the phone does with a request: it reads out what it signs, and signs only what it understood.
-import { expect, it } from "vite-plus/test";
-import { EXCHANGES, titleOfOrder, type OrderRequest } from "../src/exchange.ts";
+import { expect, test as it } from "bun:test";
+import { dirname, relative } from "node:path";
+import { titleOfOrder, VENUES, type OrderRequest } from "@sunshine/venues/request";
+import { scene } from "./made.ts";
 
-const { okx } = EXCHANGES;
+scene()();
+
+const { okx } = VENUES;
 const BODY = {
   ...{ instId: "BTC-USD-270924-100000-C", tdMode: "cross", clOrdId: "sun1" },
   ...{ side: "sell", ordType: "ioc", px: "0.05", sz: "50" },
@@ -46,7 +50,7 @@ for (const [what, changed] of [
     expect(titleOfOrder({ venue: "okx", request: changed })).toBe("看不懂的订单");
   });
 
-it("an exchange it does not know is not understood either", () => {
+it("a venue it does not know is not understood either", () => {
   expect(titleOfOrder({ venue: "constructor", request: request() })).toBe("看不懂的订单");
 });
 
@@ -77,4 +81,18 @@ it("a signed question is that question only", async () => {
   expect(signed.url).toBe("https://www.okx.com/api/v5/account/config");
   expect(okx.readSigner(query, signed, at)).toBe("k");
   expect(okx.readSigner({ path: "/api/v5/account/balance", query: {} }, signed, at)).toBeNull();
+});
+
+// The page that loads this opens the trade key.
+it("what the phone loads leads to nothing of the engine's and to no library", async () => {
+  const load = new Bun.Transpiler({ loader: "ts" });
+  const start = Bun.resolveSync("@sunshine/venues/request", import.meta.dir);
+  const seen = new Set([start]);
+  for (const file of seen)
+    for (const { path } of load.scanImports(await Bun.file(file).text())) {
+      expect(path).toStartWith(".");
+      seen.add(Bun.resolveSync(path, dirname(file)));
+    }
+  const names = [...seen].map((f) => relative(dirname(start), f));
+  expect(names.sort()).toEqual(["okx/request.ts", "request.ts", "summary.ts", "urls.ts"]);
 });

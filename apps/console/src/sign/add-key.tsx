@@ -1,5 +1,5 @@
 import { Input } from "@sunshine/kit/input";
-import { EXCHANGES } from "@sunshine/shared/exchange";
+import { VENUE_IDS, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -47,16 +47,15 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
     setState(next.state);
     return true;
   };
-  const exchange = EXCHANGES.okx;
+  const [venue, setVenue] = useState(VENUE_IDS[0]!);
+  const { keyFields } = VENUES[venue];
   if (!library.seal_key)
     return <Sheet open onClose={onClose} title="引擎还没有连接过，不能添加密钥" />;
 
   const save = async () => {
-    const key = Object.fromEntries(
-      exchange.keyFields.map((f) => [f.name, (values[f.name] ?? "").trim()]),
-    );
+    const key = Object.fromEntries(keyFields.map((f) => [f.name, (values[f.name] ?? "").trim()]));
     if (Object.values(key).some((v) => !v))
-      return setWhy(`${exchange.keyFields.map((f) => f.label).join("、")} 都要填`);
+      return setWhy(`${keyFields.map((f) => f.label).join("、")} 都要填`);
     if (Object.values(key).some((v) => !/^[ -~]+$/.test(v)))
       return setWhy("密钥只能是英文字母、数字和符号，请重新复制");
     if (!me || !move("CONFIRM")) return;
@@ -70,13 +69,13 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
         target: crypto.randomUUID(),
         name: name.trim(),
         role,
-        venue: "okx",
+        venue,
         ...times,
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
       const told = trade
-        ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
+        ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
         : key;
       envelope = {
         request,
@@ -137,6 +136,17 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
           void save();
         }}
       >
+        {VENUE_IDS.length > 1 && (
+          <div className="flex items-center justify-between">
+            交易所
+            <Pick
+              label="交易所"
+              value={venue}
+              items={VENUE_IDS.map((id) => [id, VENUES[id].name])}
+              set={setVenue}
+            />
+          </div>
+        )}
         <div className="flex items-center justify-between">
           用途
           <Pick
@@ -149,7 +159,7 @@ export function AddKey(p: { library: KeysPage; role: Role; onClose: () => void }
             set={setRole}
           />
         </div>
-        {exchange.keyFields.map((f) => (
+        {keyFields.map((f) => (
           <label key={f.name} className={field}>
             {f.label}
             <Input
