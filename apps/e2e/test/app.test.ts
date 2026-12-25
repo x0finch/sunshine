@@ -63,7 +63,7 @@ it("a look that was chosen is drawn before the app is there, and the phone's bar
   expect(await bar()).toBe(dark);
 });
 
-it("a second tap on the round button closes its menu and stops nothing", async () => {
+it("a second tap on the round button only asks whether to stop, and stops nothing", async () => {
   const page = d.owner.page;
   const posted: string[] = [];
   const hear = (r: { method(): string; postData(): string | null }) =>
@@ -75,22 +75,36 @@ it("a second tap on the round button closes its menu and stops nothing", async (
   const box = (await more.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   const stop = page.getByRole("menuitem", { name: "紧急停止" });
+  let asked = 0;
   for (const gap of [80, 200, 350]) {
     await page.touchscreen.tap(x, y);
     await page.waitForTimeout(gap);
     await page.touchscreen.tap(x, y);
     await stop.waitFor({ state: "hidden" });
+    // Taken as a choice it opens the question; taken as nothing it closes the menu.
+    await page.waitForTimeout(600);
+    const no = page.getByRole("dialog").getByRole("button", { name: "取消" });
+    if (await no.isVisible()) {
+      asked++;
+      await no.click();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
+    }
   }
+  expect(asked).toBeGreaterThan(0);
   await page.waitForTimeout(1000);
   page.off("request", hear);
   expect(posted.filter((body) => body.includes("stop"))).toEqual([]);
   expect(await page.getByRole("status").filter({ hasText: "紧急停止" }).count()).toBe(0);
-  // One tap opens it, beneath the button and clear of it.
+  // One tap opens it where the button was.
   await page.touchscreen.tap(x, y);
   await stop.waitFor();
-  expect((await stop.boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
-  await page.keyboard.press("Escape");
-  await stop.waitFor({ state: "hidden" });
+  expect((await stop.boundingBox())!.y).toBeLessThan(box.y + box.height);
+  await d.shot(d.owner, "phone-more");
+  await stop.click();
+  await page.getByRole("dialog", { name: "紧急停止？" }).waitFor();
+  await d.shot(d.owner, "phone-stop");
+  await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
 });
 
 it("a finger that slid off the bar goes nowhere, and one that stayed goes there", async () => {

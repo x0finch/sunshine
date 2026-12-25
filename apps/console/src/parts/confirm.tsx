@@ -29,14 +29,14 @@ export interface Ask {
   /** The page asked already and showed what will happen: this only does it and says what came of it. */
   asked?: boolean;
 }
-/** Stopping is never held up by a question; lifting it takes the passkey. */
+/** Stopping asks once, since a second tap on the menu's button lands on it, and takes no passkey;
+ * lifting it does. */
 export const STOP: Ask = {
-  title: "紧急停止",
+  title: "紧急停止？",
   button: "停止",
   danger: true,
   wish: { kind: "stop", target: "engine" },
   done: "引擎已紧急停止",
-  asked: true,
 };
 export const LIFT: Ask = {
   title: "解除紧急停止？",

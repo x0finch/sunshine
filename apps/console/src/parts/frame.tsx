@@ -35,8 +35,8 @@ export function Round(p: { label: string; to: string; children: ReactNode }) {
   );
 }
 
-/** What is done rarely, grown out of its own button and hung beneath it: a second tap lands on
- * the button and closes the menu, where over the button it would land on an item. */
+/** What is done rarely, grown out of its own button and lying where the button was. A second tap
+ * lands on an item then, so none of them does anything before it has asked. */
 export function More(p: {
   label?: string;
   icon?: LucideIcon;
@@ -64,6 +64,7 @@ export function More(p: {
         data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
+        sideOffset={p.small ? -36 : -44}
         className="min-w-48 rounded-3xl! p-2!"
       >
         {p.children}

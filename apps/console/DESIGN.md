@@ -71,7 +71,8 @@ column in the middle.
 ## Interaction
 
 - **Actions** all go through `useAsk`, one sheet that follows `confirm_dialog`. A fingerprint icon
-  stands on what needs the passkey and on nothing else. Stopping asks nothing.
+  stands on what needs the passkey and on nothing else. Stopping asks once, without the passkey: a round
+  button's menu lies over it, and a second tap must not stop the engine.
 
 ## Done means seen
 
