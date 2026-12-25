@@ -92,8 +92,8 @@ class Context {
   metric(name: string, value: unknown): void {
     this.#do("metric", name, Number(value));
   }
-  notify(text: unknown): void {
-    this.#do("notify", String(text));
+  notify(what: unknown, more: unknown = ""): void {
+    this.#do("notify", String(what), String(more));
   }
   log(text: unknown): void {
     this.#do("log", String(text));

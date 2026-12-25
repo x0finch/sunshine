@@ -347,11 +347,11 @@ export class Keys {
       store.tx(() => {
         store.move(use, "UNUSED");
         this.#report(k);
-        this.#notices.say(
-          "key",
-          `交易密钥“${k.data.name}”已经 ${days} 天没用了，满 ${most} 天交易所会停用它。打开后验证一次，就能继续用`,
-          { page: `/keys?use=${k.id}` },
-        );
+        this.#notices.say("key", {
+          ...{ tone: "bad", what: "快被停用", of: `交易密钥“${k.data.name}”`, quote: null },
+          lines: [`已经 ${days} 天没用了，满 ${most} 天交易所会停用它`, "验证一次，就能继续用"],
+          open: { label: "去验证", path: `/keys?use=${k.id}` },
+        });
       });
     }
   }
@@ -361,8 +361,11 @@ export class Keys {
       if (this.#store.move(k, "VENUE_REFUSED", {}, { reason: why }) === null) return;
       this.#report(k);
       const names = this.changed(k.id).join("、");
-      const hit = names ? `。${names} 要换一把才能继续下单` : "";
-      this.#notices.say("key", `密钥“${k.data.name}”失效了：${why}${hit}`, { page: "/keys" });
+      this.#notices.say("key", {
+        ...{ tone: "bad", what: "失效了", of: `密钥“${k.data.name}”`, quote: null },
+        lines: [why, names && `${names} 要换一把才能继续下单`],
+        open: { label: "去看密钥", path: "/keys" },
+      });
     });
   }
 

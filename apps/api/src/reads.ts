@@ -21,6 +21,7 @@ import type {
 import type { Locked } from "@sunshine/shared/requests";
 import type { PageSpec, StrategyManifest } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
+import { messageOf, type Said } from "./tell.ts";
 import { sweep } from "./state.ts";
 
 const VERSION =
@@ -236,16 +237,19 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
 
 /** What there is to know. What asks for a decision waits among the approvals and is not here
     again; what is said of keys is the owner's alone, as the keys are. */
-export const notices = async (env: Env, owner: boolean): Promise<NoticeRecord[]> =>
-  (
-    await env.DB.prepare(
-      `SELECT id, topic, text, state, count, at FROM notices
+export const notices = async (env: Env, owner: boolean): Promise<NoticeRecord[]> => {
+  const { results } = await env.DB.prepare(
+    `SELECT id, topic, text, message, state, count, at FROM notices
        WHERE NOT asks AND state NOT IN ('merged', 'dropped') AND NOT (state = 'pending' AND due > ?)
-         AND (? OR text NOT LIKE '%/keys') ORDER BY at DESC LIMIT 100`,
-    )
-      .bind(iso(), owner ? 1 : 0)
-      .all<NoticeRecord>()
-  ).results;
+         AND (? OR topic != 'key') ORDER BY at DESC LIMIT 100`,
+  )
+    .bind(iso(), owner ? 1 : 0)
+    .all<Omit<NoticeRecord, "message"> & Said>();
+  return results.map(({ text, message, ...n }) => ({
+    ...n,
+    message: messageOf({ text, message }),
+  }));
+};
 
 /** How much of the logs one call reads: the Worker's CPU goes by the length. */
 const LOG_CHARACTERS = 200_000;

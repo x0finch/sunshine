@@ -78,7 +78,7 @@ it("a trade key is used once with the passkey, so the exchange does not stop it"
   await d.owner.sees("不下单");
   await d.shot(d.owner, "phone-use-key");
   await d.owner.press("验证一次");
-  await d.owner.sees("用过一次了");
+  await d.owner.sees("可以继续用了");
 });
 
 it("a key is renamed, and one in use cannot be removed", async () => {

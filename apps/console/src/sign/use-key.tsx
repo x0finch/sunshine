@@ -65,7 +65,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
     try {
       const r = await send(envelope);
       if (r.state === "applied") {
-        toast.success("用过一次了，可以继续用");
+        toast.success(`交易密钥“${of.name}” 可以继续用了`);
         await client.invalidateQueries();
         return onClose();
       }

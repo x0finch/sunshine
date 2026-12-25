@@ -63,7 +63,7 @@ function Shown({ data }: { data: VersionPage }) {
       button: kind === "ban" ? "禁用" : "拒绝",
       danger: true,
       wish: { kind, target: v.id },
-      done: kind === "ban" ? "已禁用" : "已拒绝",
+      done: `${name} v${v.n} ${kind === "ban" ? "已禁用" : "已拒绝"}`,
     });
   const mine = owner && (v.state === "submitted" || v.state === "retired");
   const back = strategy && v.state !== "submitted" ? `/strategies/${strategy.id}` : "/orders";

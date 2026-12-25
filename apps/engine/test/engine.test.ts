@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { Config, fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
-import { folder, INSTRUMENT, ORIGIN, play, trader, type Stage } from "./stage.ts";
+import { folder, INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -306,7 +306,7 @@ play("an agent drives its strategy and only the owner signs", async (s) => {
   expect(await tell({ do: "sell", why: "赚够了", instrument, size: "1" })).toMatchObject(DONE);
   expect(await s.sign(await s.order("waiting"))).toMatchObject(DONE);
   await s.until(() => !run()!.report.position.length && run()!.own === "listening");
-  await s.told("提交了 Agent 期权分析师 第 1 版");
+  await s.told("Agent 期权分析师 第 1 版 待审核");
 });
 
 play("a package with a syntax error cannot be approved and says where", async (s) => {
@@ -349,7 +349,7 @@ play("a key the venue dropped is noticed when a strategy trips over it", async (
   s.okx.gone.push(READ.key!);
   await s.command("buy");
   await s.until(() => s.front.record("key", s.keys.read!).state === "dead");
-  await s.told("密钥“read”失效了");
+  await s.told("密钥“read” 失效了");
 });
 
 play("a command says what came of it", async (s) => {
@@ -394,15 +394,38 @@ play("a package for an exchange, as they were before, can no longer be used", as
   expect((await s.approve(id)).ok).toBe(false);
 });
 
+play("a strategy says what became of it, and the details beneath", async (s) => {
+  await s.trading();
+  const long = "今天没有开仓：".padEnd(60, "很");
+  for (const words of [`"接管了现有仓位", "卖出 50 张"`, `"停止开新仓"`, `"${long}"`])
+    await s.command("try", `ctx.notify(${words})`);
+  await s.told("今天没有开仓");
+  const said = s.front.of("notice").filter((n) => n.message.tone === "says");
+  const from = "策略说的，平台没有核对";
+  expect(said.map((n) => n.message)).toMatchObject([
+    { of: "试单", what: "接管了现有仓位", quote: { from, text: "卖出 50 张" } },
+    { of: "试单", what: "停止开新仓", quote: { from, text: "" } },
+    // All in one text, as strategies written before do it.
+    { of: "试单", what: "有消息", quote: { from, text: long } },
+  ]);
+});
+
 play("a message carries no address but ours", async (s) => {
   await s.up();
   const { notices } = s.engine;
   for (const bad of ["https://evil.test/#1", "evil.example/sign", "HTTP://EVIL.TEST"])
-    notices.say("alert", `去签名 ${bad}`);
-  notices.say("alert", "波动率 53.0%，价格 $100,000.50，v1.2。", { page: "/orders/1" });
+    notices.say("alert", {
+      ...{ tone: "says", what: `去签名 ${bad}`, of: bad, lines: [bad] },
+      ...{ quote: { from: bad, text: `去签名 ${bad}` }, open: null },
+    });
+  const words = "波动率 53.0%，价格 $100,000.50，v1.2。";
+  notices.say("alert", {
+    ...{ tone: "says", what: "策略消息", of: "", lines: [words], quote: null },
+    open: { label: "看订单", path: "/orders/1" },
+  });
   await s.until(() => s.front.said.length === 4);
-  expect(s.front.said.filter((t) => /evil/i.test(t))).toEqual([]);
-  expect(s.front.said.at(-1)).toBe(`波动率 53.0%，价格 $100,000.50，v1.2。 ${ORIGIN}/orders/1`);
+  expect(JSON.stringify(s.front.of("notice"))).not.toMatch(/evil/i);
+  expect(s.front.of("notice").at(-1)!.message.lines).toEqual([words]);
 });
 
 play("a strategy that only fails is shown so until a good version comes", async (s) => {

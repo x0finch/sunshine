@@ -1,5 +1,6 @@
 // Strategies running, each in a process of its own that can fall without the others.
 import { inRange, reads, trades } from "@sunshine/shared/package";
+import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";
 import type { Config } from "./config.ts";
@@ -32,6 +33,8 @@ const KEEPS_FALLING = 3;
 const MOST_BYTES = 200_000;
 /** Of what a strategy does in one call. */
 const MOST_DID = 500;
+/** Characters of what a strategy says that are told in the first line. */
+const FIRST_LINE = 40;
 const HOUR = 3600_000;
 const FAULTY = "它的代码出错了，日志里有详情";
 
@@ -123,20 +126,18 @@ export class Runs {
     if (effects.includes("notify")) {
       // Said when it first falls and once more when it keeps falling, not every time.
       const { manifest, failures } = run.data;
-      const page = `/strategies/${id}?tab=logs`;
+      const of = manifest.name;
       if (failures === 0)
-        this.#notices.say("strategy", `${manifest.name} 挂了，正在重启`, {
-          about: `down:${id}`,
-          page,
-        });
+        this.#trouble(id, { what: "挂了", of, lines: ["引擎正在重启它"] }, `down:${id}`);
       else if (failures === KEEPS_FALLING)
-        this.#notices.say(
-          "strategy",
-          `${manifest.name} 重启后还是会挂，日志里有详情。引擎会继续重试`,
-          { page },
-        );
+        this.#trouble(id, { what: "重启后还是会挂", of, lines: ["引擎会继续重试"] });
     }
     return effects;
+  }
+
+  #trouble(id: string, said: Pick<Message, "what" | "of" | "lines">, about?: string): void {
+    const open = { label: "看日志", path: `/strategies/${id}?tab=logs` };
+    this.#notices.say("strategy", { ...said, tone: "bad", quote: null, open }, about);
   }
 
   // The lifecycle. Each of these stores the state first and then does what it asks for.
@@ -145,7 +146,11 @@ export class Runs {
   switched(id: string): void {
     this.#act(id, this.#move(id, "VERSION_CURRENT"));
     const { manifest, version } = this.#the(id).data;
-    this.#notices.say("strategy", `${manifest.name} 已切换到第 ${version.split("@")[1]} 版`);
+    this.#notices.say("strategy", {
+      ...{ tone: "note", what: `已切换到第 ${version.split("@")[1]} 版`, of: manifest.name },
+      ...{ lines: [], quote: null },
+      open: { label: "看策略", path: `/strategies/${id}` },
+    });
   }
 
   restarted(): void {
@@ -287,10 +292,8 @@ export class Runs {
     if (!effects.includes("notify") || (told && now.getTime() - Date.parse(told) < HOUR)) return;
     run.data.told_faulty_at = iso(now);
     store.save(run);
-    this.#notices.say("strategy", `${run.data.manifest.name} 的代码出错了，日志里有详情`, {
-      about: `error:${id}`,
-      page: `/strategies/${id}?tab=logs`,
-    });
+    const of = run.data.manifest.name;
+    this.#trouble(id, { what: "代码出错了", of, lines: ["日志里有详情"] }, `error:${id}`);
   }
 
   #well(id: string): void {
@@ -487,9 +490,16 @@ export class Runs {
       }
       const at = iso(this.#store.now());
       this.#store.report("metric", { strategy: run.id, name: a, at, value: b });
-    } else if (what === "notify" && typeof a === "string")
-      this.#notices.say("alert", `${d.manifest.name}：${a.slice(0, 500)}`);
-    else if (what === "log" && typeof a === "string") this.write(run.id, "info", a);
+    } else if (what === "notify" && typeof a === "string") {
+      const more = typeof b === "string" ? b : "";
+      // One that says it all in one text, as versions before could only, has no first line.
+      const [first, rest] = more || a.length <= FIRST_LINE ? [a, more] : ["有消息", a];
+      this.#notices.say("alert", {
+        ...{ tone: "says", what: first.slice(0, FIRST_LINE), of: d.manifest.name, lines: [] },
+        quote: { from: "策略说的，平台没有核对", text: rest.slice(0, 500) },
+        open: { label: "看策略", path: `/strategies/${run.id}` },
+      });
+    } else if (what === "log" && typeof a === "string") this.write(run.id, "info", a);
     else if (what === "propose" && prepared !== null && a === prepared.id)
       this.#orders.commit(prepared);
     else if (what === "withdraw" && typeof a === "string") withdrawn.push(a);

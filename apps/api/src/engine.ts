@@ -55,8 +55,8 @@ export async function sync(
       // An older engine says the state of a message, for it has sent it itself.
       db
         .prepare(
-          `INSERT INTO notices (id, topic, asks, text, about, state, at, due)
-           SELECT ${f("id")}, ${f("topic")}, ${f("asks")}, ${f("text")}, ${f("about")},
+          `INSERT INTO notices (id, topic, asks, text, message, about, state, at, due)
+           SELECT ${f("id")}, ${f("topic")}, ${f("asks")}, COALESCE(${f("text")}, ''), j.value -> '$.data.message', ${f("about")},
              CASE WHEN ${f("state")} IS NULL THEN ?2 ELSE 'sent' END, ${f("at")}, ?3
            ${from} = 'notice' ORDER BY j.value ->> '$.rev' ON CONFLICT DO NOTHING`,
         )
