@@ -5,8 +5,9 @@ import { toast } from "sonner";
 
 const copy = (text: string) =>
   navigator.clipboard.writeText(text).then(
-    () => toast.success("已复制"),
-    () => toast.error("复制不了，请长按选中"),
+    // One of each at a time, however often it is pressed.
+    () => toast.success("已复制", { id: "copied" }),
+    () => toast.error("复制不了，请长按选中", { id: "copied" }),
   );
 /** Something to be taken elsewhere: its name, itself and a button that copies it. What is `long`
  * nobody reads, so only its beginning is shown. */
@@ -19,7 +20,7 @@ export function Secret({ name, value, long }: { name: string; value: string; lon
       </code>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size="icon"
         disabled={!value}
         aria-label={`复制${name}`}
         onClick={() => void copy(value)}

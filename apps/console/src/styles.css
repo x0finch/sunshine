@@ -100,9 +100,10 @@
 .sheet[data-ending-style] {
   transform: translateY(calc(100% + 1rem));
 }
+/* Flung away it is gone sooner: Base UI says how hard, from 0.1 to 1. */
 .sheet[data-ending-style],
 .sheet-dim[data-ending-style] {
-  transition-duration: 0.3s;
+  transition-duration: calc(0.3s * var(--drawer-swipe-strength, 1));
 }
 .sheet-dim {
   position: fixed;
@@ -127,6 +128,12 @@
   .sheet-dim {
     transition-duration: 0.01s;
   }
+}
+
+/* A finger held on what is pressed starts no selection of its words. */
+button,
+a {
+  @apply select-none;
 }
 
 /* A drop on what is chosen. Flat it is a quiet ground; risen (`--up`) it is clear, with a bright rim

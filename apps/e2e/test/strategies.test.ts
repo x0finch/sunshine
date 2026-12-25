@@ -42,6 +42,20 @@ it("the strategy's page shows its figures and its commands work", async () => {
   await row.getByText("暂停中").waitFor();
 });
 
+it("what the reader opened on a strategy's page stays open while its figures move", async () => {
+  await d.owner.go("/strategies/vol-watch");
+  await d.owner.sees("$100,000");
+  await d.owner.press(/^超过多少提醒：/);
+  const choice = d.owner.page.getByRole("menuitemradio", { name: "75%" });
+  await choice.waitFor();
+  await d.s.okx({ spot: 101_000 });
+  await d.owner.sees("$101,000", 30);
+  expect(await choice.isVisible()).toBe(true);
+  await d.owner.page.keyboard.press("Escape");
+  await d.s.okx({ spot: 100_000 });
+  await d.owner.sees("$100,000", 30);
+});
+
 it("a setting changes with one signature on what it was and what it will be, or not at all", async () => {
   const params = async () =>
     (

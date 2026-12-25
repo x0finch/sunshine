@@ -34,6 +34,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
       toastOptions={{
         classNames: {
           toast: "cn-toast",
+          // Larger to a finger than to the eye.
+          actionButton: "relative after:absolute after:-inset-1.5",
         },
       }}
       {...props}

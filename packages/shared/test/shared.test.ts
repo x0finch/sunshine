@@ -178,7 +178,9 @@ describe("what a strategy has, day by day", () => {
   it("is written with as many figures as it takes to tell", () => {
     expect(amount(0.02048, decimals(0.02048))).toBe("0.02048");
     expect(amount(-0.00006, decimals(0.02048), "+")).toBe("−0.00006");
-    expect(amount(1234.5, decimals(1234.5), "+")).toBe("+1234.50");
+    expect(amount(1234.5, decimals(1234.5), "+")).toBe("+1,234.50");
+    expect(amount(-12345678.9, 2)).toBe("−12,345,678.90");
+    expect(amount(999.5, 2)).toBe("999.50");
     expect(amount(0.000001, decimals(0.02048), "+")).toBe("0");
   });
 });

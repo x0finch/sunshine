@@ -24,7 +24,23 @@ export const lookNow = (look: Look = savedLook()): "dark" | "light" =>
 const draw = (look: "dark" | "light") => {
   document.documentElement.dataset.look = look;
   document.documentElement.classList.toggle("dark", look === "dark");
+  // The phone's own bar over the page takes the page's ground.
+  const bar =
+    document.querySelector('meta[name="theme-color"]') ??
+    document.head.appendChild(
+      Object.assign(document.createElement("meta"), { name: "theme-color" }),
+    );
+  const ground = getComputedStyle(document.documentElement).getPropertyValue("--background");
+  bar.setAttribute("content", ground.trim());
 };
+
+/** `draw(lookNow())` for the page's head, where it runs before the first paint and before any
+ * module is there. Written out as text, and not taken from a function: the page as it is built
+ * and the app that takes it over must hold the very same characters. */
+export const FIRST_LOOK =
+  "(function(){var l=null;try{l=localStorage.getItem('look')}catch(e){}" +
+  "var b=l==='light'||(l==='system'&&matchMedia('(prefers-color-scheme: light)').matches);" +
+  "var d=document.documentElement;d.dataset.look=b?'light':'dark';d.classList.toggle('dark',!b)})()";
 
 export function applyLook(look: Look): void {
   try {
@@ -34,6 +50,15 @@ export function applyLook(look: Look): void {
   }
   draw(lookNow(look));
 }
+/** Tells of every change of the look drawn, for `useSyncExternalStore`. */
+export function watchLook(changed: () => void): () => void {
+  const watch = new MutationObserver(changed);
+  watch.observe(document.documentElement, { attributeFilter: ["data-look"] });
+  return () => watch.disconnect();
+}
+export const drawnLook = (): "dark" | "light" =>
+  document.documentElement.dataset.look === "light" ? "light" : "dark";
+
 /** Draws the saved look, and again whenever the system changes under who follows it. */
 export function followLook(): void {
   draw(lookNow());

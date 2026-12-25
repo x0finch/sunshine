@@ -169,7 +169,7 @@ export function Code(p: { files: Files; before: Files | null }) {
                 setPath(f.path);
                 if (!wide) setChosen(false);
               }}
-              className="flex h-8 shrink-0 items-center gap-2 rounded-full px-3 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-accent"
+              className="flex h-9 shrink-0 items-center gap-2 rounded-full px-3 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-accent"
             >
               <FileText className={cn("size-4 shrink-0", TONE[f.state])} />
               <span className="truncate font-mono">{f.path}</span>
