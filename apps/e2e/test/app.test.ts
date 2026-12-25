@@ -63,7 +63,7 @@ it("a look that was chosen is drawn before the app is there, and the phone's bar
   expect(await bar()).toBe(dark);
 });
 
-it("a second tap on the round button only asks whether to stop, and stops nothing", async () => {
+it("a second tap on the round button stops nothing, and stopping asks first", async () => {
   const page = d.owner.page;
   const posted: string[] = [];
   const hear = (r: { method(): string; postData(): string | null }) =>
@@ -75,22 +75,18 @@ it("a second tap on the round button only asks whether to stop, and stops nothin
   const box = (await more.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   const stop = page.getByRole("menuitem", { name: "紧急停止" });
-  let asked = 0;
+  const dialog = page.getByRole("dialog");
   for (const gap of [80, 200, 350]) {
     await page.touchscreen.tap(x, y);
     await page.waitForTimeout(gap);
     await page.touchscreen.tap(x, y);
+    await page.waitForTimeout(1000);
+    // By how soon it came, it chose the item, closed the menu or was not taken at all.
+    if (await dialog.isVisible()) await dialog.getByRole("button", { name: "取消" }).click();
+    else if (await stop.isVisible()) await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
     await stop.waitFor({ state: "hidden" });
-    // Taken as a choice it opens the question; taken as nothing it closes the menu.
-    await page.waitForTimeout(600);
-    const no = page.getByRole("dialog").getByRole("button", { name: "取消" });
-    if (await no.isVisible()) {
-      asked++;
-      await no.click();
-      await page.getByRole("dialog").waitFor({ state: "hidden" });
-    }
   }
-  expect(asked).toBeGreaterThan(0);
   await page.waitForTimeout(1000);
   page.off("request", hear);
   expect(posted.filter((body) => body.includes("stop"))).toEqual([]);
@@ -105,6 +101,31 @@ it("a second tap on the round button only asks whether to stop, and stops nothin
   await d.shot(d.owner, "phone-stop");
   await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
+});
+
+it("every menu lies over the button it grew out of", async () => {
+  const page = d.owner.page;
+  for (const [path, name] of [
+    ["/settings", /^外观：/],
+    ["/people", "添加"],
+  ] as const) {
+    await d.owner.go(path);
+    const button = page.getByRole("button", { name, exact: true });
+    // Not the dim one that keeps its place while the page reads.
+    await button.click({ trial: true });
+    const at = (await button.boundingBox())!;
+    await button.click();
+    const menu = page.getByRole("menu");
+    await menu.waitFor();
+    await page.waitForTimeout(800);
+    const over = (await menu.boundingBox())!;
+    const middle = at.y + at.height / 2;
+    expect(over.y).toBeLessThan(middle);
+    expect(over.y + over.height).toBeGreaterThan(middle);
+    await d.shot(d.owner, `phone-menu${path.replace("/", "-")}`);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+  }
 });
 
 it("a finger that slid off the bar goes nowhere, and one that stayed goes there", async () => {
@@ -128,8 +149,14 @@ it("a finger that slid off the bar goes nowhere, and one that stayed goes there"
 
 it("what is read late moves nothing that is there already", async () => {
   const page = d.owner.page;
+  // The keys come when the drill lets them, however long the page took to open.
+  let come = () => {};
+  let held = Promise.resolve();
+  const hold = () => {
+    held = new Promise<void>((done) => (come = done));
+  };
   await page.route("**/api/keys", async (route) => {
-    await new Promise((done) => setTimeout(done, 1500));
+    await held;
     // One still held when the drill is over is let go with it.
     await route.continue().catch(() => {});
   });
@@ -137,18 +164,22 @@ it("what is read late moves nothing that is there already", async () => {
   const width = async () =>
     (await page.getByRole("navigation", { name: "主导航" }).boundingBox())!.width;
   // The bar is as wide before the keys came as after: the place to add one is kept.
+  hold();
   await d.owner.go("/keys");
   await reading.waitFor();
   expect(await page.getByRole("button", { name: "添加密钥" }).isDisabled()).toBe(true);
   const before = await width();
+  come();
   await d.owner.sees("手机下单");
   expect(await width()).toBe(before);
   // A version to approve names the keys it needs from the start, and what follows stays.
+  hold();
   await d.owner.go("/versions/call-buyer@2");
   await d.owner.sees("交易密钥");
   await reading.waitFor();
   const below = page.getByText(/^和 v1 的差异$/);
   const at = (await below.boundingBox())!.y;
+  come();
   await page.getByRole("button", { name: /^交易密钥：/ }).waitFor();
   expect((await below.boundingBox())!.y).toBe(at);
   await page.unrouteAll({ behavior: "ignoreErrors" });

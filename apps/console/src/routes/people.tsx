@@ -136,7 +136,7 @@ function People() {
           <GlassMenuTrigger aria-label="添加" className={cn(beside, floats)}>
             <Plus />
           </GlassMenuTrigger>
-          <GlassMenuContent align="end" side="top" className="rounded-3xl! p-2!">
+          <GlassMenuContent align="end" side="top" sideOffset={-60} className="rounded-3xl! p-2!">
             <Item icon={Bot} onSelect={() => setAdding("add_agent")}>
               添加 Agent
             </Item>

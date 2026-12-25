@@ -140,6 +140,7 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string }
         data-base-ui-swipe-ignore=""
         align="end"
         side="bottom"
+        sideOffset={-36}
         className="w-max max-w-[calc(100vw-1rem)] min-w-44 rounded-3xl! p-2!"
       >
         <Choices value={p.value} items={p.items} set={(v) => v !== p.value && p.set(v)} />
@@ -259,7 +260,7 @@ export function Thing(p: {
 }
 
 const act =
-  "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-80 disabled:bg-secondary disabled:text-dim";
+  "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-secondary disabled:text-dim";
 /** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs.
  * What is to be done for the `whole` of it gives way to a page's own. */
 export const Act = ({
