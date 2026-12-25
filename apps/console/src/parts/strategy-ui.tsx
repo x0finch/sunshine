@@ -107,10 +107,11 @@ const PARTS: Components<typeof catalog> = {
       </span>
     </div>
   ),
+  // A few words stand at the right; a sentence flows beneath, the whole width its own.
   Status: ({ props }) => (
-    <div className="flex min-h-11 items-center justify-between gap-4 px-5 text-[0.9375rem]">
-      <span className="text-muted-foreground">{props.label}</span>
-      <span>{text(props.value)}</span>
+    <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 px-5 py-1.5 text-[0.9375rem] leading-6">
+      <span className="shrink-0 text-muted-foreground">{props.label}</span>
+      <span className="wrap-anywhere">{text(props.value)}</span>
     </div>
   ),
   LineChart: ({ props }) => <Line metric={props.metric} unit={props.unit ?? ""} />,
@@ -118,7 +119,9 @@ const PARTS: Components<typeof catalog> = {
   Heatmap: ({ props }) => (
     <Heat title={props.title} x={list(props.x)} y={list(props.y)} data={list(props.data)} />
   ),
-  Table: ({ props }) => <Rows columns={props.columns} rows={list(props.rows)} />,
+  Table: ({ props }) => (
+    <Rows columns={props.columns} rows={list(props.rows)} sign={props.tone === "sign"} />
+  ),
   Button: ({ props }) => <Press name={props.command} />,
   Setting: ({ props }) => <Setting name={props.param} />,
 };
@@ -146,7 +149,28 @@ function withoutButtons(page: PageSpec): PageSpec {
   return { ...page, elements };
 }
 
-export function StrategyUI(p: Given) {
+/** The page in two: what is read, and the sections of nothing but settings, which are changed rarely
+ * and would keep what happened out of sight. */
+function apart(page: PageSpec): { read: PageSpec; set: PageSpec | null } {
+  const root = page.elements[page.root]!;
+  const settings = (id: string): boolean => {
+    const { type, children = [] } = page.elements[id]!;
+    return type === "Section" && children.length > 0 && children.every(isSetting);
+  };
+  const isSetting = (id: string) => page.elements[id]!.type === "Setting";
+  const of = (children: string[]): PageSpec => ({
+    ...page,
+    elements: { ...page.elements, [page.root]: { ...root, children } },
+  });
+  const all = root.type === "Stack" ? (root.children ?? []) : [];
+  const set = all.filter(settings);
+  return set.length
+    ? { read: of(all.filter((id) => !set.includes(id))), set: of(set) }
+    : { read: page, set: null };
+}
+
+/** `children` stand between what is read and what is set. */
+export function StrategyUI({ children, ...p }: Given & { children?: ReactNode }) {
   const s = p.data.strategy!;
   const state = useMemo(
     () => ({ report: s.report, params: s.params, own: s.own, opens: s.opens }),
@@ -158,14 +182,16 @@ export function StrategyUI(p: Given) {
     [store, state],
   );
   const { page } = p.data;
-  const spec = useMemo(
-    () => (p.readOnly ? withoutButtons(page!) : page) as unknown as Spec,
+  const { read, set } = useMemo(
+    () => apart(p.readOnly ? withoutButtons(page!) : page!),
     [page, p.readOnly],
   );
   return (
     <Context value={p}>
       <JSONUIProvider registry={registry} store={store}>
-        <Renderer spec={spec} registry={registry} />
+        <Renderer spec={read as unknown as Spec} registry={registry} />
+        {children}
+        {set && <Renderer spec={set as unknown as Spec} registry={registry} />}
       </JSONUIProvider>
     </Context>
   );
@@ -242,7 +268,7 @@ function Setting({ name }: { name: string }) {
 }
 
 /** Each row in two lines: its first cell and its last side by side, the others named beneath. */
-function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
+function Rows({ columns, rows, sign }: { columns: string[]; rows: unknown[]; sign: boolean }) {
   if (!rows.length) return <Quiet>现在没有</Quiet>;
   return (
     <ul>
@@ -269,7 +295,12 @@ function Rows({ columns, rows }: { columns: string[]; rows: unknown[] }) {
               </span>
             </span>
             {!words && last !== undefined && (
-              <span className="max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 wrap-anywhere tabular-nums">
+              <span
+                className={cn(
+                  "max-w-[50%] shrink-0 text-right text-[0.9375rem] leading-6 wrap-anywhere tabular-nums",
+                  sign && tone(last),
+                )}
+              >
                 {last}
               </span>
             )}

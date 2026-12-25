@@ -40,6 +40,9 @@ column in the middle.
   pointed at, they and the title are that day's. Coins are never added up or converted: each has its
   colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines
   across, the picker of days lying in the lower right corner.
+- **A strategy's page** goes from what is so to what is set: its state, its funds, its own sections,
+  its orders, and last the settings, which are changed rarely. When it last worked is said only once
+  that is late, and the first day has figures but no chart.
 - **One of several** is always `Pick`: the present value at the right in glass, which grows into
   the list. A strategy's setting asks for its signature at once, on what it was and will be.
 

@@ -1,7 +1,10 @@
 {
   "root": "page",
   "elements": {
-    "page": { "type": "Stack", "children": ["funds", "halted", "position", "now", "settings"] },
+    "page": {
+      "type": "Stack",
+      "children": ["funds", "halted", "position", "decision", "now", "settings"]
+    },
     "funds": { "type": "Funds", "props": { "metric": "funds", "coin": "BTC" } },
     "halted": {
       "type": "Section",
@@ -19,8 +22,9 @@
     "held": {
       "type": "Table",
       "props": {
-        "columns": ["合约", "张数", "开仓均价", "标记价", "浮动盈亏 BTC", "剩余"],
-        "rows": { "$state": "/report/position" }
+        "columns": ["合约", "张数", "开仓均价", "标记价", "剩余", "浮动盈亏"],
+        "rows": { "$state": "/report/position" },
+        "tone": "sign"
       }
     },
     "closing": {
@@ -37,8 +41,8 @@
     "buy_back": { "type": "Button", "props": { "command": "close_now" } },
     "now": {
       "type": "Section",
-      "props": { "title": "行情和决策" },
-      "children": ["figures", "decision"]
+      "props": { "title": "行情" },
+      "children": ["figures"]
     },
     "figures": { "type": "Row", "children": ["spot", "average", "distance"] },
     "spot": {
@@ -54,9 +58,11 @@
       "props": { "label": "离行权价", "value": { "$state": "/report/distance" } }
     },
     "decision": {
-      "type": "Status",
-      "props": { "label": "最近决策", "value": { "$state": "/report/decision" } }
+      "type": "Section",
+      "props": { "title": "最近决策" },
+      "children": ["decided"]
     },
+    "decided": { "type": "Text", "props": { "text": { "$state": "/report/decision" } } },
     "settings": {
       "type": "Section",
       "props": { "title": "参数" },

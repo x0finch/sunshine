@@ -103,10 +103,20 @@ export const COMPONENTS = {
     .strictObject({ title: text, x: value, y: value, data: value })
     .describe("a grid of figures; x and y are names, data is [[xIndex, yIndex, value], ...]"),
   Table: z
-    .strictObject({ columns: z.array(text).min(1).max(12), rows: value })
-    .describe("a list; each row is a list of cells, the first and the last stand out"),
+    .strictObject({
+      columns: z.array(text).min(1).max(12),
+      rows: value,
+      tone: z.enum(["plain", "sign"]).optional(),
+    })
+    .describe(
+      'a list; each row is a list of cells, the first and the last stand out, so the last is what counts most and says its unit; tone "sign" colours it as a gain or a loss',
+    ),
   Button: z.strictObject({ command: key }).describe("sends a command once the owner confirmed it"),
-  Setting: z.strictObject({ param: key }).describe("a parameter, which the owner changes here"),
+  Setting: z
+    .strictObject({ param: key })
+    .describe(
+      "a parameter, which the owner changes here; a Section of nothing else stands at the end of the page, under the orders",
+    ),
 } as const;
 export type ComponentName = keyof typeof COMPONENTS;
 export const HOLDS_CHILDREN: ReadonlySet<string> = new Set(["Stack", "Row", "Section"]);

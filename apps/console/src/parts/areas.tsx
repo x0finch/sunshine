@@ -188,6 +188,8 @@ export function FundsOf({ s, hue }: { s: StrategyRecord; hue: Hue }) {
   if (!s.funds) return null;
   if (now === undefined) return <p className="px-5 pt-6 text-sm text-dim">它还没有说有多少资金</p>;
   const digits = decimals(days.list.at(-1)!);
+  // One day is no history: a line and its picker would only keep room for what is to come.
+  const history = days.list.length > 1;
   return (
     <section aria-label="资金" className="pt-6">
       <div className="px-5 tabular-nums">
@@ -198,14 +200,17 @@ export function FundsOf({ s, hue }: { s: StrategyRecord; hue: Hue }) {
           </span>
         </p>
         <p className="mt-0.5 min-h-5 text-[0.8125rem] leading-5 text-dim">
-          {dayBack(back ?? 0)} {change !== null && <Change n={change} digits={digits} />}
+          {history || change !== null ? dayBack(back ?? 0) : "资金"}{" "}
+          {change !== null && <Change n={change} digits={digits} />}
         </p>
       </div>
-      <Areas
-        lines={[{ hue, part: rise(days.list) }]}
-        label="资金历史"
-        {...{ span, setSpan, back, setBack }}
-      />
+      {history && (
+        <Areas
+          lines={[{ hue, part: rise(days.list) }]}
+          label="资金历史"
+          {...{ span, setSpan, back, setBack }}
+        />
+      )}
     </section>
   );
 }
