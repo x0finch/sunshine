@@ -30,8 +30,9 @@ export interface SignedOrderRequest extends Signed {
 /** A venue as request.ts lists it. */
 export interface VenueRequests {
   name: string;
-  /** What the owner types in once. */
-  keyFields: { name: string; label: string }[];
+  /** What the owner types in once. `wrong` is the reason `parseKeyInfo` gives when it is this part
+   * that the exchange does not accept, so the form can mark it. */
+  keyFields: { name: string; label: string; wrong: string }[];
   /** Where a path is, by how it begins. Nothing is ever sent anywhere else. */
   hosts: Record<string, string>;
   /** Path prefixes a strategy may read: what anyone may, and what is about the owner's account. */

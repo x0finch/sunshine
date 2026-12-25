@@ -75,6 +75,7 @@ export const story = (t: Transition, owner: boolean): [string, string] => {
 };
 
 export const ROLE = { trade: "交易", read: "只读" } as const;
+export const USE_OF = { trade: "交易，你下单时签名用", read: "只读，引擎查询用" } as const;
 export type Role = keyof typeof ROLE;
 
 const ORDER_NOW: Record<string, string> = {

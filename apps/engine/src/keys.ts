@@ -136,15 +136,15 @@ export class Keys {
     if (said.kind === "refused") return [said.reason, {}];
     const may = new Set(said.can);
     if (role === "read" && !(may.size === 1 && may.has("read")))
-      return ["这把密钥不只能读，请换一把只读的", {}];
+      return ["这把密钥有别的权限，请换一把只有读取权限的", {}];
     if (role === "trade") {
-      if (may.has("withdraw")) return ["这把密钥可以提币，请去掉提币权限", {}];
-      if (!may.has("trade")) return ["这把密钥不能交易", {}];
+      if (may.has("withdraw")) return ["这把密钥可以提币，请在 OKX 去掉提币权限", {}];
+      if (!may.has("trade")) return ["这把密钥没有交易权限，请在 OKX 打开", {}];
     }
     const mark = fingerprint(id);
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
       if (other.data.mark === mark && other.data.role === role)
-        return [`密钥库里已经有这把了，叫“${other.data.name}”`, {}];
+        return [`这把已经加过了，叫“${other.data.name}”`, {}];
     const label = said.label.trim().slice(0, 40);
     const { account } = said;
     return [
@@ -247,7 +247,7 @@ export class Keys {
     const store = this.#store;
     const account = target.startsWith("account:");
     const keys = this.#meant(target);
-    if (!keys.length) return "密钥库里没有这一项";
+    if (!keys.length) return "这把密钥已经不在了";
     const why = account ? "" : this.#taken(name, target);
     if (why) return why;
     store.tx(() => {
@@ -277,7 +277,7 @@ export class Keys {
   /** A key, or every key of an account: all of them or none. */
   remove(target: string): string {
     const keys = this.#meant(target);
-    if (!keys.length) return "密钥库里没有这一项";
+    if (!keys.length) return "这把密钥已经不在了";
     const going = new Set(keys.map((k) => k.id));
     for (const k of keys) {
       // A dead one reads nothing any more, so nothing but a strategy can still need it.
@@ -349,8 +349,8 @@ export class Keys {
         this.#report(k);
         this.#notices.say("key", {
           ...{ tone: "bad", what: "快被停用", of: `交易密钥“${k.data.name}”`, quote: null },
-          lines: [`已经 ${days} 天没用了，满 ${most} 天交易所会停用它`, "验证一次，就能继续用"],
-          open: { label: "去验证", path: `/keys?use=${k.id}` },
+          lines: [`已经 ${days} 天没用了，满 ${most} 天交易所会停用它`, "用一次，就能继续用"],
+          open: { label: "去用一次", path: `/keys?use=${k.id}` },
         });
       });
     }
@@ -362,7 +362,12 @@ export class Keys {
       this.#report(k);
       const names = this.changed(k.id).join("、");
       this.#notices.say("key", {
-        ...{ tone: "bad", what: "失效了", of: `密钥“${k.data.name}”`, quote: null },
+        ...{
+          tone: "bad",
+          what: "不能用了",
+          of: `${ROLES.find(([r]) => r === k.data.role)![1]}密钥“${k.data.name}”`,
+          quote: null,
+        },
         lines: [why, names && `${names} 要换一把才能继续下单`],
         open: { label: "去看密钥", path: "/keys" },
       });

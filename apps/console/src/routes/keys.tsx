@@ -30,7 +30,7 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { ROLE, type Role } from "@/words";
+import { ROLE, USE_OF, type Role } from "@/words";
 
 export const Route = createFileRoute("/keys")({
   validateSearch: z.object({
@@ -107,7 +107,7 @@ function Keys() {
                 )
               }
             >
-              {first!.account ? title : "核验中"}
+              {first!.account ? title : "检查中"}
             </Label>
             {keys.map((k) => {
               const users = usersOf(k).length;
@@ -187,13 +187,19 @@ function Keys() {
           <div className="-mx-5 -mt-4">
             <Facts
               list={[
-                ["用途", ROLE[shown.role]],
+                ["用途", USE_OF[shown.role]],
+                ["账户", shown.account],
                 [
                   "状态",
                   `${label("exchange_key", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
                 ],
                 ...(idle(shown)
-                  ? [["提醒", "太久没用，快被交易所停用了"] as [string, string]]
+                  ? [
+                      [
+                        "提醒",
+                        `太久没用，${venueName(shown.venue)} 快要停用它，点“用一次”就能继续用`,
+                      ] as [string, string],
+                    ]
                   : []),
                 ["在用它的", usersOf(shown).join("、") || "没有"],
               ]}

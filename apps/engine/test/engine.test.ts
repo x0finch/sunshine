@@ -349,7 +349,7 @@ play("a key the venue dropped is noticed when a strategy trips over it", async (
   s.okx.gone.push(READ.key!);
   await s.command("buy");
   await s.until(() => s.front.record("key", s.keys.read!).state === "dead");
-  await s.told("密钥“read” 失效了");
+  await s.told("只读密钥“read” 不能用了");
 });
 
 play("a command says what came of it", async (s) => {
