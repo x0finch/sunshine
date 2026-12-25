@@ -26,7 +26,7 @@ it("reads an order out of the request that is signed", () => {
 for (const [what, changed] of [
   ["a field it does not know", request({ tag: "x" })],
   ["another kind of order", request({ ordType: "limit" })],
-  ["a margin mode it does not know", request({ tdMode: "isolated" })],
+  ["a margin mode it does not know", request({ tdMode: "spot_isolated" })],
   ["a side that is none", request({ side: "constructor" })],
   ["a position that is none", request({ posSide: "net" })],
   ["reduceOnly that does not reduce", request({ reduceOnly: false })],

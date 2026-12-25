@@ -26,6 +26,8 @@ type Row = Record<string, any>;
 type Level = [price: Decimal, size: Decimal];
 interface Held {
   instrument: string;
+  /** Held with a margin of its own, it is closed only by an order that says so. */
+  isolated: boolean;
   size: Decimal;
   price: Decimal;
   mark: Decimal | null;
@@ -363,7 +365,10 @@ export class Strategy {
     );
     if (limit === null)
       return this.once(ctx, "asks", "卖价太贵或者没有卖价，平仓单先不提，价格合适了再提");
-    const order = { instrument, side: "buy", size: plain(size), price: plain(limit) };
+    const order = {
+      ...{ instrument, side: "buy", size: plain(size), price: plain(limit) },
+      ...(short.isolated && { margin: "isolated" }),
+    };
     if (this.propose(ctx, "close", order, `${ctx.memory.close}。标记价 ${plain(mark)}。`, 30))
       ctx.move("close_proposed");
   }
@@ -407,6 +412,7 @@ export class Strategy {
         const size = number(r.pos) ?? new Decimal(0);
         return {
           instrument: r.instId,
+          isolated: r.mgnMode === "isolated",
           size: r.posSide === "short" ? size.abs().neg() : size,
           price: number(r.avgPx) ?? new Decimal(0),
           mark: number(r.markPx),

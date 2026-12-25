@@ -52,6 +52,8 @@ export class Okx {
   sent: { path: string; body: string; headers: Headers }[] = [];
   orders = new Map<string, Row>();
   positions = new Map<string, number>();
+  /** What is held with a margin of its own. */
+  isolated = new Map<string, number>();
   /** The account as OKX describes it: spot mode is 1. */
   account: Row = {
     ...{ acctLv: "2", posMode: "net_mode", opAuth: "1", uid: "100", mainUid: "100" },
@@ -234,9 +236,14 @@ export class Okx {
     }
     if (path === "/api/v5/account/positions") {
       if (this.account_code !== "0") return no(this.account_code);
-      const held = [...this.positions].filter(([id, n]) => n && (!q.instId || q.instId === id));
+      const rows = (mgnMode: string, positions: Map<string, number>) =>
+        [...positions].map(([id, n]) => [id, n, mgnMode] as const);
+      const held = [...rows("cross", this.positions), ...rows("isolated", this.isolated)].filter(
+        ([id, n]) => n && (!q.instId || q.instId === id),
+      );
       return ok(
-        ...held.map(([instId, pos]) => ({
+        ...held.map(([instId, pos, mgnMode]) => ({
+          mgnMode,
           ...{ instId, pos: String(pos), posSide: "net" },
           ...{ avgPx: "0.03", markPx: "0.049", upl: this.gained },
         })),
@@ -267,7 +274,8 @@ export class Okx {
     });
     const spot = o.instId!.split("-").length === 2;
     const mode = this.account.acctLv!;
-    if (o.tdMode !== (mode === "1" || (spot && mode === "2") ? "cash" : "cross"))
+    const isolated = o.tdMode === "isolated" && !spot && mode !== "1";
+    if (!isolated && o.tdMode !== (mode === "1" || (spot && mode === "2") ? "cash" : "cross"))
       return refuse("51000", "tdMode error");
     const hedged = this.account.posMode === "long_short_mode" && o.instId!.endsWith("-SWAP");
     if (hedged !== (o.posSide !== undefined)) return refuse("51000", "posSide error");
@@ -279,7 +287,8 @@ export class Okx {
       this.equity[coin] = [String(Number(eq) + Number(o.sz) * (o.side === "buy" ? 1 : -1)), usd];
     } else if (filled) {
       const change = Number(o.sz) * (o.side === "buy" ? 1 : -1);
-      this.positions.set(o.instId!, (this.positions.get(o.instId!) ?? 0) + change);
+      const held = isolated ? this.isolated : this.positions;
+      held.set(o.instId!, (held.get(o.instId!) ?? 0) + change);
     }
     const ordId = String(this.sent.length);
     this.orders.set(o.clOrdId!, {

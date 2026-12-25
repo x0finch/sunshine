@@ -1,7 +1,8 @@
 // OKX: options, perpetual swaps, futures and spot, each order filled at once or canceled.
 //
 // An order is {instrument, side, size, price}: contracts, or for spot the coin; the price is of one
-// coin. Nothing is rounded: what does not fit is refused.
+// coin. It may say margin ("cross" unless "isolated") and fill ("partial" unless "all"). Nothing is
+// rounded: what does not fit is refused.
 import type { ExchangeBasics } from "@sunshine/shared/exchange";
 import { ORDER_PATH, ORDER_URL, readInstrument } from "@sunshine/shared/okx";
 import type { OrderRequest } from "@sunshine/shared/exchange";
@@ -18,10 +19,10 @@ interface Answer {
 /** The order as it stands in the request that is signed. */
 interface Body {
   instId: string;
-  tdMode: "cash" | "cross";
+  tdMode: "cash" | "cross" | "isolated";
   clOrdId: string;
   side: "buy" | "sell";
-  ordType: "ioc";
+  ordType: "ioc" | "fok";
   px: string;
   sz: string;
   posSide?: "long" | "short";
@@ -34,7 +35,7 @@ const SPOT_MODE = "1";
 const FUTURES_MODE = "2";
 const MULTI_CURRENCY = "3";
 // "The service did not finish": the order may or may not exist.
-const NOT_FINISHED = ["50001", "50004", "50013", "50026"];
+const NOT_FINISHED = ["50001", "50004", "50005", "50013", "50026"];
 const EXPIRED = "50102";
 const NO_SUCH_ORDER = "51603";
 // What OKX answers for a key that can never be used here.
@@ -78,9 +79,13 @@ function number(order: Row, name: string): Decimal {
 /** The order as a strategy wrote it; what is wrong with it is said to the strategy. */
 function read({ kind, order }: Intent) {
   if ("legs" in order) throw new Refused("OKX 不能把几条腿当一张单成交，一次只能提一条");
-  if (Object.keys(order).sort().join() !== "instrument,price,side,size")
-    throw new Refused("订单要正好有 instrument、side、size、price");
-  const { instrument, side } = order;
+  const { instrument, side, size, price, margin, fill, ...more } = order;
+  if ([instrument, side, size, price].includes(undefined) || Object.keys(more).length)
+    throw new Refused("订单要有 instrument、side、size、price，另外只能写 margin 和 fill");
+  if (margin !== undefined && margin !== "cross" && margin !== "isolated")
+    throw new Refused("margin 只能是 cross 或 isolated");
+  if (fill !== undefined && fill !== "partial" && fill !== "all")
+    throw new Refused("fill 只能是 partial 或 all");
   const found = typeof instrument === "string" ? readInstrument(instrument) : null;
   if (found === null)
     throw new Refused(
@@ -89,8 +94,11 @@ function read({ kind, order }: Intent) {
   if (side !== "buy" && side !== "sell") throw new Refused("side 只能是 buy 或 sell");
   if (found.product.kind === "spot" && (kind === "open") !== (side === "buy"))
     throw new Refused("现货只能买入开仓、卖出平仓");
+  if (found.product.kind === "spot" && margin !== undefined) throw new Refused("现货不能选 margin");
+  if (found.product.kind === "option" && margin === "isolated" && kind === "open" && side === "buy")
+    throw new Refused("OKX 的逐仓不能买入期权");
   const amounts = { size: number(order, "size"), price: number(order, "price") };
-  return { instrument: instrument as string, side, ...found, ...amounts } as const;
+  return { instrument: instrument as string, side, margin, fill, ...found, ...amounts } as const;
 }
 
 /** The instrument by OKX's own definition, once the order fits it. */
@@ -115,7 +123,8 @@ function settings(
   intent: Intent,
   data: PreTradeData,
 ): Pick<Body, "tdMode" | "posSide" | "reduceOnly"> {
-  const { product, side } = read(intent);
+  const { product, side, margin } = read(intent);
+  const tdMode = margin ?? "cross";
   const [code, row] = first(data.account);
   const mode = String(row.acctLv ?? "");
   if (code !== "0" || !mode) throw new Refused("OKX 没有说明账户的设置");
@@ -123,17 +132,19 @@ function settings(
     return { tdMode: [SPOT_MODE, FUTURES_MODE].includes(mode) ? "cash" : "cross" };
   if (product.kind === "option") {
     if (row.opAuth === "0") throw new Refused("这个 OKX 账户还没有开通期权交易");
-    return { tdMode: mode === SPOT_MODE ? "cash" : "cross" };
+    if (mode !== SPOT_MODE) return { tdMode };
+    if (margin !== undefined) throw new Refused("这个 OKX 账户是现货模式，不能选 margin");
+    return { tdMode: "cash" };
   }
   if (mode === SPOT_MODE) throw new Refused("这个 OKX 账户是现货模式，不能交易合约");
   if (row.posMode === "long_short_mode")
     return {
-      tdMode: "cross",
+      tdMode,
       posSide: (intent.kind === "open") === (side === "buy") ? "long" : "short",
     };
   // OKX takes reduceOnly in these modes only; elsewhere the position is checked before sending.
   const reduces = intent.kind === "close" && [FUTURES_MODE, MULTI_CURRENCY].includes(mode);
-  return { tdMode: "cross", ...(reduces && { reduceOnly: true }) };
+  return { tdMode, ...(reduces && { reduceOnly: true }) };
 }
 
 export const okx: Omit<Exchange, keyof ExchangeBasics> = {
@@ -151,11 +162,12 @@ export const okx: Omit<Exchange, keyof ExchangeBasics> = {
   },
 
   buildOrderRequest(intent, orderId, data) {
-    const { instrument, side, size, price } = read(intent);
+    const { instrument, side, size, price, fill } = read(intent);
     fitting(intent, data);
     const { tdMode, ...more } = settings(intent, data);
     const body: Body = {
-      ...{ instId: instrument, tdMode, clOrdId: orderId, side, ordType: "ioc" },
+      ...{ instId: instrument, tdMode, clOrdId: orderId, side },
+      ordType: fill === "all" ? "fok" : "ioc",
       ...{ px: plain(price), sz: plain(size), ...more },
     };
     return { method: "POST", url: ORDER_URL, body: JSON.stringify(body) };
@@ -232,7 +244,7 @@ export const okx: Omit<Exchange, keyof ExchangeBasics> = {
   },
 
   parsePosition(request, answer) {
-    const { instId, posSide } = bodyOf(request);
+    const { instId, tdMode, posSide } = bodyOf(request);
     const { product } = readInstrument(instId)!;
     const [code, row] = first(answer);
     if (code !== "0") return null;
@@ -241,8 +253,11 @@ export const okx: Omit<Exchange, keyof ExchangeBasics> = {
       const coin = (row.details as Row[]).find((d) => d.ccy === product.coin);
       return new Decimal(coin?.availBal || 0);
     }
+    // Held isolated and held cross are two positions; an order closes only its own kind.
+    const isolated = tdMode === "isolated";
     const sizes = (answer as Answer)
       .data!.filter((r) => r.instId === instId && (!posSide || r.posSide === posSide))
+      .filter((r) => (r.mgnMode === "isolated") === isolated)
       .map((r) => {
         const size = new Decimal(r.pos || 0);
         return r.posSide === "short" ? size.abs().neg() : size;

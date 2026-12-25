@@ -42,7 +42,9 @@ ctx offers, all of it without a promise to wait for:
     does not fit OKX's lot and tick is refused, with why. It fills at once at that price or better,
     or what is left of it is canceled. A close may not exceed the position OKX holds, or for spot
     the coin's available balance; spot opens by buying and closes by selling. Leverage is what the
-    owner set at OKX
+    owner set at OKX. Two more fields, when you need them: "margin": "isolated" for contracts whose
+    margin is kept apart (else "cross", all of the account's; close as you opened), and
+    "fill": "all" to fill whole or not at all (else what can be filled is)
   ctx.withdraw(id)           takes back a proposal that is not signed yet
 What a method did is stored whole when it returns, and none of it when it throws.
 

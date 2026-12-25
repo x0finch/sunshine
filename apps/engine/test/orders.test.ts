@@ -265,7 +265,8 @@ for (const [what, why, order, change] of [
   ["a size that is no number", "size 不是数字", { size: "一张" }],
   ["something that is no product", "看不懂这个产品", { instrument: "BTC-USD-SPREAD" }],
   ["a side that is none", "side 只能是", { side: "constructor" }],
-  ["a field too many", "订单要正好有", { tdMode: "isolated" }],
+  ["a field too many", "另外只能写", { tdMode: "isolated" }],
+  ["no price", "订单要有", { price: undefined }],
   ["more than one leg", "一次只能提一条", { legs: [] }],
 ] as [string, string, Json, ((s: Stage) => void)?][])
   play(`what OKX would not take as written is not proposed: ${what}`, async (s) => {
@@ -347,4 +348,18 @@ play("of a coin no more is sold than there is", async (s) => {
   expect(await s.sign(o)).toMatchObject({ ok: true });
   await s.order("filled");
   expect(s.okx.equity.BTC![0]).toBe("0.01");
+});
+
+play("a position with a margin of its own is closed as what it is", async (s) => {
+  await s.trading();
+  await s.command("try", wanted("open", { ...SWAP, side: "sell", margin: "isolated" }));
+  expect(await s.sign(await s.order("waiting"))).toMatchObject({ ok: true });
+  await s.order("filled");
+  expect(s.okx.isolated.get(SWAP.instrument)).toBe(-2);
+  await s.command("try", wanted("close", { ...SWAP, side: "buy" }));
+  await s.logged("超过了现在的持仓（0）");
+  await s.command("try", wanted("close", { ...SWAP, side: "buy", margin: "isolated" }));
+  expect(await s.sign(await s.order("waiting"))).toMatchObject({ ok: true });
+  await s.order("filled");
+  expect(s.okx.isolated.get(SWAP.instrument)).toBe(0);
 });

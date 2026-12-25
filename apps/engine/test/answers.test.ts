@@ -1,7 +1,7 @@
 // What the engine makes of OKX's own answers and what it writes to OKX, so that a change to either is
 // seen before it is released. In answers/: place, order, positions and config are the examples of
 // OKX's API documentation, instruments, no-instrument and no-key what OKX itself answered on
-// 2026-12-24. An answer that was ever read wrongly gets its file and its line here.
+// 2026-12-24. ccxt is taken from the fixed cases of CCXT. An answer that was ever read wrongly gets its file and its line here.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { summaryOf } from "@sunshine/shared/exchange";
@@ -150,6 +150,22 @@ for (const [what, kind, wanted, account, body, words] of [
     ],
   ],
   [
+    "a perpetual swap with a margin of its own, whole or not at all",
+    "open",
+    { ...SWAP("2"), side: "sell", margin: "isolated", fill: "all" },
+    {},
+    `{"instId":"BTC-USDT-SWAP","tdMode":"isolated","clOrdId":"sun1","side":"sell","ordType":"fok","px":"80000","sz":"2"}`,
+    [
+      "卖出 BTC/USDT 永续合约，2 张",
+      "每 BTC 不低于 80,000 USDT",
+      ["立即全部成交，否则全部取消", "逐仓保证金"],
+      [
+        ["折合", "0.02 BTC"],
+        ["合计", `不少于 1600 USDT${FEES}`],
+      ],
+    ],
+  ],
+  [
     "spot, bought",
     "open",
     { instrument: "BTC-USDT", side: "buy", size: "0.015", price: "80000" },
@@ -188,6 +204,11 @@ for (const [what, why, kind, change, account] of [
   ["an account in spot mode trading a swap", "现货模式", "open", SWAP(), { acctLv: "1" }],
   ["an account that may not trade options", "开通期权", "open", {}, { opAuth: "0" }],
   ["spot sold to open", "现货只能买入开仓", "open", { instrument: "BTC-USDT" }, {}],
+  ["spot with a margin", "现货不能选", "open", SPOT("cross"), {}],
+  ["an option bought isolated", "不能买入期权", "open", { side: "buy", margin: "isolated" }, {}],
+  ["a margin in spot mode", "现货模式", "open", { margin: "isolated" }, { acctLv: "1" }],
+  ["a margin that is none", "margin 只能是", "open", { margin: "cash" }, {}],
+  ["a fill that is none", "fill 只能是", "open", { fill: "fok" }, {}],
   ["a hundredth of what a swap can be split into", "0.01 的倍数", "open", SWAP("0.001"), {}],
 ] as [string, string, Kind, Row, Row][])
   test(`not written: ${what}`, () => {
@@ -195,6 +216,10 @@ for (const [what, why, kind, change, account] of [
   });
 function SWAP(size = "1"): Row {
   return { instrument: "BTC-USDT-SWAP", price: "80000", size };
+}
+
+function SPOT(margin: string): Row {
+  return { instrument: "BTC-USDT", side: "buy", price: "80000", margin };
 }
 
 test("an instrument OKX does not have, or says is something else, is no order", async () => {
@@ -254,15 +279,16 @@ test("an order is looked up by the name it was given in the request", () => {
 for (const [what, change, held] of [
   ["sold", { pos: "-50" }, "-50"],
   ["bought", { pos: "50" }, "50"],
+  ["another, with a margin of its own", { pos: "50", mgnMode: "isolated" }, "0"],
   ["nothing of this one", { instId: "BTC-USDT" }, "0"],
 ] as const)
   test(`what is held: ${what}`, async () => {
-    const said = await answer("positions", { instId: OPTION, ...change });
+    const said = await answer("positions", { instId: OPTION, mgnMode: "cross", ...change });
     expect(okx.parsePosition(write("close", order).request, said)?.toFixed()).toBe(held);
   });
 test("long and short held side by side are each closed on their own", async () => {
   const instId = "BTC-USDT-SWAP";
-  const [row] = (await answer("positions", { instId })).data;
+  const [row] = (await answer("positions", { instId, mgnMode: "cross" })).data;
   const both = {
     code: "0",
     data: [
@@ -306,3 +332,58 @@ test("whose key it is and what it may do", async () => {
   expect(okx.parseKeyInfo(await answer("no-key"))).toEqual({ kind: "unknown", reason: "50103" });
   expect(okx.parseKeyInfo(failed("50111")).kind).toBe("refused");
 });
+
+// What another program that trades on OKX was seen to send and to get back. It writes "limit" and
+// "market" where this one fills at once, names itself in "tag", and says of a spot size that it is
+// in the coin, which OKX takes a limit order's to be.
+const ccxt = await file("ccxt");
+const ITS_OWN = ["ordType", "px", "clOrdId", "tag", "tgtCcy", "ccy", "attachAlgoOrds"];
+const shared = (body: Row): Row =>
+  Object.fromEntries(Object.entries(body).filter(([key]) => !ITS_OWN.includes(key)));
+
+for (const { description, kind, request: theirs } of ccxt.orders)
+  test(`the same order as CCXT writes: ${description}`, () => {
+    const { instId: instrument, side, sz: size, tdMode, posSide } = theirs;
+    const account = {
+      acctLv: tdMode === "cash" ? "1" : "3",
+      posMode: posSide ? "long_short_mode" : "net_mode",
+    };
+    const data = {
+      instrument: { code: "0", data: [ccxt.instruments[instrument]] },
+      account: { code: "0", data: [{ ...config.data[0], ...account }] },
+    };
+    const intent = { kind, order: { instrument, side, size, price: theirs.px ?? "100" } };
+    const request = okx.buildOrderRequest(intent, "sun1", data);
+    expect(shared(JSON.parse(request.body))).toEqual(shared(theirs));
+    expect(summaryOf({ venue: "okx", request })).not.toBeNull();
+    // Theirs says more than the summary can show, so it is not to be signed.
+    const more = { ...request, body: JSON.stringify(theirs) };
+    expect(summaryOf({ venue: "okx", request: more })).toBeNull();
+  });
+
+for (const { description, answer: said } of ccxt.positions)
+  test(`a position CCXT was told of: ${description}`, () => {
+    const { instId, mgnMode, posSide, pos } = said.data[0];
+    const held = (tdMode: string): string => {
+      const body = { instId, tdMode, ...(posSide !== "net" && { posSide }) };
+      const request = { method: "POST" as const, url: "", body: JSON.stringify(body) };
+      return okx.parsePosition(request, said)!.toFixed();
+    };
+    expect(held(mgnMode)).toBe(posSide === "short" ? `-${pos}` : pos);
+    expect(held(mgnMode === "cross" ? "isolated" : "cross")).toBe("0");
+  });
+
+test("orders CCXT looked up: one filled, one canceled for the maker's protection", () => {
+  expect(ccxt.lookups.map((c: Row) => okx.parseOrderStatus(c.answer))).toEqual([
+    { kind: "filled", price: "101.58", size: "0.1" },
+    { kind: "canceled" },
+  ]);
+});
+
+// The codes NautilusTrader holds to say nothing of the order, or to be worth another try.
+test.each(["50001", "50004", "50005", "50013", "50026"])(
+  "OKX %s does not say that there is no order",
+  (code) => {
+    expect(okx.parseSubmitResult(failed(code)).kind).toBe("unknown");
+  },
+);

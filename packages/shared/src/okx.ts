@@ -59,7 +59,15 @@ export function readInstrument(name: string): { product: Product; priceCoin: str
 }
 
 const AMOUNT = /^(?!0+(\.0+)?$)\d+(\.\d+)?$/;
-const MARGIN: Record<string, string> = { cash: "不用保证金", cross: "全仓保证金" };
+const MARGIN: Record<string, string> = {
+  cash: "不用保证金",
+  cross: "全仓保证金",
+  isolated: "逐仓保证金",
+};
+const FILLS: Record<string, string> = {
+  ioc: "立即成交，剩下的取消",
+  fok: "立即全部成交，否则全部取消",
+};
 const POSITION: Record<string, string> = {
   "buy long": "开多",
   "sell long": "平多",
@@ -82,12 +90,13 @@ function summarizeOrder({ method, url, body }: OrderRequest) {
   if (Object.keys(more).length) return null;
   const found = typeof instId === "string" ? readInstrument(instId) : null;
   const id = typeof clOrdId === "string" && /^[a-zA-Z0-9]{1,32}$/.test(clOrdId);
-  if (found === null || !id || ordType !== "ioc") return null;
+  if (found === null || !id) return null;
+  if (typeof ordType !== "string" || !Object.hasOwn(FILLS, ordType)) return null;
   if (side !== "buy" && side !== "sell") return null;
   if (typeof px !== "string" || typeof sz !== "string") return null;
   if (!AMOUNT.test(px) || !AMOUNT.test(sz)) return null;
   if (typeof tdMode !== "string" || !Object.hasOwn(MARGIN, tdMode)) return null;
-  const terms = ["立即成交，剩下的取消", MARGIN[tdMode]!];
+  const terms = [FILLS[ordType]!, MARGIN[tdMode]!];
   if (posSide !== undefined) {
     const what = typeof posSide === "string" ? POSITION[`${side} ${posSide}`] : undefined;
     if (what === undefined) return null;
