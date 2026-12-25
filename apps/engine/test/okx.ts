@@ -247,7 +247,7 @@ export class Okx {
         ...held.map(([instId, pos, mgnMode]) => ({
           mgnMode,
           ...{ instId, pos: String(pos), posSide: "net" },
-          ...{ avgPx: "0.03", markPx: "0.049", upl: this.gained },
+          ...{ avgPx: "0.03", markPx: "0.0491234567890123", upl: this.gained },
         })),
       );
     }
