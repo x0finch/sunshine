@@ -1,5 +1,4 @@
 import { Mark } from "@sunshine/kit/mark";
-import { amount, decimals } from "@sunshine/shared/funds";
 import { label } from "@sunshine/shared/machine";
 import type { StrategyManifest } from "@sunshine/shared/package";
 import type { VersionPage } from "@sunshine/shared/views";
@@ -24,7 +23,7 @@ import {
   Steps,
   Thing,
 } from "@/parts/frame";
-import { ago, story, tone } from "@/words";
+import { ago, story } from "@/words";
 
 export const Route = createFileRoute("/versions/$id")({ component: Version });
 
@@ -100,13 +99,6 @@ function Shown({ data }: { data: VersionPage }) {
         </Chips>
         <Facts
           list={[
-            v.result !== null &&
-              !!strategy?.funds && [
-                "运行结果",
-                <span key="result" className={tone(v.result)}>
-                  {amount(v.result, decimals(strategy.funds.now ?? 0), "+")} {strategy.funds.coin}
-                </span>,
-              ],
             v.dropped.length > 0 && [
               "参数",
               <span key="dropped" className="text-warning">

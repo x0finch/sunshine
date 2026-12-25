@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { amount, daily, decimals, together } from "../src/funds.ts";
+import { amount, daily, decimals, decimalsOf, together } from "../src/funds.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
 import { keysOf, readPackage } from "../src/package.ts";
 import { watcher } from "./samples.ts";
@@ -182,5 +182,14 @@ describe("what a strategy has, day by day", () => {
     expect(amount(-12345678.9, 2)).toBe("−12,345,678.90");
     expect(amount(999.5, 2)).toBe("999.50");
     expect(amount(0.000001, decimals(0.02048), "+")).toBe("0");
+  });
+  it("a change is told in two figures at least, however little beside the whole", () => {
+    const told = (n: number, funds: number) => amount(n, decimalsOf(n, funds));
+    expect(told(-0.00015672, 1.01042)).toBe("−0.00016");
+    expect(told(0.00639504, 1.01042)).toBe("0.0064");
+    expect(told(0.25, 1.01042)).toBe("0.250");
+    expect(told(12.5, 1234.5)).toBe("12.50");
+    expect(told(0.00000001, 1.01042)).toBe("0.00000001");
+    expect(told(0, 1.01042)).toBe("0");
   });
 });
