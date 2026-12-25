@@ -55,6 +55,8 @@ it("the engine calling again and again with nothing to say writes nothing", asyn
   await w.db.prepare("DELETE FROM notices WHERE state != 'sent'").run();
   const [call] = await sync.calls(1);
   await record(w.db, vars, call!);
+  // Heard of just now, so that writing down every few seconds that it is there does not come due.
+  await w.db.prepare("UPDATE engine_link SET last_seen = ?").bind(new Date().toISOString()).run();
   expect((await record(w.db, vars, call!)).tape.cost.written).toBe(0);
 });
 

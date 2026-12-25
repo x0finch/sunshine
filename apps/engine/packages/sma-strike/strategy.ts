@@ -531,7 +531,8 @@ export class Strategy {
       decision: decision ?? "还没有做过决策",
       halted: halt === undefined ? "no" : "yes",
       halt: `已停止开新仓：${halt ?? ""}`,
-      closing: close === undefined ? "没有" : `等着平仓：${close}`,
+      planned: close === undefined ? "no" : "yes",
+      closing: close ?? "",
     });
     ctx.metric("funds", equity);
   }

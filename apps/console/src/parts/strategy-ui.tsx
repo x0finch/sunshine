@@ -5,6 +5,7 @@ import { Slider } from "@sunshine/kit/slider";
 import { cn } from "@sunshine/kit/utils";
 import {
   COMPONENTS,
+  HOLDS_CHILDREN,
   PLATFORM_COMMANDS,
   type ComponentName,
   type PageSpec,
@@ -12,10 +13,10 @@ import {
   type StrategyManifest,
 } from "@sunshine/shared/package";
 import type { Metrics, StrategyPage } from "@sunshine/shared/views";
-import { defineCatalog, type Spec } from "@json-render/core";
-import { defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
+import { createStateStore, defineCatalog, type Spec } from "@json-render/core";
+import { type Components, defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
 import { schema } from "@json-render/react/schema";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { tone } from "@/words";
 import { FigureOf, FundsOf } from "./areas";
 import { axes, Chart, type Colour } from "./charts";
@@ -35,7 +36,6 @@ interface Given {
 const Context = createContext<Given | null>(null);
 const useGiven = () => useContext(Context)!;
 
-type Of<N extends ComponentName> = { props: Record<string, any>; children?: ReactNode; name?: N };
 const text = (v: unknown): string => {
   if (v === null || v === undefined || v === "") return "—";
   return typeof v === "string" ? v : JSON.stringify(v);
@@ -45,11 +45,37 @@ const Quiet = ({ children }: { children: ReactNode }) => (
   <p className="px-5 py-1.5 text-[0.9375rem] leading-6 text-dim">{children}</p>
 );
 
-const PARTS: Record<ComponentName, (p: Of<ComponentName>) => ReactNode> = {
+const JUSTIFY = {
+  start: "justify-start",
+  center: "justify-center",
+  end: "justify-end",
+  between: "justify-between",
+};
+
+type Shapes = typeof COMPONENTS;
+const catalog = defineCatalog(schema, {
+  components: Object.fromEntries(
+    Object.entries(COMPONENTS).map(([name, props]) => [
+      name,
+      {
+        props,
+        slots: HOLDS_CHILDREN.has(name) ? ["default"] : [],
+        description: props.description,
+      },
+    ]),
+  ) as { [N in ComponentName]: { props: Shapes[N]; slots: string[]; description: string } },
+  actions: {},
+});
+const PARTS: Components<typeof catalog> = {
   Funds: () => <Having />,
   Stack: ({ children }) => <div>{children}</div>,
-  Row: ({ children }) => (
-    <div className="flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:gap-2">
+  Row: ({ props, children }) => (
+    <div
+      className={cn(
+        "flex flex-wrap gap-x-10 gap-y-3 px-5 py-2 [&:has(>button)]:gap-2",
+        JUSTIFY[props.justify ?? "start"],
+      )}
+    >
       {children}
     </div>
   ),
@@ -97,16 +123,7 @@ const PARTS: Record<ComponentName, (p: Of<ComponentName>) => ReactNode> = {
   Setting: ({ props }) => <Setting name={props.param} />,
 };
 
-const catalog = defineCatalog(schema, {
-  components: Object.fromEntries(
-    Object.entries(COMPONENTS).map(([name, props]) => [
-      name,
-      { props, slots: ["default"], description: name },
-    ]),
-  ),
-  actions: {},
-} as never);
-const { registry } = defineRegistry(catalog, { components: PARTS } as never);
+const { registry } = defineRegistry(catalog, { components: PARTS });
 
 /** The page for who may press nothing: no button, and no heading over nothing. */
 function withoutButtons(page: PageSpec): PageSpec {
@@ -135,7 +152,11 @@ export function StrategyUI(p: Given) {
     () => ({ report: s.report, params: s.params, own: s.own, opens: s.opens }),
     [s.report, s.params, s.own, s.opens],
   );
-  const stamp = JSON.stringify(state);
+  const [store] = useState(() => createStateStore(state));
+  useEffect(
+    () => store.update(Object.fromEntries(Object.entries(state).map(([k, v]) => [`/${k}`, v]))),
+    [store, state],
+  );
   const { page } = p.data;
   const spec = useMemo(
     () => (p.readOnly ? withoutButtons(page!) : page) as unknown as Spec,
@@ -143,8 +164,7 @@ export function StrategyUI(p: Given) {
   );
   return (
     <Context value={p}>
-      {/* The provider reads its state once, so new figures are a new provider. */}
-      <JSONUIProvider key={stamp} registry={registry} initialState={state}>
+      <JSONUIProvider registry={registry} store={store}>
         <Renderer spec={spec} registry={registry} />
       </JSONUIProvider>
     </Context>
