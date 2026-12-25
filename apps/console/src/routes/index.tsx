@@ -58,7 +58,7 @@ function Hero(p: {
 const doing = (s: StrategyRecord): [string, bad?: boolean] => {
   if (s.state === "off") return [`${ago(s.updated_at)}还在运行`];
   if (s.state !== "running") return [label("strategy_run", s.state), s.state === "restarting"];
-  if (s.trouble) return ["密钥不能用", true];
+  if (s.trouble) return [s.trouble.split("，")[0]!, true];
   if (s.health === "failing") return [label("strategy_health", s.health), true];
   return [s.own_label];
 };

@@ -2,7 +2,7 @@
 import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { READ, TRADE, typed } from "./okx.ts";
+import { ACCOUNT, READ, TRADE, typed } from "./okx.ts";
 import { play, trader, type Stage } from "./stage.ts";
 
 const OTHER = typed("read-2", "secret-2", "pass-2");
@@ -13,9 +13,9 @@ const off = async (s: Stage): Promise<void> => {
 
 for (const [role, okx, why] of [
   ["trade", { perm: "read_only,trade,withdraw" }, "可以提币"],
-  ["trade", { perm: "read_only" }, "不能交易"],
-  ["read", { perm: "read_only,trade" }, "不只能读"],
-  ["read", { perm: "read_only,something_new" }, "不只能读"],
+  ["trade", { perm: "read_only" }, "没有交易权限"],
+  ["read", { perm: "read_only,trade" }, "有别的权限"],
+  ["read", { perm: "read_only,something_new" }, "有别的权限"],
 ] as const)
   play(`a key that may do too much or too little stays out: ${role} ${why}`, async (s) => {
     await s.up();
@@ -91,9 +91,9 @@ play("only this trade key renews itself, and one the venue stopped is dead", asy
   expect(s.front.record("key", id).state).toBe("usable");
   s.okx.account_code = "0";
   s.okx.gone.push(TRADE.key!);
-  expect((await s.useKey(id)).text).toContain("不认识这把密钥");
+  expect((await s.useKey(id)).text).toContain("找不到这把密钥");
   await s.until(() => s.front.record("key", id).state === "dead");
-  await s.told("密钥“trade” 失效了");
+  await s.told("交易密钥“trade” 不能用了");
 });
 
 play("a key the venue does not know or already here stays out", async (s) => {
@@ -101,7 +101,7 @@ play("a key the venue does not know or already here stays out", async (s) => {
   const wrong = { ...READ, secret: "another-secret" };
   expect((await s.addKey("read", wrong))[1].text).toContain("Secret");
   expect((await s.addKey("read", READ, "第一把"))[1]).toMatchObject({ ok: true });
-  expect((await s.addKey("read"))[1].text).toContain("里已经有这把了，叫“第一把”");
+  expect((await s.addKey("read"))[1].text).toContain("这把已经加过了，叫“第一把”");
 });
 
 play("the engine never holds the trade key nor the read key in the open", async (s) => {
@@ -147,7 +147,7 @@ play("a strategy gets the keys it declared and no others", async (s) => {
   );
   await s.done(s.approve(reads));
   await s.command("try", 'ctx.read("/api/v5/account/config").data[0].uid');
-  await s.logged("'100'");
+  await s.logged(`'${ACCOUNT}'`);
   await s.command("buy");
   await s.logged("没有下单权限");
   // One that only trades has a read-only key too, but it is the platform's.
@@ -181,7 +181,9 @@ play("a key in use stays and one that is not goes for good", async (s) => {
   expect(s.front.record("key", read).name).toBe("日常查询");
   expect((await s.ask("rename", read, { name: "trade" })).text).toContain("已经有一把");
   expect((await s.addKey("read", READ, "trade"))[1].text).toContain("已经有一把");
-  expect(await s.ask("rename", "account:okx:100", { name: "主账户" })).toMatchObject({ ok: true });
+  expect(await s.ask("rename", `account:okx:${ACCOUNT}`, { name: "主账户" })).toMatchObject({
+    ok: true,
+  });
   for (const k of [trade, read]) expect(s.front.record("key", k).account_name).toBe("主账户");
   s.okx.mode = "lost_filled";
   s.okx.lookups_fail = true;
@@ -219,12 +221,12 @@ play("an account goes with all its keys or with none", async (s) => {
   await s.trading();
   const states = (): string[] =>
     [s.keys.trade, s.keys.read].map((k) => s.front.record("key", k!).state as string);
-  expect((await s.ask("remove_key", "account:okx:100")).text).toContain("试单");
+  expect((await s.ask("remove_key", `account:okx:${ACCOUNT}`)).text).toContain("试单");
   expect(states()).toEqual(["usable", "usable"]);
   await off(s);
-  expect(await s.ask("remove_key", "account:okx:100")).toMatchObject({ ok: true });
+  expect(await s.ask("remove_key", `account:okx:${ACCOUNT}`)).toMatchObject({ ok: true });
   expect(states()).toEqual(["removed", "removed"]);
-  expect((await s.ask("remove_key", "account:okx:100")).text).toContain("没有这一项");
+  expect((await s.ask("remove_key", `account:okx:${ACCOUNT}`)).text).toContain("已经不在了");
 });
 
 play("a key deleted at the venue is seen, said and replaced", async (s) => {
@@ -234,7 +236,7 @@ play("a key deleted at the venue is seen, said and replaced", async (s) => {
   await s.engine.keys.recheck();
   await s.until(() => s.front.record("key", old).state === "dead");
   await s.until(() =>
-    s.front.said.some((t) => t.includes("失效了") && t.includes("试单 要换一把")),
+    s.front.said.some((t) => t.includes("不能用了") && t.includes("试单 要换一把")),
   );
   expect(s.trader.trouble).toContain("只读密钥不能用");
   await s.command("buy");

@@ -85,7 +85,8 @@ The plan and what is still open are in issue #108.
   from the platform or a strategy, a strategy's report, its commands and
   their replies, a template's title and description. A test asserts the Chinese text.
 - What happened is told as one would say it: who first, then what became of it, in one line with
-  no mark between them (`均线卖期权 开仓已成交`); the details go beneath.
+  no mark between them (`均线卖期权 开仓已成交`); the details go beneath. Nothing shown to the
+  maintainer has a middle dot in it, replies to him included.
 - What code can say gets no comment. A comment says only what the code cannot: the reason
   behind a non-obvious choice, beside the line that depends on it.
 - What a comment can say gets no document. There is no `docs/` directory.

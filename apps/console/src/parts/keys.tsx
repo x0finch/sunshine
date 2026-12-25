@@ -1,3 +1,4 @@
+import { venueName } from "@sunshine/venues/request";
 import { keysOf, reads, type StrategyManifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
@@ -10,7 +11,7 @@ import { Sheets } from "@/parts/sheet";
 import { AddKey } from "@/sign/add-key";
 import { ROLE, type Role } from "@/words";
 
-export const accountOf = (k: KeyRecord): string => k.account_name || `账户 ${k.account}`;
+export const accountOf = (k: KeyRecord): string => k.account_name || `账户@${k.account.slice(-4)}`;
 export const NO_KEYS: Keys = { trade: null, read: null };
 
 /** The keys chosen, without those that can be used no more. */
@@ -49,9 +50,11 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
         k.venue === venue &&
         (account === undefined || k.account === account),
     );
-  const account = trades
-    ? library.keys.find((k) => k.id === p.value.trade && k.state === "usable")?.account
-    : undefined;
+  const chosen = library.keys.find(
+    (k) => k.id === (p.value.trade ?? p.value.read) && k.state === "usable",
+  );
+  const account = trades && p.value.trade ? chosen?.account : undefined;
+  const several = new Set(library.keys.filter((k) => k.state === "usable").map((k) => k.account));
   const pick = (role: Role, id: string, keys = library.keys) => {
     if (role === "read") return p.set({ ...p.value, read: id });
     const at = keys.find((k) => k.id === id)!.account;
@@ -63,31 +66,30 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
   const added = (id: string) => {
     const { keys } = client.getQueryData(queries.keys.queryKey)!;
     const role = roles.find((r) => usable(r, undefined, keys).some((k) => k.id === id));
-    if (role === "trade" || !trades) return role && pick(role, id, keys);
-    if (role && account && usable(role, account, keys).some((k) => k.id === id)) pick(role, id);
+    if (role && usable(role, role === "read" ? account : undefined, keys).some((k) => k.id === id))
+      pick(role, id, keys);
   };
-  // Only a key of the trade key's account will do, so what there is of others is not offered.
-  const early = trades && account === undefined && usable("read").length > 0;
   const field = (role: Role, list: KeyRecord[]) => (
     <div className="flex min-h-[3.25rem] items-center justify-between gap-4 py-1.5 text-[0.9375rem]">
       <span className="flex shrink-0 items-baseline gap-2">
         <span>{ROLE[role]}密钥</span>
         {role === "read" && !reads(p.manifest) && (
-          <span className="text-[0.8125rem] text-dim">平台用</span>
+          <span className="text-[0.8125rem] text-dim">引擎查询用</span>
         )}
       </span>
-      {role === "read" && early ? (
-        <span className="text-right text-dim">先选交易密钥</span>
-      ) : list.length ? (
+      {list.length ? (
         <Pick
           label={`${ROLE[role]}密钥`}
           value={p.value[role]}
-          items={list.map((k) => [k.id, `${accountOf(k)}，${k.name}`] as const)}
+          shown={list.find((k) => k.id === p.value[role])?.name}
+          items={list.map(
+            (k) => [k.id, several.size > 1 ? `${k.name}，${accountOf(k)}` : k.name] as const,
+          )}
           set={(id) => pick(role, id)}
         />
       ) : (
         <>
-          <span className="flex-1 text-right text-dim">没有可用的</span>
+          <span className="flex-1 text-right text-dim">还没有</span>
           <Button variant="secondary" size="sm" onClick={() => setAdding(role)}>
             添加密钥
           </Button>
@@ -97,6 +99,11 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
   );
   return (
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
+      {chosen && (
+        <p className="pt-1 text-[0.8125rem] text-dim">
+          {venueName(venue)} {accountOf(chosen)}
+        </p>
+      )}
       {trades && field("trade", usable("trade"))}
       {roles.includes("read") && field("read", usable("read", account))}
       <Sheets>
