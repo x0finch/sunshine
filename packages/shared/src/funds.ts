@@ -45,5 +45,9 @@ export const decimals = (funds: number): number =>
 
 export const amount = (n: number, digits: number, plus = ""): string => {
   const text = Math.abs(n).toFixed(digits);
-  return Number(text) === 0 ? "0" : (n < 0 ? "−" : plus) + text;
+  if (Number(text) === 0) return "0";
+  const [whole, part] = text.split(".");
+  // Thousands are set apart, as a strategy's own figures are.
+  const grouped = whole!.replace(/\B(?=(\d{3})+$)/g, ",");
+  return (n < 0 ? "−" : plus) + grouped + (part ? `.${part}` : "");
 };
