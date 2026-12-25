@@ -92,19 +92,23 @@ it("strategies taken off are listed when asked for", async () => {
 it("what asks for a decision waits among the approvals and is no news", async () => {
   await d.owner.go("/notices");
   await d.owner.sees("已切换到");
-  expect(await d.owner.page.getByText(/提交了|要下单|再签一次/).count()).toBe(0);
+  expect(await d.owner.page.getByText(/待审核|待签名|再签一次/).count()).toBe(0);
+  // Telegram gets it all the same, each laid out as what it is.
+  const { telegram } = await d.s.okx();
+  expect(telegram.find((t) => /^📝 <b>.+ 待审核<\/b>/.test(t))).toContain("<blockquote>");
+  expect(telegram.find((t) => /^✍️ <b>.+ 开仓待签名<\/b>/.test(t))).toContain("平台没有核对");
 });
 
 it("what was read goes below the line, on its own or all at once", async () => {
   await d.owner.go("/notices");
   await d.owner.sees("已切换到");
-  /** How many messages of a version put live stand above the line. */
+  /** How many messages stand above the line that the engine is there, which lead nowhere. */
   const unread = async () =>
-    (await d.owner.page.locator("main").innerText()).split("以下已读")[0]!.split("已切换到")
+    (await d.owner.page.locator("main").innerText()).split("以下已读")[0]!.split("引擎连上了")
       .length - 1;
   const before = await unread();
   expect(before).toBeGreaterThan(0);
-  await d.owner.press(/已切换到/);
+  await d.owner.press(/引擎连上了/);
   await d.owner.sees("以下已读");
   expect(await unread()).toBe(before - 1);
   await d.owner.menu("全部标为已读");

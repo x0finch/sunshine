@@ -5,7 +5,7 @@ import { okx } from "./okx/request.ts";
 import { titleOf, type OrderSummary } from "./summary.ts";
 import type { OrderRequest, VenueRequests } from "./types.ts";
 
-export { priceOf, sizeOf, titleOf, type OrderSummary } from "./summary.ts";
+export { linesOf, priceOf, sizeOf, titleOf, type OrderSummary } from "./summary.ts";
 export type * from "./types.ts";
 export { urlOf } from "./urls.ts";
 

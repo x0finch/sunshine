@@ -1,3 +1,4 @@
+import type { Message } from "@sunshine/shared/records";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import { iso } from "./env.ts";
 
@@ -60,17 +61,21 @@ export async function move(
 
 /** A release restarts the engine, which is no news; what lasts longer is. */
 export const GONE_MS = 90_000;
-const GONE = "引擎离线了，已经几分钟没有消息。恢复之前，你的签名送不到它那里；它一恢复就告诉你。";
-const BACK = "引擎连上了。";
+const REST = { of: "", quote: null, open: null };
+const GONE: Message = {
+  ...{ ...REST, tone: "bad", what: "引擎离线了" },
+  lines: ["已经几分钟没有消息", "恢复之前，你的签名送不到它那里", "它一恢复就告诉你"],
+};
+const BACK: Message = { ...REST, tone: "good", what: "引擎连上了", lines: [] };
 /** News of the engine's link, unless the news of its going still waits: then neither is any. */
-const say = (db: D1Database, what: string, text: string, wait: number): D1PreparedStatement =>
+const say = (db: D1Database, what: string, message: Message, wait: number): D1PreparedStatement =>
   db
     .prepare(
-      `INSERT INTO notices (id, topic, asks, text, about, state, at, due)
-       SELECT ?1 || '-' || ?2, 'alert', 0, ?3, 'engine_link', ?4, ?2, ?5 WHERE changes() > 0
+      `INSERT INTO notices (id, topic, asks, text, message, about, state, at, due)
+       SELECT ?1 || '-' || ?2, 'alert', 0, '', ?3, 'engine_link', ?4, ?2, ?5 WHERE changes() > 0
          AND NOT EXISTS (SELECT 1 FROM notices WHERE state = 'pending' AND id LIKE 'gone-%')`,
     )
-    .bind(what, iso(), text, initial("notice"), iso(Date.now() + wait));
+    .bind(what, iso(), JSON.stringify(message), initial("notice"), iso(Date.now() + wait));
 
 /** How long the engine may be silent before the console calls it offline. */
 export const BEAT_MS = 30_000;

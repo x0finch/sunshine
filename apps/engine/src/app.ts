@@ -1,4 +1,5 @@
 // The engine put together: one process, one thread, connecting out and opening no port.
+import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import type { Config } from "./config.ts";
@@ -14,6 +15,7 @@ import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
 import { Venue, venuesFor, type Http, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
+import { markOf } from "./watchdog.ts";
 
 const log = logger("engine");
 const MOST_UPLOADS = 300;
@@ -31,6 +33,8 @@ export class Engine {
   readonly desk: Desk;
   /** How much longer than usual it waits before it calls the frontend again. */
   backoff = 0;
+  /** Called again and again while it goes on; see watchdog.ts. */
+  turned: () => void = () => {};
   readonly #http: Http;
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
@@ -43,7 +47,7 @@ export class Engine {
     this.#seal = new Seal(join(data, "seal.key"));
     this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
     const { store, venues } = this;
-    this.notices = new Notices(store, config);
+    this.notices = new Notices(store);
     this.keys = new Keys(store, this.#seal, this.notices, venues);
     this.versions = new Versions(store, this.keys);
     this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
@@ -68,9 +72,10 @@ export class Engine {
     );
     this.versions.switched = (id) => this.runs.switched(id);
     this.versions.submitted = (id, what, author, note) =>
-      this.notices.say("code", `${author} 提交了 ${what}，等你审核：${note}`, {
-        page: `/versions/${id}`,
-        asks: true,
+      this.notices.say("code", {
+        ...{ tone: "review", what: "待审核", of: what, lines: [] },
+        quote: { from: `${author} 的说明`, text: note },
+        open: { label: "去审核", path: `/versions/${id}` },
       });
     this.versions.withdrawn = (name) => {
       this.orders.withdraw({ strategy: name }, "策略换了版本");
@@ -132,8 +137,14 @@ export class Engine {
       return false;
     }
     this.store.uploads("CONFIRMED");
-    for (const p of answer.packages) await this.versions.receive(p);
-    for (const r of answer.requests) await this.desk.take(r as Omit<CommandData, "answer">);
+    for (const p of answer.packages) {
+      await this.versions.receive(p);
+      this.turned();
+    }
+    for (const r of answer.requests) {
+      await this.desk.take(r as Omit<CommandData, "answer">);
+      this.turned();
+    }
     return true;
   }
 
@@ -143,6 +154,14 @@ export class Engine {
   async begin(): Promise<void> {
     await checkOwner(this.config);
     this.store.uploads("RESTARTED");
+    const mark = markOf(this.config.data);
+    if (existsSync(mark)) {
+      this.notices.say("alert", {
+        ...{ tone: "bad", what: "引擎卡死，已经自动重启", of: "", quote: null, open: null },
+        lines: ["已经发出的单会先查询，不会重发"],
+      });
+      rmSync(mark);
+    }
     if (this.store.get("emergency_stop", "engine") === null)
       this.store.create("emergency_stop", "engine", {});
     this.report();
@@ -150,7 +169,7 @@ export class Engine {
     this.keys.restarted();
     this.versions.restarted();
     this.runs.restarted();
-    await this.desk.restarted();
+    await this.desk.restarted(() => this.turned());
   }
 
   #every(seconds: number, name: string, work: () => unknown): void {
@@ -169,6 +188,7 @@ export class Engine {
 
   async #keepSyncing(): Promise<void> {
     for (;;) {
+      this.turned();
       const ok = await this.sync().catch((e: unknown) => {
         if (!this.#tasks.signal.aborted) log.error("sync", e);
         return false;

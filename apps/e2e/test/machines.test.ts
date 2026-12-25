@@ -44,7 +44,7 @@ it("the question before a command goes through every state it has", async () => 
   await dialog().getByText("等引擎收到").waitFor();
   seen.confirm_dialog.add("sending");
   say("expired");
-  await d.owner.sees("没有收到引擎的回复");
+  await d.owner.sees("引擎没有回复。先别再点");
   seen.confirm_dialog.add("undelivered");
   d.s.tamper = undefined;
   await d.owner.press("知道了");
@@ -62,7 +62,7 @@ it("the question before a command goes through every state it has", async () => 
   await dialog().waitFor({ state: "hidden" });
   seen.confirm_dialog.add("left");
   d.s.tamper = undefined;
-  await d.owner.sees("暂停开仓：已生效");
+  await d.owner.sees("已执行“暂停开仓”");
   await d.owner.chosen("恢复开仓", "确定");
 });
 

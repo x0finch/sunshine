@@ -70,10 +70,12 @@ export class Desk {
     } else if (known.state !== "received") this.#answer(known);
   }
 
-  async restarted(): Promise<void> {
+  /** Takes up what was not done; `turned` is called after each. */
+  async restarted(turned: () => void): Promise<void> {
     for (const c of this.#store.all("command", "received")) {
       this.#store.move(c, "RESTARTED");
       await this.#start(c);
+      turned();
     }
   }
 
@@ -173,9 +175,12 @@ export class Desk {
     if (this.#store.move(stop, kind === "stop" ? "STOP" : "LIFT") === null) return "已经是这样了";
     if (kind === "stop") this.#orders.stopped();
     else this.#orders.lifted();
+    const rest = { of: "", quote: null, open: null };
     this.#notices.say(
       "alert",
-      kind === "stop" ? "紧急停止：引擎不再发送任何订单" : "已解除紧急停止",
+      kind === "stop"
+        ? { ...rest, tone: "bad", what: "引擎已紧急停止", lines: ["不再发送任何订单，直到你解除"] }
+        : { ...rest, tone: "note", what: "引擎已解除紧急停止", lines: [] },
     );
     this.#changed();
     return "";

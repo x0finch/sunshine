@@ -67,7 +67,7 @@ function Strategy() {
         button: "确定",
         danger: c.danger,
         wish: { kind: "command", target: id, name, value: null },
-        done: `${c.label}：已生效`,
+        done: `${manifest!.name} 已执行“${c.label}”`,
       });
     },
     [ask, id, manifest],
@@ -79,7 +79,7 @@ function Strategy() {
       change: [`${data!.strategy!.params[name]}${unit}`, `${value}${unit}`],
       button: "签名确认",
       wish: { kind: "set_params", target: id, params: { [name]: value } },
-      done: "参数已修改",
+      done: `${manifest!.name} 参数已修改`,
     });
   };
   if (error && !data) return <Failed error={error} />;
@@ -218,7 +218,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose:
               title: "更换密钥",
               button: "更换",
               wish: { kind: "set_keys", target: s.id, keys },
-              done: "已更换密钥",
+              done: `${s.name} 已更换密钥`,
               asked: true,
             });
           }}
