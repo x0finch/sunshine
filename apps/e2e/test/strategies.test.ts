@@ -162,7 +162,8 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   await d.shot(d.owner, "phone-fallen");
   const fallen = async () =>
     (await d.s.okx()).telegram.filter((t) => t.startsWith("⚠️ <b>期权波动率监控 挂了")).length;
-  await expect.poll(fallen).toBe(1);
+  // Telegram is told one thing at each call of the engine, so this comes about a second later.
+  await expect.poll(fallen, { timeout: 10_000 }).toBe(1);
   expect((await d.s.okx()).telegram).toContain("✅ <b>引擎连上了</b>");
   await d.owner.page.waitForTimeout(8000);
   expect(await fallen()).toBe(1);
