@@ -61,7 +61,7 @@ function Keys() {
       title: "重命名",
       button: "保存",
       wish: { kind: "rename", target, name: name.trim() },
-      done: "已改名",
+      done: `${name.trim()} 已改名`,
       asked: true,
     });
   };
@@ -97,7 +97,7 @@ function Keys() {
                           button: "全部删除",
                           danger: true,
                           wish: { kind: "remove_key", target: id },
-                          done: "已删除",
+                          done: `${title} 的密钥已删除`,
                         })
                       }
                     >
@@ -175,7 +175,7 @@ function Keys() {
                     button: "删除",
                     danger: true,
                     wish: { kind: "remove_key", target: shown.id },
-                    done: "已删除",
+                    done: `密钥“${shown.name}” 已删除`,
                   });
                 }}
               />

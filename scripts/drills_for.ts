@@ -43,6 +43,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
   [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, ["strategies", "orders"]],
   [/^apps\/(engine\/src\/notify|api\/src\/tell)\.ts$/, ["app", "strategies"]],
+  [/^apps\/engine\/src\/watchdog\.ts$/, ["app"]],
   // No drill runs it; the engine's own tests do.
   [/^apps\/engine\/packages\/sma-strike\//, []],
   [/^apps\/engine\/packages\//, ["strategies"]],

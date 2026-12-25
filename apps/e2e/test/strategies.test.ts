@@ -133,9 +133,9 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   await d.owner.sees("重启中", 40);
   await d.shot(d.owner, "phone-fallen");
   const fallen = async () =>
-    (await d.s.okx()).telegram.filter((t) => t.startsWith("期权波动率监控 挂了，正在重启")).length;
+    (await d.s.okx()).telegram.filter((t) => t.startsWith("⚠️ <b>期权波动率监控 挂了")).length;
   await expect.poll(fallen).toBe(1);
-  expect((await d.s.okx()).telegram).toContain("引擎连上了。");
+  expect((await d.s.okx()).telegram).toContain("✅ <b>引擎连上了</b>");
   await d.owner.page.waitForTimeout(8000);
   expect(await fallen()).toBe(1);
 });

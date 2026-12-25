@@ -51,7 +51,7 @@ function People() {
       title: kind === "add_agent" ? `添加 Agent：${n}` : `邀请只读用户：${n}`,
       button: "添加",
       wish: { kind, target: n },
-      done: kind === "add_agent" ? "已添加" : "已邀请",
+      done: `${n} ${kind === "add_agent" ? "已添加" : "已邀请"}`,
       asked: true,
       then: (r) => {
         setName("");
@@ -87,7 +87,7 @@ function People() {
                   button: "移除",
                   danger: true,
                   wish: { kind, target: u.id },
-                  done: "已移除",
+                  done: `${u.name} 已移除`,
                 })
               }
             >

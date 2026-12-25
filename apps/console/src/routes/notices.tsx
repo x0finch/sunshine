@@ -4,30 +4,25 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { CheckCheck } from "lucide-react";
 import { queries, useMe } from "@/api";
-import { Empty, Item, Loading, Page, Parts, Row } from "@/parts/frame";
+import { Empty, Item, Loading, Page, Row } from "@/parts/frame";
 import { useSeen } from "@/parts/seen";
 import { ago } from "@/words";
 
 export const Route = createFileRoute("/notices")({ component: Notices });
 
-const query = (path: string) => ({
-  tab: new URL(path, location.origin).searchParams.get("tab") ?? undefined,
-});
+const query = (path: string) => Object.fromEntries(new URL(path, location.origin).searchParams);
 
 function Notices() {
   const { data } = useQuery(queries.notices);
-  const strategies = useQuery(queries.board).data?.strategies ?? [];
   const me = useMe();
   const { fresh, see, seeAll } = useSeen();
   if (!data || !me) return <Loading title="通知" />;
   const owner = me.role === "owner";
   const row = (n: NoticeRecord) => {
-    const cut = n.text.search(/\s*https?:\/\/\S+$/);
-    const url = cut < 0 ? "" : n.text.slice(cut).trim();
-    const path = url.replace(me.origin, "");
-    const text = (cut < 0 ? n.text : n.text.slice(0, cut)).replace(/[，。]$/, "");
-    const s = strategies.find((x) => text.startsWith(x.name));
+    const { what, of, lines, quote, open: more } = n.message;
+    const path = more?.path ?? "";
     const open = path !== "" && (owner || !/^\/(keys|strategies)/.test(path));
+    const rest = [...lines, quote?.text].filter(Boolean).join("，");
     const dim = !fresh(n);
     return (
       <Row
@@ -38,15 +33,19 @@ function Notices() {
         fresh={!dim}
         dim={dim}
         whole
-        title={s ? text.slice(s.name.length).replace(/^[：，\s]+/, "") : text}
-        under={
-          <Parts>
-            {s && <span>{s.name}</span>}
-            {n.count > 1 && <span>{n.count} 次</span>}
-            {n.state !== "sent" && <span className="text-warning">{label("notice", n.state)}</span>}
-          </Parts>
+        title={[of, what].filter(Boolean).join(" ")}
+        aside={<span className="shrink-0 text-[0.8125rem] font-normal text-dim">{ago(n.at)}</span>}
+        under={rest}
+        end={
+          (n.count > 1 || n.state !== "sent") && (
+            <span className="flex gap-2">
+              {n.count > 1 && <span>{n.count} 次</span>}
+              {n.state !== "sent" && (
+                <span className="text-warning">{label("notice", n.state)}</span>
+              )}
+            </span>
+          )
         }
-        end={ago(n.at)}
       />
     );
   };

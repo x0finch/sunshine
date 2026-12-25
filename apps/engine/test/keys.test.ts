@@ -43,7 +43,7 @@ play("a trade key without an IP is told of before the venue stops it, once", asy
   s.engine.keys.remind();
   s.shift = 10.1 * DAY;
   s.engine.keys.remind();
-  await s.told("交易密钥“trade”已经 10 天没用了，满 14 天交易所会停用它");
+  await s.told("交易密钥“trade” 快被停用\n已经 10 天没用了，满 14 天交易所会停用它");
   expect(use(s, id)).toBe("idle");
   s.shift = 11 * DAY;
   await s.crash();
@@ -93,7 +93,7 @@ play("only this trade key renews itself, and one the venue stopped is dead", asy
   s.okx.gone.push(TRADE.key!);
   expect((await s.useKey(id)).text).toContain("不认识这把密钥");
   await s.until(() => s.front.record("key", id).state === "dead");
-  await s.told("密钥“trade”失效了");
+  await s.told("密钥“trade” 失效了");
 });
 
 play("a key the venue does not know or already here stays out", async (s) => {

@@ -491,7 +491,11 @@ export function Row(p: {
               p.dim ? "text-faint" : "text-muted-foreground",
             )}
           >
-            <span className="min-w-0 flex-1 truncate">{p.under}</span>
+            <span
+              className={cn("min-w-0 flex-1", p.whole ? "line-clamp-3 wrap-anywhere" : "truncate")}
+            >
+              {p.under}
+            </span>
             {p.end && <span className="shrink-0 text-dim">{p.end}</span>}
           </span>
         )}

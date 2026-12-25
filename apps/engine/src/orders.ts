@@ -7,11 +7,11 @@ import { randomBytes } from "node:crypto";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import { trades } from "@sunshine/shared/package";
-import type { ShownOrder } from "@sunshine/shared/records";
+import type { Message, ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
 import {
   isVenue,
-  priceOf,
+  linesOf,
   sizeOf,
   summaryOf,
   titleOfOrder,
@@ -50,6 +50,7 @@ const UNSIGNED = ["waiting", "resign"];
 /** The venue's clock and ours may differ a little, and a request takes time to arrive. */
 const MARGIN = 5;
 const LONGEST_MINUTES = 24 * 60;
+const KIND = { open: "开仓", close: "平仓" };
 type Stored = Thing<"order">;
 type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 
@@ -217,14 +218,11 @@ export class Orders {
       const o = this.#store.create("order", prepared.id, prepared);
       this.report(o);
       const { shown } = prepared;
-      const what = [
-        titleOfOrder(shown),
-        priceOf(summaryOf(shown)!),
-        ...shown.estimate.map((line) => line.join(" ")),
-      ].join("，");
-      this.#notices.say("order", `${this.#name(o)} 要下单：${what}。`, {
-        page: `/orders/${o.id}?sign=true`,
-        asks: true,
+      this.#notices.say("order", {
+        ...{ tone: "sign", what: `${KIND[prepared.kind]}待签名`, of: this.#name(o) },
+        lines: [...linesOf(summaryOf(shown)!), ...shown.estimate.map((line) => line.join(" "))],
+        quote: { from: "策略的说明，平台没有核对", text: prepared.why },
+        open: { label: "去签名", path: `/orders/${o.id}?sign=true` },
       });
     });
   }
@@ -264,22 +262,28 @@ export class Orders {
   }
 
   #say(o: Stored, event: string, before: string, effects: string[]): void {
-    const title = `${this.#name(o)}：${titleOfOrder(o.data.shown)}`;
-    const page = `/orders/${o.id}`;
-    if (effects.includes("ask_for_signature"))
-      this.#notices.say("order", `${title}，没有成交，要再签一次。`, {
-        page: `${page}?sign=true`,
-        asks: true,
+    const title = titleOfOrder(o.data.shown);
+    const kind = KIND[o.data.kind];
+    const tell = (tone: Message["tone"], what: string, lines: string[] = []): void => {
+      const path = `/orders/${o.id}`;
+      this.#notices.say("order", {
+        ...{ tone, what, of: this.#name(o), lines: [title, ...lines], quote: null },
+        open:
+          tone === "sign"
+            ? { label: "去签名", path: `${path}?sign=true` }
+            : { label: "看订单", path },
       });
+    };
+    if (effects.includes("ask_for_signature"))
+      tell("sign", `${kind}要再签一次`, ["上一次没有成交"]);
     if (event === "EXPIRED" && before !== o.state)
-      this.#notices.say("order", `${title}，没有签名，过期作废了`, { page });
+      tell("bad", `${kind}单过期作废`, ["一直没有签名"]);
     if (event === "NO_ANSWER" && before !== o.state)
-      this.#notices.say("order", `${title}，发出后交易所没有回复。引擎在查询，不会重发`, { page });
+      tell("bad", `${kind}单还没有结果`, ["交易所没有回复。引擎在查询，不会重发"]);
     if (effects.includes("notify")) {
       const filled = o.state === "filled";
-      const said = filled ? `已成交，${o.data.fill}` : "没有成交";
-      const note = !filled && o.data.note ? `（${o.data.note}）` : "";
-      this.#notices.say("order", `${title}，${said}${note}`, { page });
+      if (filled) tell("good", `${kind}已成交`, [o.data.fill]);
+      else tell("note", `${kind}没有成交`, [o.data.note]);
     }
     if (effects.includes("tell_strategy")) {
       const { kind, order, fill } = o.data;

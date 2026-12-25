@@ -38,6 +38,14 @@ let rev = 10_000;
 const HOUR = 3600_000;
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 
+const said = (text: string) => ({
+  ...{ tone: "says", what: "策略消息", of: "期权波动率监控", lines: [] },
+  ...{
+    quote: { from: "策略说的，平台没有核对", text },
+    open: { label: "看策略", path: "/strategies/x" },
+  },
+});
+
 export async function fill(w: h.Worker) {
   const owner = await h.setUp(w);
   const agent = await h.add(w, owner, "add_agent", "claude");
@@ -133,11 +141,11 @@ export async function fill(w: h.Worker) {
     ]),
   );
   await put(
-    "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', ?2, ?3, 'sent', ?4, ?4)",
+    "INSERT INTO notices (id, topic, asks, text, message, state, at, due) VALUES (?1, 'alert', ?2, '', ?3, 'sent', ?4, ?4)",
     Array.from({ length: 2000 }, (_, i) => [
       `n${i}`,
       i % 3 === 0 ? 1 : 0,
-      "期权波动率监控：BTC 平值波动率升到 98.0%，超过了 65%".repeat(4),
+      JSON.stringify(said("BTC 平值波动率升到 98.0%，超过了 65%".repeat(4))),
       ago(i * HOUR),
     ]),
   );
@@ -302,7 +310,14 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       uploads: Array.from({ length: 3 }, () => ({
         rev: ++rev,
         kind: "notice",
-        data: { id: `new${rev}`, topic: "alert", asks: false, text: "x", about: "x", at: ago(0) },
+        data: {
+          id: `new${rev}`,
+          topic: "alert",
+          asks: false,
+          message: said("x"),
+          about: "x",
+          at: ago(0),
+        },
       })),
     }),
     as: h.ENGINE,

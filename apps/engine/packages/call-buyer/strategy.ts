@@ -146,7 +146,7 @@ export class Strategy {
   sell(ctx: Context, why: string): void {
     const now = this.value(ctx);
     if (now === null || Object.keys(ctx.orders).length)
-      return ctx.notify("现在没有买价，平仓单提不出来");
+      return ctx.notify("平仓单提不出来", "现在没有买价");
     const { instrument, size } = ctx.memory.held;
     ctx.propose("close", { instrument, side: "sell", size, price: plain(now.price) }, why, 15);
     ctx.memory.gain = plain(now.value.minus(ctx.memory.cost));

@@ -1,5 +1,6 @@
 // The turns a state seldom takes: each is played as it would come about, and what the owner, the
 // strategy and the venue see of it is what counts.
+import type { Message } from "@sunshine/shared/records";
 import { expect } from "bun:test";
 import { play, trader, type Stage } from "./stage.ts";
 
@@ -274,12 +275,20 @@ play("a message not handed over yet survives a restart", async (s) => {
   await s.up();
   await s.until(() => s.front.find("engine", ""));
   s.front.down = true;
-  s.engine.notices.say("alert", "断电前说的", { about: "power" });
+  const said: Message = {
+    tone: "note",
+    what: "断电前说的",
+    of: "",
+    lines: [],
+    quote: null,
+    open: null,
+  };
+  s.engine.notices.say("alert", said, "power");
   await s.crash();
   s.front.down = false;
   await s.up();
   await s.until(() => s.front.said.length);
-  expect(s.front.of("notice")).toMatchObject([{ text: "断电前说的", about: "power" }]);
+  expect(s.front.of("notice")).toMatchObject([{ message: said, about: "power" }]);
 });
 
 // The dead-man's switch.

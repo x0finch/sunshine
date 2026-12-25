@@ -47,7 +47,8 @@ export class Strategy {
     });
     ctx.metric("iv", iv);
     const limit = ctx.params.alert_iv;
-    if (iv >= limit && ctx.move("rose")) ctx.notify(`BTC 平值波动率升到 ${iv}%，超过了 ${limit}%`);
+    if (iv >= limit && ctx.move("rose"))
+      ctx.notify(`BTC 平值波动率升到 ${iv}%`, `超过了你设的 ${limit}%`);
     // A little below the limit, so a figure that hovers there does not ring again and again.
     else if (iv < limit - 2 && ctx.move("fell")) ctx.log(`波动率回落到 ${iv}%`);
   }

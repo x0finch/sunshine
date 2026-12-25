@@ -28,8 +28,9 @@ declare module "sunshine" {
     report(values: Record<string, unknown>): void;
     /** A point of a metric that ui.json shows; the last of each hour is kept. */
     metric(name: string, value: unknown): void;
-    /** A message to the owner; web addresses are taken out. */
-    notify(text: string): void;
+    /** A message to the owner: what became of the strategy, at most 40 characters, read after its
+     * name as one line, and the details beneath. Web addresses are taken out. */
+    notify(what: string, more?: string): void;
     /** A line the agent can read back with read_logs. */
     log(text: string): void;
     /** Asks for one order and returns its id; throws with why when it cannot be proposed. */
