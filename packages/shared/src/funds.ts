@@ -43,6 +43,12 @@ export const together = (lists: number[][]): number[] => {
 export const decimals = (funds: number): number =>
   funds === 0 ? 4 : Math.min(8, Math.max(2, 3 - Math.floor(Math.log10(Math.abs(funds)))));
 
+/** As many for a change, or more: two figures of it always tell, where it is little beside the whole. */
+export const decimalsOf = (change: number, funds: number): number =>
+  change === 0
+    ? decimals(funds)
+    : Math.min(8, Math.max(decimals(funds), 1 - Math.floor(Math.log10(Math.abs(change)))));
+
 export const amount = (n: number, digits: number, plus = ""): string => {
   const text = Math.abs(n).toFixed(digits);
   if (Number(text) === 0) return "0";

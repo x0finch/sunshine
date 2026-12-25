@@ -77,6 +77,9 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中", 60);
   await d.owner.menu("历史版本");
+  // What the funds did under it is told in figures that tell, here and not where one decides on code.
+  await d.owner.sees(/^资金(没有变|(多了|少了) [\d.]*[1-9][\d.]* BTC)$/);
+  await d.shot(d.owner, "phone-history");
   await d.owner.link(/第 1 版/);
   await d.owner.done(/回退到/, "回退");
   await d.owner.go("/strategies/call-buyer");

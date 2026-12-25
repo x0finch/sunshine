@@ -1,8 +1,10 @@
+import { cn } from "@sunshine/kit/utils";
+import { amount, decimalsOf } from "@sunshine/shared/funds";
 import { titleOfOrder } from "@sunshine/venues/request";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
-import { ago, left } from "@/words";
+import { ago, left, tone } from "@/words";
 import { Long, Parts, Row, SIGNABLE, Tick } from "./frame";
 
 /** Nothing more comes of it. */
@@ -29,6 +31,20 @@ export function OrderRow(p: { order: OrderRecord; name?: string; signed: boolean
     />
   );
 }
+
+/** What the funds did while a version was in use. More or less, not won or lost: what the owner put in
+ * or took out is in it. */
+export const Moved = ({ n, funds }: { n: number; funds: { now: number | null; coin: string } }) =>
+  n === 0 ? (
+    <span>资金没有变</span>
+  ) : (
+    <span>
+      资金{n < 0 ? "少了" : "多了"}{" "}
+      <span className={cn("tabular-nums", tone(n))}>
+        {amount(Math.abs(n), decimalsOf(n, funds.now ?? 0))} {funds.coin}
+      </span>
+    </span>
+  );
 
 export const VersionRow = ({ v }: { v: Board["versions"][number] }) => (
   <Row
