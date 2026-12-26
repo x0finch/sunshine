@@ -7,6 +7,7 @@ import type { Phones } from "@sunshine/shared/views";
 import { z } from "zod";
 import { iso, Refusal, type Env } from "./env.ts";
 import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
+import { toDo } from "./reads.ts";
 import { move } from "./state.ts";
 
 const APPLE = "https://web.push.apple.com";
@@ -62,8 +63,9 @@ export async function turnOff(env: Env, hash: unknown): Promise<void> {
   if (id !== null) await move(env.DB, "phone", id, "TURNED_OFF");
 }
 
-/** A message as a phone shows it. Pressed, it leads to the page that shows more. */
-export function shown(m: Message, count: number, origin: string): object {
+/** A message as a phone shows it, and the number on the app's icon. Pressed, it leads to the page
+ * that shows more. */
+export function shown(m: Message, count: number, origin: string, waits: number): object {
   const words = m.quote ? [m.quote.from, m.quote.text].filter(Boolean).join("：") : "";
   const body = [...m.lines, words].filter(Boolean).join("\n");
   return {
@@ -73,6 +75,7 @@ export function shown(m: Message, count: number, origin: string): object {
       body: body.length > LONGEST ? `${body.slice(0, LONGEST)}…` : body,
       navigate: origin + (m.open?.path ?? "/notices"),
       silent: isQuiet(m),
+      app_badge: String(waits),
     },
   };
 }
@@ -137,9 +140,10 @@ export async function push(env: Env): Promise<void> {
 /** What Apple answered; 0 when it did not. */
 async function send(env: Env, p: Due): Promise<number> {
   try {
+    const waits = await toDo(env.DB);
     const { headers: made, body } = await buildPushPayload(
       {
-        data: JSON.stringify(shown(messageOf(p), p.count, env.ORIGIN)),
+        data: JSON.stringify(shown(messageOf(p), p.count, env.ORIGIN, waits)),
         options: { ttl: KEPT_SECONDS, urgency: "high" },
       },
       { endpoint: p.endpoint, expirationTime: null, keys: { p256dh: p.p256dh, auth: p.auth } },

@@ -1,16 +1,19 @@
 name: Drills
 
 # The whole of v3 in a browser: the Worker, the console and the engine as they
-# are deployed, with stand-ins for OKX and Telegram only. A release runs all of them before
-# it asks for approval; a pull request runs none.
+# are deployed, with stand-ins for OKX and Telegram only. They run when a pull request is given the
+# label `rehearsal`, and at no other time, a release included. To run them again, take it off and put
+# it back.
 on:
-  workflow_call:
+  pull_request:
+    types: [labeled]
 
 permissions:
   contents: read
 
 jobs:
   drills:
+    if: github.event.label.name == 'rehearsal'
     # Each file on a machine of its own, all at once. No file may keep the rest waiting: from the
     # start to the last one done takes two minutes at most.
     strategy:
@@ -22,6 +25,8 @@ jobs:
           - app
           - keys
           - looks
+          - moves
+          - opening
           - offline
           - orders
           - people

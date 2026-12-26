@@ -1,6 +1,6 @@
-// Which drills a change needs: `git diff --name-only <base> | node scripts/drills_for.ts`. Prints
-// the files to run, one a line, or nothing. A release runs all of them and does not ask; a pull
-// request runs none in CI, so run these before opening one.
+// Which drills a change touches: `git diff --name-only <base> | node scripts/drills_for.ts`. Prints
+// the files to run, one a line, or nothing. CI runs all of
+// them, and only for a pull request with the label `rehearsal`.
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -10,7 +10,7 @@ export const ALL = readdirSync(new URL("../apps/e2e/test/", import.meta.url))
   .sort();
 
 // One subject each, in as many files as it takes for all of them to be done in two minutes.
-const APP = ["app", "looks"];
+const APP = ["app", "looks", "moves", "opening"];
 const KEYS = ["keys", "rekeyed"];
 const MACHINES = ["questions", "signing"];
 const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
@@ -39,6 +39,10 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
   [/^apps\/console\/src\/parts\/push/, ["pushed"]],
   [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
+  [
+    /^apps\/console\/src\/(moves|places|begin|machine|launch|offline\/)|^apps\/console\/src\/parts\/(opening|away)/,
+    APP,
+  ],
   [/^apps\/console\/(public|scripts)\//, APP],
   [/^apps\/console\/src\/sign\/(add|use)-key/, KEYS],
   [/^apps\/console\/src\/(sign\/sign-order|liquid\/slide)/, [...MACHINES, ...ORDERS, ...KEYS]],

@@ -42,7 +42,8 @@ it("the strategy's page shows its figures and its commands work", async () => {
   await row.getByText("暂停中").waitFor();
 });
 
-it("what a strategy did is read before what is set, and a first day draws no history", async () => {
+it("what a strategy did is read before what is set, and a first hour draws no history", async () => {
+  await d.owner.past({ "call-buyer": [1] });
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
   await d.owner.page.getByRole("link", { name: /#\d{4,}/ }).waitFor();
@@ -53,6 +54,23 @@ it("what a strategy did is read before what is set, and a first day draws no his
   expect(await funds.getByRole("img").count()).toBe(0);
   // Said only once it is late.
   expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+});
+
+it("in its first week the funds are drawn by the hour, and the hour pointed at is told", async () => {
+  await d.owner.past({ "call-buyer": [0.031, 0.0312, 0.0377, 0.0405, 0.0366, 0.0368] });
+  await d.owner.go("/strategies/call-buyer");
+  const funds = d.owner.page.getByRole("region", { name: "资金" });
+  const chart = funds.getByRole("img", { name: "资金历史，按小时" });
+  await chart.waitFor();
+  await d.shot(d.owner, "phone-funds-hours");
+  // The whole of it is one week at most, so there are no days to choose from.
+  expect(await funds.getByRole("group", { name: "时间范围" }).count()).toBe(0);
+  const box = (await chart.boundingBox())!;
+  await d.owner.page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+  await funds.getByText("0.04050 BTC").waitFor();
+  await funds.getByText(/月 \d+ 日 \d+ 点/).waitFor();
+  await d.owner.page.mouse.move(0, 0);
+  await d.owner.page.unrouteAll({ behavior: "wait" });
 });
 
 it("what the reader opened on a strategy's page stays open while its figures move", async () => {

@@ -11,14 +11,13 @@ const push = async (on: boolean) => {
   await it.click();
 };
 
-it("a browser that takes no push says what does", async () => {
+it("a browser that takes no push is offered none", async () => {
   const { page } = d.owner;
   await page.addInitScript(() => Reflect.deleteProperty(window, "pushManager"));
   await d.owner.go("/settings");
-  await d.owner.sees("现在只发 Telegram");
-  await push(true);
-  await d.owner.sees("iPhone 要从主屏幕打开 Sunshine");
-  await d.owner.sees("现在只发 Telegram");
+  await d.owner.sees("2 把");
+  await d.shot(d.owner, "phone-no-push");
+  expect(await page.getByText("推送").count()).toBe(0);
 });
 
 it("an order to sign is pushed to the phone, and pressing it leads to the signature", async () => {

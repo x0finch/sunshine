@@ -1,0 +1,47 @@
+{
+  "description": "How the console opens. A launch is one from the home screen, which names no page of its own.",
+  "owner": "frontend",
+  "scope": "one per load of the console",
+  "initial": "asking",
+  "states": {
+    "asking": {
+      "label": "正在打开",
+      "meaning": "Asks who this is and, on a launch, what waits. The bar and empty rows are drawn."
+    },
+    "leading": {
+      "label": "正在打开",
+      "meaning": "On its way to the overview. Still nothing of any page is drawn."
+    },
+    "shown": { "label": "已打开", "meaning": "The page is drawn." },
+    "door": { "label": "要登录", "meaning": "Nobody is signed in: the way to the sign-in." },
+    "unreachable": { "label": "连不上", "meaning": "Nobody answered who this is." }
+  },
+  "events": {
+    "ANSWERED": "It is known who this is and, on a launch, what waits.",
+    "SIGNED_OUT": "The server knows nobody here.",
+    "NO_ANSWER": "The server could not be reached.",
+    "AGAIN": "The person asked to try again.",
+    "ARRIVED": "The page it leads to is there.",
+    "SIGNED_IN": "The passkey was taken."
+  },
+  "transitions": [
+    { "from": ["asking", "unreachable"], "on": "ANSWERED", "when": "page_named", "to": "shown" },
+    { "from": ["asking", "unreachable"], "on": "ANSWERED", "when": "work_waits", "to": "shown" },
+    {
+      "from": ["asking", "unreachable"],
+      "on": "ANSWERED",
+      "to": "leading",
+      "do": ["open_overview"]
+    },
+    { "from": ["leading"], "on": "ARRIVED", "to": "shown" },
+    {
+      "from": ["asking", "leading", "shown", "unreachable"],
+      "on": "SIGNED_OUT",
+      "to": "door",
+      "do": ["open_door"]
+    },
+    { "from": ["asking"], "on": "NO_ANSWER", "to": "unreachable" },
+    { "from": ["unreachable"], "on": "AGAIN", "to": "asking", "do": ["ask"] },
+    { "from": ["door"], "on": "SIGNED_IN", "to": "asking" }
+  ]
+}

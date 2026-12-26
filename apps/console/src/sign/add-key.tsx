@@ -241,6 +241,7 @@ export function AddKey(p: {
               aria-describedby={`why-${f.name}`}
               type="password"
               autoComplete="off"
+              enterKeyHint="next"
               spellCheck={false}
               value={values[f.name] ?? ""}
               onChange={(e) => {

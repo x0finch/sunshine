@@ -31,6 +31,12 @@ export class Drill {
     this.people.push(p);
     return p;
   }
+  /** Another phone the owner is signed in on, without his passkey. */
+  async another(how = PHONE): Promise<Person> {
+    const p = await this.open(how);
+    await p.page.context().addCookies(await this.owner.page.context().cookies());
+    return p;
+  }
   async shot(p: Person, name: string): Promise<void> {
     if (SHOTS) await p.page.screenshot({ path: `${SHOTS}/${name}.png` });
   }
@@ -100,7 +106,12 @@ export function drill(prepare: (d: Drill) => Promise<void> = async () => {}): Dr
     const unexpected = d.people
       .flatMap((p) => p.errors)
       // A server the drill took away answers without what a page of another site needs.
-      .filter((e) => !/status of (401|403|404|409|5\d\d)|CORS policy|ERR_FAILED/.test(e));
+      .filter(
+        (e) =>
+          !/status of (401|403|404|409|5\d\d)|CORS policy|ERR_FAILED|ERR_INTERNET_DISCONNECTED/.test(
+            e,
+          ),
+      );
     await d.browser?.close();
     await d.s.stop();
     expect(unexpected).toEqual([]);

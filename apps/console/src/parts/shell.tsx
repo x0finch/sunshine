@@ -1,59 +1,58 @@
-import { Button } from "@sunshine/kit/button";
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Bell, CircleStop, House, Inbox, KeyRound, Radio, Settings } from "lucide-react";
+import { Navigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { CircleStop, KeyRound, Radio } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { queries } from "@/api";
 import { LiquidBar } from "@/liquid/bar";
+import { useStateOf } from "@/machine";
+import { goTo } from "@/moves";
+import type { Place } from "@/places";
+import { launched, start } from "@/begin";
 import { ago } from "@/words";
 import { About } from "./about";
+import { Away } from "./away";
 import { afterSetup, ConnectEngine } from "./connect";
 import { LIFT, useAsk } from "./confirm";
 import { Act, State, toDo } from "./frame";
-import { useNewVersion } from "./fresh";
+import { NAV, Opening } from "./opening";
 import { useSeen } from "./seen";
-
-/** Four places, each with its name, none behind another: a bar is for going, not for doing. */
-const NAV = [
-  ["/orders", "审批", Inbox],
-  ["/", "总览", House],
-  ["/notices", "通知", Bell],
-  ["/settings", "设置", Settings],
-] as const;
-type Place = (typeof NAV)[number][0];
 
 export function Shell({ children }: { children: ReactNode }) {
   const me = useQuery(queries.me);
-  useNewVersion();
+  const state = useStateOf(start);
   // The page now drawn, not the address, which is ahead of it while one page gives way to another.
   const path = useRouterState({ select: (s) => s.matches.at(-1)?.pathname ?? "/" });
-  const known = me.data !== undefined && me.data.role !== "anyone";
-  const { data: board } = useQuery({ ...queries.board, enabled: known });
+  const role = me.data?.role;
+  const known = role !== undefined && role !== "anyone";
+  const { data: board, isError: noBoard } = useQuery({ ...queries.board, enabled: known });
+  const waiting = toDo(board);
+  useEffect(() => {
+    if (role === "anyone") start.send("SIGNED_OUT");
+    else if (state === "leading") {
+      if (path === "/") start.send("ARRIVED");
+    } else if (state !== "asking" && state !== "unreachable") return;
+    else if (known) {
+      // Without the board nobody knows what waits: the overview says that the service is away.
+      if (launched && !board && !noBoard) return;
+      start.send("ANSWERED", {
+        page_named: !launched,
+        work_waits: role === "owner" && waiting > 0,
+      });
+    } else if (me.isError && state === "asking") start.send("NO_ANSWER");
+  }, [state, role, known, board, noBoard, waiting, path, me.isError]);
+  useEffect(() => {
+    if (role === undefined || (known && !board)) return;
+    // Only an app on the home screen has it, and only once it may notify.
+    void navigator.setAppBadge?.(role === "owner" ? waiting : 0).catch(() => {});
+  }, [role, known, board, waiting]);
   useEffect(() => {
     const look = () => document.documentElement.toggleAttribute("data-scrolled", scrollY > 4);
     look();
     addEventListener("scroll", look, { passive: true });
     return () => removeEventListener("scroll", look);
   }, []);
-  // Once it is known who this is, an outage is said on the page and does not replace it.
-  if (me.error && !me.data)
-    return (
-      <div className="flex min-h-svh flex-col items-center justify-center gap-4 p-6 text-sm">
-        <p role="alert" className="text-muted-foreground">
-          {me.error.message}
-        </p>
-        <Button variant="secondary" disabled={me.isFetching} onClick={() => void me.refetch()}>
-          重试
-        </Button>
-      </div>
-    );
-  if (!me.data) return null;
-  if (me.data.role === "anyone")
-    return me.data.setup ? (
-      <Navigate to="/setup" replace />
-    ) : (
-      <Navigate to="/login" search={{ then: path }} replace />
-    );
+  if (state === "unreachable") return <Away again={() => start.send("AGAIN")} />;
+  if (state !== "shown" || !me.data) return <Opening />;
   const owner = me.data.role === "owner";
   if (!owner && ["/people", "/keys"].includes(path)) return <Navigate to="/" replace />;
   const review = board?.versions.some((v) => decodeURIComponent(path) === `/versions/${v.id}`);
@@ -131,15 +130,15 @@ const Count = ({ n }: { n: number }) => (
 function Bar({ at }: { at: Place }) {
   const waiting = toDo(useQuery(queries.board).data);
   const { news } = useSeen();
-  const go = useNavigate();
+  const router = useRouter();
   return (
     <>
       <div aria-hidden className="veil-low" />
-      <div className="fixed inset-x-0 bottom-(--low) z-30 mx-auto flex max-w-md items-center gap-2.5 px-[1.3125rem]">
+      <div className="bar">
         <LiquidBar
           label="主导航"
           at={at}
-          go={(to) => void go({ to })}
+          go={(to) => goTo(router, at, to)}
           items={NAV.map(([to, text, Icon]) => ({
             to,
             text,

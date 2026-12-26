@@ -37,6 +37,7 @@ it("a sheet grows to what comes into it, and shrinks to what is left, without a 
       (e) =>
         new Promise<number[]>((done) => {
           const seen = [(e as HTMLElement).offsetHeight];
+          (e as HTMLElement).dataset.filmed = "";
           let still = 0;
           const look = () => {
             const now = (e as HTMLElement).offsetHeight;
@@ -49,6 +50,8 @@ it("a sheet grows to what comes into it, and shrinks to what is left, without a 
         }),
     );
   const growing = film();
+  // A busy page may be slow to begin; what comes before that is not on the film.
+  await page.locator("[data-filmed]").waitFor();
   come();
   const up = await growing;
   const [low, high] = [up[0]!, up.at(-1)!];

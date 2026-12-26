@@ -7,7 +7,7 @@ import { useState } from "react";
 import { post, queries, useOwner } from "@/api";
 import { About } from "@/parts/about";
 import { Emblem, Item, Page, Pick, Row } from "@/parts/frame";
-import { turnOff, usePush } from "@/parts/push";
+import { takesPush, turnOff, usePush } from "@/parts/push";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
 
@@ -83,23 +83,25 @@ function Settings() {
             }
             right={next}
           />
-          <Row
-            face={<Emblem icon={BellRing} />}
-            title="推送到这台设备"
-            under={
-              push.on === undefined ? HELD : push.on ? "和 Telegram 一起发" : "现在只发 Telegram"
-            }
-            right={
-              push.on !== undefined && (
-                <Switch
-                  aria-label="推送到这台设备"
-                  checked={push.on}
-                  disabled={push.busy}
-                  onCheckedChange={(on) => void push.set(on)}
-                />
-              )
-            }
-          />
+          {takesPush() && (
+            <Row
+              face={<Emblem icon={BellRing} />}
+              title="推送到这台设备"
+              under={
+                push.on === undefined ? HELD : push.on ? "和 Telegram 一起发" : "现在只发 Telegram"
+              }
+              right={
+                push.on !== undefined && (
+                  <Switch
+                    aria-label="推送到这台设备"
+                    checked={push.on}
+                    disabled={push.busy}
+                    onCheckedChange={(on) => void push.set(on)}
+                  />
+                )
+              }
+            />
+          )}
         </>
       )}
       <Row onClick={() => setAbout(true)} face={<Emblem icon={Info} />} title="关于" right={next} />

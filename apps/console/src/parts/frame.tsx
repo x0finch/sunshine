@@ -1,10 +1,9 @@
 // What every page is made of, after Linear's app on a phone: a title over the page, a bar over
 // the page, and the page running to every edge beneath them.
-import { Skeleton } from "@sunshine/kit/skeleton";
 import { cn } from "@sunshine/kit/utils";
 import type { Board } from "@sunshine/shared/views";
 import { MenuRadioItem } from "@ui-sdk/react/menu";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import {
   Check,
   ChevronsUpDown,
@@ -23,14 +22,28 @@ import {
   GlassMenuRadioGroup,
   GlassMenuTrigger,
 } from "@/glass/glass-menu";
+import { goBack, moves } from "@/moves";
 import { ago } from "@/words";
 import { floats, Glass, round } from "./glass";
+import { GrayRows } from "./opening";
 
-export function Round(p: { label: string; to: string; children: ReactNode }) {
+/** Back to the page one came from. The address is the one above, for when there was none. */
+function Back({ to }: { to: string }) {
+  const router = useRouter();
   return (
-    <Link to={p.to} aria-label={p.label} data-glass-host="" className={round}>
+    <Link
+      to={to}
+      aria-label="返回"
+      data-glass-host=""
+      className={round}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        goBack(router, to);
+      }}
+    >
       <Glass />
-      {p.children}
+      <ChevronLeft className="-ml-0.5 size-6" />
     </Link>
   );
 }
@@ -150,6 +163,9 @@ export function Pick<T extends string | number>(p: Values<T> & { label: string; 
 
 const column = "mx-auto w-full md:max-w-2xl";
 const over = "fixed inset-x-0";
+/** A page that slides in is whole as it comes; else its words follow its title. */
+const useComes = () =>
+  useState(() => (moves.state === "forward" || moves.state === "back" ? "" : "comes"))[0];
 
 function Top({ children }: { children: ReactNode }) {
   return (
@@ -177,7 +193,7 @@ export function Page(p: {
   children: ReactNode;
 }) {
   return (
-    <main className={cn(column, "comes pt-[calc(var(--top)+3.375rem)] pb-(--under)")}>
+    <main className={cn(column, useComes(), "pt-[calc(var(--top)+3.375rem)] pb-(--under)")}>
       <Top>
         <h1 className="flex-1 truncate pl-5 text-2xl font-semibold tracking-tight text-title">
           {p.title}
@@ -192,12 +208,10 @@ export function Page(p: {
 /** A page under another, with only a name. */
 export function Sub(p: { title: string; back: string; children: ReactNode }) {
   return (
-    <main className={cn(column, "comes pt-[calc(var(--top)+3.625rem)] pb-(--under)")}>
+    <main className={cn(column, useComes(), "pt-[calc(var(--top)+3.625rem)] pb-(--under)")}>
       <Top>
         <span className="ml-4">
-          <Round label="返回" to={p.back}>
-            <ChevronLeft className="-ml-0.5 size-6" />
-          </Round>
+          <Back to={p.back} />
         </span>
         <h1 className="flex-1 truncate text-xl font-semibold text-title">{p.title}</h1>
       </Top>
@@ -224,13 +238,15 @@ export function Thing(p: {
   }, []);
   return (
     <main
-      className={cn(column, "comes pt-[calc(var(--top)+3.25rem)] pb-[calc(var(--under)+3rem)]")}
+      className={cn(
+        column,
+        useComes(),
+        "pt-[calc(var(--top)+3.25rem)] pb-[calc(var(--under)+3rem)]",
+      )}
     >
       <Top>
         <span className="ml-4">
-          <Round label="返回" to={p.back}>
-            <ChevronLeft className="-ml-0.5 size-6" />
-          </Round>
+          <Back to={p.back} />
         </span>
         <div aria-hidden className="min-w-0 flex-1">
           {gone && (
@@ -565,13 +581,7 @@ export function Loading(p: { title: string; back?: string; children?: ReactNode 
   const { title, back } = p;
   const rows = (
     <>
-      <div role="status" aria-label="正在读取">
-        {[0, 1, 2, 3].map((i) => (
-          <div key={i} className={line}>
-            <Skeleton className="h-4 w-48" />
-          </div>
-        ))}
-      </div>
+      <GrayRows />
       {p.children}
     </>
   );

@@ -11,11 +11,21 @@ column in the middle.
   holds together. Space parts one thing from the next.
 - **The bar at the bottom goes places and does nothing else**: four of them, each with its word, as
   Apple asks of a tab bar (https://developer.apple.com/design/human-interface-guidelines/tab-bars).
-  A desk has the same bar. The app opens on what waits for a hand.
+  A desk has the same bar. Each place is found as it was left, and pressed again it goes to its
+  start.
+- **Opened by its icon** the app leads to the approvals when something waits for a hand, and to the
+  overview when nothing does; a message leads to its own page (`app_start`). Until that is known the
+  bar and gray rows stand there, never an empty screen or a page that is then taken away.
+- **Moving** (`page_move`): a page under another comes in from the right and leaves to the right; a
+  place just stands there, and so does everything for who asked for less movement. Back leads to
+  the page one came from. What a list said of a thing stands on its page before the rest is read.
+- **A new version** comes with the next page, never under who is reading this one (`new_version`).
+- **On the home screen** the page keeps its size; in a browser it can be made larger. Titles and
+  what is pressed cannot be selected, what one may want to copy can.
 - **One main action a page**, floating above the bar. Everything else, the dangerous included, is
   in the round "…" at the top right, which only stands where it holds something.
 - **A sheet** (`Sheet`) is the one way to ask something or to show more of the page: glass from the
-  lower edge, pulled down to close. Signing, keys, versions and logs come up in it. A page that shows
+  lower edge, pulled down to close, and going back closes it and stays on the page. Signing, keys, versions and logs come up in it. A page that shows
   one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone. It grows and
   shrinks by itself to what it holds: nothing keeps room in it for what is still to come.
 - **What slides under a finger** (`liquid/`: the bar) is a drop that rises when held. Its
@@ -39,10 +49,11 @@ column in the middle.
 - **Funds**: a chart is its own title and its own tooltip. At rest the figures over it are today's;
   pointed at, they and the title are that day's. Coins are never added up or converted: each has its
   colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines
-  across, the picker of days lying in the lower right corner.
+  across, the picker of days lying in the lower right corner. While nothing in it is a week old it
+  goes by the hour, without the picker; the first hour has figures but no chart.
 - **A strategy's page** goes from what is so to what is set: its state, its funds, its own sections,
   its orders, and last the settings, which are changed rarely. When it last worked is said only once
-  that is late, and the first day has figures but no chart.
+  that is late.
 - **On or off** is a `Switch` at the right, and it stands where the thing itself does: what failed to
   change moves back.
 - **One of several** is always `Pick`: the present value at the right in glass, which grows into

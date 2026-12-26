@@ -45,7 +45,11 @@ export class Person {
     this.cdp = cdp;
   }
   static async open(browser: Browser, how: BrowserContextOptions): Promise<Person> {
-    const page = await (await browser.newContext({ ...how, locale: "zh-CN" })).newPage();
+    // What a drill holds back or answers itself must not go around it through the worker, which
+    // is there for one page only (opening.test.ts).
+    const page = await (
+      await browser.newContext({ serviceWorkers: "block", ...how, locale: "zh-CN" })
+    ).newPage();
     const cdp = await page.context().newCDPSession(page);
     const p = new Person(page, cdp);
     page.on("pageerror", (e) => p.errors.push(e.message));
@@ -77,6 +81,15 @@ export class Person {
     await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
     return p;
   }
+  /** From now on the console is opened by its icon on the home screen. No browser plays that. */
+  onHomeScreen = () =>
+    this.page.addInitScript(() => {
+      const ask = window.matchMedia.bind(window);
+      window.matchMedia = (q) => ask(q === "(display-mode: standalone)" ? "all" : q);
+    });
+  /** Presses a place of the bar. */
+  place = (name: string) =>
+    this.page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name }).tap();
   /** Whether the finger is the right one, on the page now open. Played here and not by the virtual
    * authenticator, which locks itself for good after a few wrong ones. */
   finger = (right: boolean) =>
@@ -207,6 +220,30 @@ export class Person {
     if (await asks.isVisible()) await this.press("保存");
     await this.gone();
     await this.sees(name);
+  }
+  /** Gives the page a longer past than a drill has: what each strategy had in the last hours, or at
+   * the end of the last days. The last figure is always its own. */
+  async past(hours: Record<string, number[]>, days: Record<string, number[]> = {}): Promise<void> {
+    const back = (n: number, unit: number) => new Date(Date.now() - n * unit).toISOString();
+    await this.page.unrouteAll({ behavior: "wait" });
+    await this.page.route("**/api/strategies/*/metrics?*", async (route) => {
+      const value = hours[new URL(route.request().url()).pathname.split("/")[3]!];
+      const at = value?.map((_, i) => back(value.length - 1 - i, 3_600_000));
+      await route.fulfill({ json: value ? { funds: { at, value } } : {} });
+    });
+    await this.page.route("**/api/funds?*", (route) =>
+      route.fulfill({
+        json: Object.fromEntries(
+          Object.entries(days).map(([id, list]) => [
+            id,
+            list.map((value, i) => ({
+              day: back(list.length - 1 - i, 86_400_000).slice(0, 10),
+              value,
+            })),
+          ]),
+        ),
+      }),
+    );
   }
   /** Slides a finger over what signs, all the way or a share of it, and lets go. */
   async slide(share = 1): Promise<void> {
