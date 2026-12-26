@@ -75,6 +75,9 @@ The plan and what is still open are in issue #108.
       nothing and is logged.
     - Store the state before running its effect.
     - Two things that vary independently are two machines.
+    - The pages are no exception: how the app starts, moves between pages, opens a sheet or takes a
+      new version is a machine there too, never an implicit one spread over `useState` flags,
+      effects, refs or the browser's history. What is drawn follows from its `state`.
     - Test every state with every event, the ignored ones included.
 
 ## Language
