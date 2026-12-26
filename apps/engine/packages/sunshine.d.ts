@@ -22,7 +22,8 @@ declare module "sunshine" {
     readonly orders: Record<string, { state: string; kind: string; order: any }>;
     /** Follows a declared transition; false when there is none from here. */
     move(event: string): boolean;
-    /** OKX's own answer to a GET of a path a strategy may read, parsed. */
+    /** The answer to a GET, parsed: with the venue okx OKX's own, to a path a strategy may read; with
+     * the venue public that of an address in the manifest's urls. */
     read(path: string, query?: Record<string, unknown>): any;
     /** What the page shows under /report/name. */
     report(values: Record<string, unknown>): void;
