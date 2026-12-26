@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./public": "./src/public.ts",
     "./request": "./src/request.ts",
     "./trading": "./src/trading.ts"
   },
@@ -11,7 +12,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "decimal.js": "^10.6.0"
+    "decimal.js": "^10.6.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

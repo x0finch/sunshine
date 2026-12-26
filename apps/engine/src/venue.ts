@@ -11,12 +11,9 @@ import {
 } from "@sunshine/venues/request";
 import { TRADING, type Trading } from "@sunshine/venues/trading";
 import type { Config } from "./config.ts";
-import { iso, nameOf, NoAnswer, Refused } from "./util.ts";
+import { ask, type Http } from "./http.ts";
+import { iso, Refused } from "./util.ts";
 
-export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
-
-// OKX answers a client it does not know with 403.
-const AGENT = { "user-agent": "Mozilla/5.0 (compatible; sunshine)" };
 const SECONDS = 10;
 
 const under = (path: string, places: readonly string[]): boolean =>
@@ -82,24 +79,11 @@ export class Venue {
   }
 
   async #exchange({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
-    const where = this.#where(url);
-    try {
-      const r = await this.#http(where, {
-        ...how,
-        headers: {
-          ...AGENT,
-          ...headers,
-          ...(this.#config.demo ? this.trading.demoHeaders : {}),
-        },
-        redirect: "manual",
-        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
-      });
-      if (r.status >= 500) throw new NoAnswer(`${r.status} from ${this.id}`);
-      return await r.json();
-    } catch (e) {
-      if (e instanceof NoAnswer) throw e;
-      throw new NoAnswer(`${nameOf(e)} from ${this.id}`);
-    }
+    const demo = this.#config.demo ? this.trading.demoHeaders : {};
+    return ask(this.#http, this.#where(url), {
+      ...{ of: this.id, seconds: SECONDS, stop: this.#stop },
+      how: { ...how, headers: { ...headers, ...demo } },
+    });
   }
 }
 export type Venues = Record<VenueId, Venue>;

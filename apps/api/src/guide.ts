@@ -1,5 +1,5 @@
 import { COMPONENTS, HOLDS_CHILDREN, PLATFORM_COMMANDS } from "@sunshine/shared/package";
-import { SOURCES } from "@sunshine/shared/sources";
+import { ADDRESSES } from "@sunshine/venues/public";
 import { VENUES } from "@sunshine/venues/request";
 import { z } from "zod";
 import { example } from "./example.ts";
@@ -19,7 +19,7 @@ const components = Object.entries(COMPONENTS)
   })
   .join("\n");
 
-const sources = Object.entries(SOURCES)
+const sources = [...ADDRESSES]
   .map(
     ([address, query]) =>
       `    ${address} {${Object.keys(query.shape).join(", ")}}: ${query.description}`,

@@ -1,8 +1,8 @@
-// Reads the public figures in SOURCES for a strategy, and nothing else.
-import { SOURCES } from "@sunshine/shared/sources";
+// Reads for a strategy what packages/venues lists as public figures, and nothing else.
+import { ADDRESSES } from "@sunshine/venues/public";
 import type { Config } from "./config.ts";
-import { nameOf, NoAnswer, Refused } from "./util.ts";
-import type { Http } from "./venue.ts";
+import { ask, type Http } from "./http.ts";
+import { Refused } from "./util.ts";
 
 const SECONDS = 20;
 export const isPublic = (path: string): boolean => path.startsWith("https://");
@@ -18,26 +18,17 @@ export class Public {
   }
 
   async read(address: string, query: Record<string, unknown>): Promise<unknown> {
-    if (!Object.hasOwn(SOURCES, address)) throw new Refused(`reading ${address} is not allowed`);
-    const asked = SOURCES[address as keyof typeof SOURCES].safeParse(query);
-    if (!asked.success)
-      throw new Refused(
-        `${address}: ${asked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`,
-      );
-    const { host, pathname } = new URL(address);
-    // A rehearsal has a stand-in for these too.
-    const origin = this.#config.venueUrls[host] ?? `https://${host}`;
-    const where = `${origin}${pathname}?${new URLSearchParams(asked.data).toString()}`;
-    try {
-      const r = await this.#http(where, {
-        redirect: "manual",
-        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
-      });
-      if (r.status !== 200) throw new NoAnswer(`${r.status} from ${host}`);
-      return await r.json();
-    } catch (e) {
-      if (e instanceof NoAnswer) throw e;
-      throw new NoAnswer(`${nameOf(e)} from ${host}`);
+    const takes = ADDRESSES.get(address);
+    if (takes === undefined) throw new Refused(`reading ${address} is not allowed`);
+    const asked = takes.safeParse(query);
+    if (!asked.success) {
+      const why = asked.error.issues.map((i) => `${i.path.join(".")} ${i.message}`);
+      throw new Refused(`${address}: ${why.join("; ")}`);
     }
+    const { host, origin, pathname } = new URL(address);
+    const words = new URLSearchParams(asked.data as Record<string, string>);
+    // A rehearsal has a stand-in for these too.
+    const where = `${this.#config.venueUrls[host] ?? origin}${pathname}?${words.toString()}`;
+    return ask(this.#http, where, { of: host, seconds: SECONDS, stop: this.#stop });
   }
 }
