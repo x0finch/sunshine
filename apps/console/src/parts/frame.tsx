@@ -53,7 +53,7 @@ export function More(p: {
 }) {
   const Icon = p.icon ?? Ellipsis;
   return (
-    <GlassMenu>
+    <GlassMenu tempo="quick">
       <GlassMenuTrigger
         aria-label={p.label ?? "更多"}
         className={cn(
