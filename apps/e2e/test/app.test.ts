@@ -7,20 +7,10 @@ import {
   verify,
 } from "node:crypto";
 import { expect, it } from "vite-plus/test";
-import { drill, eager, fast } from "../src/drill.ts";
-import { DESK, example, type Person } from "../src/people.ts";
+import { drill } from "../src/drill.ts";
 import { CONSOLE } from "../src/stack.ts";
 
-const d = drill(async (d) => {
-  await d.trading();
-  await d.agent.submit(example("vol-watch", fast(2)), "监控 BTC 期权波动率");
-  await d.owner.approve("vol-watch@1");
-  await d.owner.sign(await d.next());
-  await d.owner.status("已成交");
-  await d.agent.submit(eager({ every: 2 }), "慢一点再看机会", "call-buyer@1");
-});
-const sideways = (p: Person) =>
-  p.page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
+const d = drill((d) => d.busy());
 
 it("the look is chosen in the settings and stays", async () => {
   const look = () => d.owner.page.evaluate(() => document.documentElement.dataset.look);
@@ -273,20 +263,6 @@ it("a notice leads to its order, and an address that is none leads home", async 
   await d.owner.sees("没有这张订单");
 });
 
-it("an action while the server is away leaves the page and works again after", async () => {
-  await d.owner.go("/keys");
-  await d.owner.sees("手机下单");
-  d.s.consoleDown = true;
-  await d.owner.ofKey("手机下单", "重命名");
-  await d.owner.page.getByLabel("名字").fill("我的手机");
-  await d.owner.press("保存");
-  await d.owner.sees(/服务出错|连不上/);
-  await d.owner.sees("手机下单");
-  d.s.consoleDown = false;
-  await d.owner.page.waitForTimeout(3500);
-  await d.owner.sees("手机下单");
-});
-
 it("the overview says what there is in its own coin, and the day pointed at", async () => {
   await d.owner.go("/");
   const row = d.owner.page.getByRole("link", { name: /BTC 看涨期权/ });
@@ -352,18 +328,6 @@ it("what was decided is kept apart from what waits, orders and code alike", asyn
   expect(await d.owner.page.getByText(/待签名|待审核/).count()).toBe(0);
 });
 
-it("without the server the console says so and recovers by itself", async () => {
-  await d.owner.go("/");
-  await d.owner.sees("运行中");
-  d.s.consoleDown = true;
-  await d.owner.status("连不上服务");
-  d.s.consoleDown = false;
-  await d.owner.page
-    .getByRole("status")
-    .filter({ hasText: "连不上服务" })
-    .waitFor({ state: "detached", timeout: 60_000 });
-});
-
 it("the console goes on a home screen, and comes back from it as the version last released", async () => {
   const cdp = await d.owner.page.context().newCDPSession(d.owner.page);
   await d.owner.go("/notices");
@@ -405,66 +369,4 @@ it("the console goes on a home screen, and comes back from it as the version las
   await comeBack();
   await d.owner.page.locator("body[data-old]").waitFor({ state: "detached" });
   await d.owner.page.unroute(`${CONSOLE}/`);
-});
-
-it("every page fits a phone and a desk, in every look", async () => {
-  const desk = await d.open(DESK);
-  await desk.page.context().addCookies(await d.owner.page.context().cookies());
-  const pages = [
-    "/",
-    "/orders",
-    "/orders/1001",
-    "/strategies/call-buyer",
-    "/strategies/vol-watch",
-    "/versions/call-buyer@2",
-    "/notices",
-    "/keys",
-    "/people",
-    "/settings",
-    "/orders?tab=all",
-    "/strategies/call-buyer?tab=versions",
-  ];
-  for (const p of [d.owner, desk])
-    for (const look of ["dark", "light"])
-      for (const path of pages) {
-        await p.go("/notices");
-        await p.page.evaluate((l) => localStorage.setItem("look", l), look);
-        await p.go(path);
-        // An open sheet hides the rest of the page from a screen reader, the bar with it.
-        await (
-          path.endsWith("tab=versions")
-            ? p.page.getByRole("dialog", { name: "历史版本" })
-            : p.page.getByRole("navigation", { name: "主导航" })
-        ).waitFor();
-        await p.page.waitForLoadState("networkidle").catch(() => {});
-        expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
-        await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
-      }
-  await d.owner.go("/keys?add=trade");
-  await d.owner.sees("交易，你下单时签名用");
-  expect(await sideways(d.owner)).toBe(false);
-  await d.shot(d.owner, "phone-add-key");
-});
-
-it("names as long as they may be leave a page its width and a row its state", async () => {
-  const long = "很长的名字".repeat(8);
-  await d.owner.go("/keys");
-  await d.owner.ofKey("日常查询", "重命名");
-  await d.owner.page.getByLabel("名字").fill(long);
-  await d.owner.press("保存");
-  await d.owner.sees(/已改名/);
-  await d.owner.go("/versions/call-buyer@2");
-  await d.owner.page.getByRole("button", { name: /^只读密钥：.*很长的名字/ }).waitFor();
-  expect(await sideways(d.owner)).toBe(false);
-  await d.shot(d.owner, "phone-long-key");
-  await d.agent.submit(example("vol-watch", fast(2, { name: long })), "换个名字", "vol-watch@1");
-  await d.owner.go("/orders");
-  const row = d.owner.page.getByRole("link", { name: new RegExp(long) });
-  await row.waitFor();
-  const [whole, state] = await Promise.all([
-    row.boundingBox(),
-    row.getByText("待审核", { exact: true }).boundingBox(),
-  ]);
-  expect(state!.x + state!.width).toBeLessThanOrEqual(whole!.x + whole!.width - 20);
-  await d.shot(d.owner, "phone-long-name");
 });

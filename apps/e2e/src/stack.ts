@@ -29,6 +29,11 @@ export const KEYS = {
   交易: { "API Key": "trade-key", "Secret Key": "trade-secret", Passphrase: "trade-pass" },
   只读: { "API Key": "read-key", "Secret Key": "read-secret", Passphrase: "read-pass" },
 };
+/** What OKX says each of them may do. */
+export const KEYS_AS_THEY_ARE = {
+  "trade-key": { perm: "read_only,trade", ip: "10.0.0.1", label: "phone" },
+  "read-key": { perm: "read_only", ip: "", label: "engine" },
+};
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));

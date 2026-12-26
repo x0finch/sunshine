@@ -10,23 +10,30 @@ permissions:
   contents: read
 
 jobs:
-  which:
-    runs-on: ubuntu-latest
-    outputs:
-      files: ${{ steps.list.outputs.files }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: list
-        working-directory: apps/e2e
-        run: echo "files=$(ls test/*.test.ts | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
-
   drills:
-    needs: which
-    # Each file on a machine of its own, all at once.
+    # Each file on a machine of its own, all at once. No file may keep the rest waiting: from the
+    # start to the last one done takes two minutes at most.
     strategy:
       fail-fast: false
       matrix:
-        file: ${{ fromJSON(needs.which.outputs.files) }}
+        # All there are; a test of packages/shared holds it to that.
+        file:
+          - agents
+          - app
+          - keys
+          - looks
+          - offline
+          - orders
+          - people
+          - questions
+          - rekeyed
+          - restarts
+          - signing
+          - stops
+          - strategies
+          - unanswered
+          - undelivered
+          - versions
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,19 +41,22 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      - run: npm install --global "$(jq -r .packageManager package.json)"
-      - run: bun install --frozen-lockfile
-      - run: bunx playwright install --with-deps chromium
-        working-directory: apps/e2e
+      # The machine has all else that Chromium needs, and no Chinese letters.
+      - run: |
+          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei &
+          npm install --global "$(jq -r .packageManager package.json)"
+          bun install --frozen-lockfile
+          (cd apps/e2e && bunx playwright install --only-shell chromium)
+          wait $!
       # The engine confines package code, which takes root, as on its own machine.
       - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" bun run test "$FILE"
         working-directory: apps/e2e
         env:
-          FILE: ${{ matrix.file }}
+          FILE: test/${{ matrix.file }}.test.ts
           SHOTS: /tmp/shots
       - if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: screenshots-${{ strategy.job-index }}
+          name: screenshots-${{ matrix.file }}
           path: /tmp/shots
           if-no-files-found: ignore

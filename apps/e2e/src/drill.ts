@@ -2,7 +2,7 @@
 // much of a day's work done as the file needs.
 import { mkdirSync } from "node:fs";
 import type { Browser } from "playwright";
-import { afterAll, afterEach, beforeAll, expect } from "vite-plus/test";
+import { afterAll, afterEach, beforeAll, expect, it } from "vite-plus/test";
 import { Agent, example, launch, Person, PHONE } from "./people.ts";
 import { Stack } from "./stack.ts";
 
@@ -52,6 +52,21 @@ export class Drill {
     await this.agent.submit(eager(), "波动率低时买看涨期权");
     await this.owner.approve("call-buyer@1", "手机下单");
   }
+  /** The same, holding what it bought. */
+  async holding(): Promise<void> {
+    await this.trading();
+    await this.owner.sign(await this.next());
+    await this.owner.status("已成交");
+  }
+  /** A strategy that watches as well, and a version that waits for approval. */
+  async busy(): Promise<void> {
+    await this.trading();
+    await this.agent.submit(example("vol-watch", fast(2)), "监控 BTC 期权波动率");
+    await this.owner.approve("vol-watch@1");
+    await this.owner.sign(await this.next());
+    await this.owner.status("已成交");
+    await this.agent.submit(eager({ every: 2 }), "慢一点再看机会", "call-buyer@1");
+  }
 }
 
 /** Starts it before a file's drills and ends it after them. */
@@ -89,3 +104,28 @@ export function drill(prepare: (d: Drill) => Promise<void> = async () => {}): Dr
   });
   return d;
 }
+
+/** The last drill of a file that signs orders. */
+export const everyFillWasSigned = (d: Drill, atLeast: number): void =>
+  it("every fill has one signature of the owner behind it", async () => {
+    const orders = await d.owner.page.evaluate(async () => {
+      const list = (await (await fetch("/api/orders")).json()) as { id: string; state: string }[];
+      const filled = list.filter((o) => o.state === "filled");
+      return Promise.all(
+        filled.map(async (o) =>
+          (
+            (await (await fetch(`/api/orders/${o.id}`)).json()) as { steps: { event: string }[] }
+          ).steps.map((t) => t.event),
+        ),
+      );
+    });
+    expect(orders.length).toBeGreaterThanOrEqual(atLeast);
+    for (const events of orders) {
+      const [signed, sent] = ["SIGNED", "FILL_FOUND"].map(
+        (e) => events.filter((x) => x === e).length,
+      );
+      expect(sent).toBe(1);
+      // A second signature only after the engine had made sure the first came to nothing.
+      expect(signed).toBe(1 + events.filter((x) => x === "NOT_FOUND" || x === "REFUSED").length);
+    }
+  });
