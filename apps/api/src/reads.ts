@@ -41,6 +41,16 @@ const OPEN = "('waiting', 'recorded', 'sent', 'checking', 'resign')";
 const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'sign_order' AND (state = 'waiting'
   OR (state = 'expired' AND (SELECT state FROM engine_link) = 'offline'))`;
 
+/** How many orders and versions wait for the owner, as the console counts them (`toDo`). */
+export const toDo = async (db: D1Database): Promise<number> =>
+  (await db
+    .prepare(
+      `SELECT (SELECT count(*) FROM records INDEXED BY records_state WHERE kind = 'order'
+           AND state IN ('waiting', 'resign') AND id NOT IN (${SIGNED}))
+         + (SELECT count(*) FROM versions WHERE state = 'submitted') n`,
+    )
+    .first<number>("n"))!;
+
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;

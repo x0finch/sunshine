@@ -116,6 +116,7 @@ it("an order to sign reaches the phone at once and leads to where it is signed",
     body: "卖出 1 张\n策略的说明，平台没有核对：波动率高",
     navigate: `${ORIGIN}/orders/7?sign=true`,
     silent: false,
+    app_badge: "0",
   });
   // Telegram has it as well.
   await expect.poll(() => told).toBe(1);
@@ -127,6 +128,7 @@ it("news without a page of its own leads to the notices, and comes without a sou
   await expect.poll(() => got.length).toBe(1);
   expect(p.read(got[0]!)).toEqual({
     ...{ title: "引擎连上了", body: "", navigate: `${ORIGIN}/notices`, silent: true },
+    app_badge: "0",
   });
 });
 
