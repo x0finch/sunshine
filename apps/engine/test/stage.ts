@@ -235,11 +235,7 @@ export class Stage {
       rpId: RP,
       origin: ORIGIN,
       trading: true,
-      venueUrls: {
-        okx: this.okx.url,
-        "www.deribit.com": this.okx.url,
-        "api.alternative.me": this.okx.url,
-      },
+      venueUrls: { okx: this.okx.url, "example.com": this.okx.url },
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
       // Confining takes root; the test of the confinement itself always has it.
       unconfined: process.getuid!() !== 0,

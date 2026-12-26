@@ -106,7 +106,7 @@ apps/console/    the console: TanStack Start built to static files, no server fu
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      six strategies an agent could have written
+  packages/      four strategies an agent could have written
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:

@@ -153,11 +153,7 @@ export class Stack {
       RP_ID: RP,
       CONSOLE_ORIGIN: CONSOLE,
       TRADING_ENABLED: "true",
-      VENUE_URLS: JSON.stringify({
-        okx: OKX,
-        "www.deribit.com": OKX,
-        "api.alternative.me": OKX,
-      }),
+      VENUE_URLS: JSON.stringify({ okx: OKX }),
       ...env,
     });
   }

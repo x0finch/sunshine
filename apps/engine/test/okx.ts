@@ -4,7 +4,6 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buffer, text } from "node:stream/consumers";
-import { Figures } from "./figures.ts";
 import type { VenueKey } from "@sunshine/venues/request";
 
 type Row = Record<string, string>;
@@ -39,8 +38,6 @@ export class Okx {
   /** The index at 09:00 UTC: today, null for as it is now, and on every day before. */
   nine: number | null = null;
   usual = 100_000;
-  /** The other sites a strategy may read. */
-  readonly figures = new Figures(() => this.#now());
   /** How much the best price of a book takes; the one after it takes 1000. */
   depth = 1000;
   /** What each option held has gained. */
@@ -112,8 +109,6 @@ export class Okx {
       this.beats++;
       return answer({}, this.beats_fail ? 500 : 200);
     }
-    const figures = this.figures.get(path);
-    if (figures) return answer(...figures);
     if (q.method === "GET") return answer(this.#get(path, q.headers));
     if (path.startsWith("/push/")) {
       const body = (await buffer(q)).toString("base64");
