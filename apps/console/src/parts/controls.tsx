@@ -76,6 +76,7 @@ export function Pick<T extends string | number>(p: {
         />
       ))}
       <GlassSelect
+        tempo="quick"
         label={p.label}
         placeholder="选择"
         value={p.value === null ? null : String(p.value)}
