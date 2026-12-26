@@ -5,76 +5,332 @@
       "type": "Stack",
       "children": ["funds", "halted", "position", "decision", "now", "settings"]
     },
-    "funds": { "type": "Funds", "props": { "metric": "funds", "coin": "BTC" } },
+    "funds": {
+      "type": "Funds",
+      "props": {
+        "metric": "funds",
+        "coin": "BTC"
+      }
+    },
     "halted": {
       "type": "Section",
-      "props": { "title": "停手" },
+      "props": {
+        "title": "停手"
+      },
       "children": ["halt", "clear"],
-      "visible": { "$state": "/report/halted", "eq": "yes" }
+      "visible": {
+        "$state": "/report/halted",
+        "eq": "yes"
+      }
     },
-    "halt": { "type": "Alert", "props": { "text": { "$state": "/report/halt" } } },
-    "clear": { "type": "Button", "props": { "command": "clear_halt" } },
+    "halt": {
+      "type": "Alert",
+      "props": {
+        "text": {
+          "$state": "/report/halt"
+        }
+      }
+    },
+    "clear": {
+      "type": "Button",
+      "props": {
+        "command": "clear_halt"
+      }
+    },
     "position": {
       "type": "Section",
-      "props": { "title": "持仓" },
-      "children": ["held", "closing", "close"]
+      "props": {
+        "title": "持仓"
+      },
+      "children": ["sold", "held", "payoff", "closing", "close"]
+    },
+    "sold": {
+      "type": "Table",
+      "props": {
+        "columns": ["合约", "张数", "卖出均价", "标记价", "剩余", "浮动盈亏"],
+        "rows": {
+          "$state": "/report/position"
+        },
+        "tone": "sign"
+      },
+      "visible": {
+        "$state": "/report/sold",
+        "eq": "yes"
+      }
     },
     "held": {
       "type": "Table",
       "props": {
         "columns": ["合约", "张数", "开仓均价", "标记价", "剩余", "浮动盈亏"],
-        "rows": { "$state": "/report/position" },
+        "rows": {
+          "$state": "/report/position"
+        },
         "tone": "sign"
+      },
+      "visible": {
+        "$state": "/report/sold",
+        "neq": "yes"
+      }
+    },
+    "payoff": {
+      "type": "Chart",
+      "visible": {
+        "$state": "/report/payoff"
+      },
+      "props": {
+        "title": "到期盈亏",
+        "height": 340,
+        "option": {
+          "xAxis": {
+            "type": "value",
+            "min": {
+              "$state": "/report/payoff/least"
+            },
+            "max": {
+              "$state": "/report/payoff/most"
+            },
+            "axisLabel": {
+              "customValues": {
+                "$state": "/report/payoff/ticks"
+              }
+            }
+          },
+          "yAxis": {
+            "type": "time",
+            "min": {
+              "$state": "/report/payoff/low"
+            },
+            "max": {
+              "$state": "/report/payoff/high"
+            },
+            "axisLabel": {
+              "show": false
+            }
+          },
+          "tooltip": {
+            "formatter": "{b}",
+            "axisPointer": {
+              "axis": "y",
+              "lineStyle": {
+                "color": "title",
+                "type": "solid"
+              }
+            }
+          },
+          "series": [
+            {
+              "type": "line",
+              "showSymbol": false,
+              "data": {
+                "$state": "/report/payoff/gain"
+              },
+              "lineStyle": {
+                "color": "gain",
+                "width": 2.5
+              },
+              "itemStyle": {
+                "color": "gain"
+              },
+              "areaStyle": {
+                "color": "gain",
+                "opacity": 0.2,
+                "origin": 0
+              },
+              "markLine": {
+                "silent": true,
+                "symbol": "none",
+                "lineStyle": {
+                  "color": "faint",
+                  "type": "dashed"
+                },
+                "label": {
+                  "formatter": "{b}",
+                  "color": "foreground",
+                  "fontSize": 13
+                },
+                "data": {
+                  "$state": "/report/payoff/marks"
+                }
+              }
+            },
+            {
+              "type": "line",
+              "showSymbol": false,
+              "data": {
+                "$state": "/report/payoff/loss"
+              },
+              "lineStyle": {
+                "color": "loss",
+                "width": 2.5
+              },
+              "itemStyle": {
+                "color": "loss"
+              },
+              "areaStyle": {
+                "color": "loss",
+                "opacity": 0.2,
+                "origin": 0
+              }
+            },
+            {
+              "type": "scatter",
+              "silent": true,
+              "symbolSize": 12,
+              "z": 5,
+              "tooltip": {
+                "show": false
+              },
+              "itemStyle": {
+                "color": "title",
+                "opacity": 1,
+                "borderColor": "background",
+                "borderWidth": 2
+              },
+              "data": {
+                "$state": "/report/payoff/now"
+              }
+            }
+          ]
+        }
       }
     },
     "closing": {
       "type": "Status",
-      "props": { "label": "等待平仓", "value": { "$state": "/report/closing" } },
-      "visible": { "$state": "/report/planned", "eq": "yes" }
+      "props": {
+        "label": "等待平仓",
+        "value": {
+          "$state": "/report/closing"
+        }
+      },
+      "visible": {
+        "$state": "/report/planned",
+        "eq": "yes"
+      }
     },
     "close": {
       "type": "Row",
-      "props": { "justify": "end" },
+      "props": {
+        "justify": "end"
+      },
       "children": ["buy_back"],
-      "visible": { "$state": "/own", "eq": "holding" }
+      "visible": {
+        "$state": "/own",
+        "eq": "holding"
+      }
     },
-    "buy_back": { "type": "Button", "props": { "command": "close_now" } },
+    "buy_back": {
+      "type": "Button",
+      "props": {
+        "command": "close_now"
+      }
+    },
     "now": {
       "type": "Section",
-      "props": { "title": "行情" },
+      "props": {
+        "title": "行情"
+      },
       "children": ["figures"]
     },
-    "figures": { "type": "Row", "children": ["spot", "average", "distance"] },
+    "figures": {
+      "type": "Row",
+      "children": ["spot", "average", "distance"]
+    },
     "spot": {
       "type": "Metric",
-      "props": { "label": "BTC 价格", "value": { "$state": "/report/price" } }
+      "props": {
+        "label": "BTC 价格",
+        "value": {
+          "$state": "/report/price"
+        }
+      }
     },
     "average": {
       "type": "Metric",
-      "props": { "label": "30 天均线", "value": { "$state": "/report/average" } }
+      "props": {
+        "label": "30 天均线",
+        "value": {
+          "$state": "/report/average"
+        }
+      }
     },
     "distance": {
       "type": "Metric",
-      "props": { "label": "离行权价", "value": { "$state": "/report/distance" } }
+      "props": {
+        "label": "离行权价",
+        "value": {
+          "$state": "/report/distance"
+        }
+      }
     },
     "decision": {
       "type": "Section",
-      "props": { "title": "最近决策" },
+      "props": {
+        "title": "最近决策"
+      },
       "children": ["decided"]
     },
-    "decided": { "type": "Text", "props": { "text": { "$state": "/report/decision" } } },
+    "decided": {
+      "type": "Text",
+      "props": {
+        "text": {
+          "$state": "/report/decision"
+        }
+      }
+    },
     "settings": {
       "type": "Section",
-      "props": { "title": "参数" },
+      "props": {
+        "title": "参数"
+      },
       "children": ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"]
     },
-    "p1": { "type": "Setting", "props": { "param": "leverage" } },
-    "p2": { "type": "Setting", "props": { "param": "target_days" } },
-    "p3": { "type": "Setting", "props": { "param": "min_days" } },
-    "p4": { "type": "Setting", "props": { "param": "max_days" } },
-    "p5": { "type": "Setting", "props": { "param": "max_spread" } },
-    "p6": { "type": "Setting", "props": { "param": "emergency_loss" } },
-    "p7": { "type": "Setting", "props": { "param": "max_daily_loss" } },
-    "p8": { "type": "Setting", "props": { "param": "window" } }
+    "p1": {
+      "type": "Setting",
+      "props": {
+        "param": "leverage"
+      }
+    },
+    "p2": {
+      "type": "Setting",
+      "props": {
+        "param": "target_days"
+      }
+    },
+    "p3": {
+      "type": "Setting",
+      "props": {
+        "param": "min_days"
+      }
+    },
+    "p4": {
+      "type": "Setting",
+      "props": {
+        "param": "max_days"
+      }
+    },
+    "p5": {
+      "type": "Setting",
+      "props": {
+        "param": "max_spread"
+      }
+    },
+    "p6": {
+      "type": "Setting",
+      "props": {
+        "param": "emergency_loss"
+      }
+    },
+    "p7": {
+      "type": "Setting",
+      "props": {
+        "param": "max_daily_loss"
+      }
+    },
+    "p8": {
+      "type": "Setting",
+      "props": {
+        "param": "window"
+      }
+    }
   }
 }
