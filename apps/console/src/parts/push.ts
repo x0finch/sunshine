@@ -11,6 +11,8 @@ declare global {
     pushManager?: PushManager;
   }
 }
+/** On an iPhone only from the home screen, on a Mac in Safari, and in no other browser yet. */
+export const takesPush = (): boolean => !!window.pushManager;
 const mine = async (): Promise<PushSubscription | null> =>
   (await window.pushManager?.getSubscription()) ?? null;
 
@@ -57,10 +59,7 @@ export function usePush(owner: boolean) {
   const known = phones !== undefined && !here.isPending;
   const set = async (on: boolean) => {
     const manager = window.pushManager;
-    if (!manager)
-      return void toast.error("这里收不了推送", {
-        description: "iPhone 要从主屏幕打开 Sunshine，iOS 18.4 以上；Mac 要用 Safari 18.5 以上",
-      });
+    if (!manager) return;
     setBusy(true);
     try {
       // Asked first: a phone asks only right after a press.
