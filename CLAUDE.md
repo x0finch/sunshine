@@ -177,8 +177,9 @@ bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root;
                                                those a change touches
 ```
 
-Front end: shadcn/ui's `base-vega` components on Base UI, floating controls of glass
-(`apps/console/src/glass`) and what slides under a finger (`apps/console/src/liquid`), in the manner of Linear's phone app. The look comes
+Front end: the controls are Liquid Glass, from the library liquid-glass, copied as it is into
+`apps/console/src/glass`: use what it has before anything else and never write a control it has. What it
+lacks is shadcn/ui's `base-vega` on Base UI. The look comes
 from theme variables only; page code holds no colour value. Compare every page side by side, in
 screenshots, with its reference, list the differences and fix them before calling it done. The
 rules are in `apps/console/DESIGN.md`.

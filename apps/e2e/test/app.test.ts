@@ -94,24 +94,25 @@ it("a second tap on the round button stops nothing, and stopping asks first", as
   await page.getByRole("dialog").waitFor({ state: "hidden" });
 });
 
-it("every menu lies over the button it grew out of", async () => {
+it("a menu lies over the button it grew out of, and a list of values hangs from what it sets", async () => {
   const page = d.owner.page;
-  for (const [path, name] of [
-    ["/settings", /^外观：/],
-    ["/people", "添加"],
+  for (const [path, role, name] of [
+    ["/settings", "combobox", "外观"],
+    ["/people", "button", "添加"],
   ] as const) {
     await d.owner.go(path);
-    const button = page.getByRole("button", { name, exact: true });
+    const button = page.getByRole(role, { name, exact: true });
     // Not the dim one that keeps its place while the page reads.
     await button.click({ trial: true });
     const at = (await button.boundingBox())!;
     await button.click();
-    const menu = page.getByRole("menu");
+    const menu = page.getByRole(role === "combobox" ? "listbox" : "menu");
     await menu.waitFor();
     await page.waitForTimeout(800);
     const over = (await menu.boundingBox())!;
     const middle = at.y + at.height / 2;
-    expect(over.y).toBeLessThan(middle);
+    expect(over.y < middle).toBe(role === "button");
+    expect(over.y > at.y + at.height).toBe(role === "combobox");
     expect(over.y + over.height).toBeGreaterThan(middle);
     await d.shot(d.owner, `phone-menu${path.replace("/", "-")}`);
     await page.keyboard.press("Escape");
@@ -122,7 +123,7 @@ it("every menu lies over the button it grew out of", async () => {
 it("a finger that slid off the bar goes nowhere, and one that stayed goes there", async () => {
   const page = d.owner.page;
   await d.owner.go("/");
-  const to = page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "通知" });
+  const to = page.getByRole("navigation", { name: "主导航" }).getByRole("tab", { name: "通知" });
   await to.waitFor();
   const box = (await to.boundingBox())!;
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -171,7 +172,7 @@ it("what is read late moves nothing that is there already", async () => {
   const below = page.getByText(/^和 v1 的差异$/);
   const at = (await below.boundingBox())!.y;
   come();
-  await page.getByRole("button", { name: /^交易密钥：/ }).waitFor();
+  await d.owner.picked("交易密钥").waitFor();
   expect((await below.boundingBox())!.y).toBe(at);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

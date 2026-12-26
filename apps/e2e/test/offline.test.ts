@@ -10,7 +10,7 @@ it("with the engine gone nothing can be signed, and a command says what will bec
   await d.owner.sees("签名并发送");
   await d.s.kill("engine");
   await d.owner.status("引擎离线，恢复后才能签名", 60);
-  const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
+  const sign = d.owner.slider();
   expect(await sign.isDisabled()).toBe(true);
   await d.owner.go("/strategies/call-buyer");
   await d.owner.menu("暂停开仓");

@@ -1,11 +1,11 @@
-import { Input } from "@sunshine/kit/input";
-import { cn } from "@sunshine/kit/utils";
+import { Input } from "@/parts/controls";
+import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Bot, Eye, KeyRound, Plus, User } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { queries, useOwner } from "@/api";
 import { GlassMenu, GlassMenuContent, GlassMenuTrigger } from "@/glass/glass-menu";
 import { useAsk } from "@/parts/confirm";
@@ -23,7 +23,6 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { floats, Glass } from "@/parts/glass";
 import { Do, Sheet } from "@/parts/sheet";
 
 export const Route = createFileRoute("/people")({ component: People });
@@ -45,16 +44,9 @@ function People() {
       <Loading title="用户" back="/settings">
         {/* There before the users are, so that the bar beside it keeps its width. */}
         <Beside>
-          <button
-            type="button"
-            aria-label="添加"
-            data-glass-host=""
-            disabled
-            className={cn(beside, floats, "text-dim!")}
-          >
-            <Glass />
+          <GlassButton aria-label="添加" disabled className={beside}>
             <Plus />
-          </button>
+          </GlassButton>
         </Beside>
       </Loading>
     );
@@ -133,7 +125,7 @@ function People() {
       {data.viewers.map((v) => line("remove_viewer", v))}
       <Beside>
         <GlassMenu>
-          <GlassMenuTrigger aria-label="添加" className={cn(beside, floats)}>
+          <GlassMenuTrigger aria-label="添加" className={beside}>
             <Plus />
           </GlassMenuTrigger>
           <GlassMenuContent align="end" side="top" sideOffset={-60} className="rounded-3xl! p-2!">

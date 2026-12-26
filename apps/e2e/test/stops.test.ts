@@ -16,7 +16,7 @@ it("stopped, nothing is sent; stopping needs no passkey and going on does", asyn
   await d.owner.sees("暂停中策略");
   await d.owner.go(`/orders/${id}?sign=true`);
   await d.owner.status("解除后才能签名");
-  expect(await d.owner.page.getByRole("button", { name: "签名并发送" }).isDisabled()).toBe(true);
+  expect(await d.owner.slider().isDisabled()).toBe(true);
   expect((await d.s.okx()).sent).toBe(sent);
   // What says so is the way back.
   await d.owner.go("/orders");

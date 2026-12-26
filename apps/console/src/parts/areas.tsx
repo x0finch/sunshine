@@ -1,3 +1,4 @@
+import { GlassTabs } from "@/glass/glass-tabs";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import { amount, daily, dayOf, decimals, hourly, hoursOf, together } from "@sunshine/shared/funds";
 import { cn } from "@sunshine/kit/utils";
@@ -189,24 +190,17 @@ function Areas(p: {
         </>
       )}
       {p.setSpan && (
-        <div role="group" aria-label="时间范围" className="absolute right-3 bottom-1.5 flex">
-          {SPANS.map((n) => (
-            <button
-              key={n}
-              type="button"
-              aria-pressed={n === p.span}
-              onClick={() => {
-                rest();
-                p.setSpan!(n);
-              }}
-              className="group/span flex h-9 items-end pl-0.5 outline-none"
-            >
-              <span className="rounded-full px-2 text-[0.6875rem] leading-5 text-foreground/65 tabular-nums group-focus-visible/span:ring-2 group-focus-visible/span:ring-ring group-active/span:bg-background/60 group-aria-pressed/span:bg-background/60 group-aria-pressed/span:text-foreground">
-                {n} 天
-              </span>
-            </button>
-          ))}
-        </div>
+        <GlassTabs
+          aria-label="时间范围"
+          size="sm"
+          value={String(p.span)}
+          onValueChange={(v) => {
+            rest();
+            p.setSpan!(Number(v));
+          }}
+          options={SPANS.map((n) => ({ value: String(n), label: `${n} 天` }))}
+          className="absolute! right-4 bottom-2"
+        />
       )}
     </div>
   );

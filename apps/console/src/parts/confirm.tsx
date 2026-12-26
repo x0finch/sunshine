@@ -12,9 +12,18 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { queries, send, sign, useMe, type Wish } from "@/api";
-import { Do, Sheet, Why } from "./sheet";
+import { Fingerprint } from "lucide-react";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "@/glass/glass-dialog";
+import { Button } from "./controls";
+import { useSheet, Why } from "./sheet";
 
 export interface Ask {
   title: string;
@@ -128,56 +137,78 @@ export function Confirms({ children }: { children: ReactNode }) {
   });
 
   const offline = useQuery(queries.board).data?.link.state === "offline";
-  const passkey = ask !== null && needsPasskey(ask.wish.kind);
+  // Going away it still says what it said.
+  const [said, say] = useState<Ask | null>(null);
+  if (ask && said !== ask) say(ask);
+  const it = ask ?? said;
+  const passkey = it !== null && needsPasskey(it.wish.kind);
+  const sheet = useSheet({
+    asked: ask !== null,
+    may_close: true,
+    tell_page: () => (state === "undelivered" ? setAsk(null) : close()),
+  });
   return (
     <Context value={open}>
       {children}
-      <Sheet
-        open={ask !== null}
-        onClose={() => (state === "undelivered" ? setAsk(null) : close())}
-        title={ask?.title ?? ""}
-        foot={
-          ask && (
+      <GlassDialog
+        open={sheet.open}
+        onOpenChange={(o) => !o && sheet.putAway()}
+        onOpenChangeComplete={(o) => !o && sheet.down()}
+      >
+        <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!">
+          <GlassDialogTitle>{it?.title ?? ""}</GlassDialogTitle>
+          {it?.change && (
+            <GlassDialogDescription className="tabular-nums">
+              {it.change[0]} → {it.change[1]}
+            </GlassDialogDescription>
+          )}
+          {it && (
             <>
               {why && <Why>{why}</Why>}
-              {offline && toEngine(ask.wish.kind) && state !== "undelivered" && (
+              {offline && toEngine(it.wish.kind) && state !== "undelivered" && (
                 <p role="status" className="px-4 pb-1 text-center text-sm text-warning">
-                  {ask.wish.kind === "stop"
+                  {it.wish.kind === "stop"
                     ? "引擎离线。它一恢复就会停住"
                     : `引擎离线。${REQUEST_SECONDS / 60} 分钟内恢复就生效，否则作废`}
                 </p>
               )}
-              {state === "undelivered" ? (
-                <Do onClick={() => setAsk(null)}>知道了</Do>
-              ) : (
-                <>
-                  <Do
-                    signs={passkey}
-                    danger={ask.danger}
-                    disabled={state !== "asking"}
-                    onClick={() => void go(ask)}
-                  >
-                    {state === "asking"
-                      ? ask.button
-                      : passkey || state === "sending"
-                        ? label("confirm_dialog", state)
-                        : ask.button}
-                  </Do>
-                  <Do second disabled={state === "signing"} onClick={close}>
-                    {state === "sending" ? "不等了" : "取消"}
-                  </Do>
-                </>
-              )}
+              <GlassDialogFooter>
+                {state === "undelivered" ? (
+                  <Button onClick={() => setAsk(null)} size="lg" className="flex-1">
+                    知道了
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="secondary"
+                      size="lg"
+                      className="flex-1"
+                      disabled={state === "signing"}
+                      onClick={close}
+                    >
+                      {state === "sending" ? "不等了" : "取消"}
+                    </Button>
+                    <Button
+                      variant={it.danger ? "destructive" : "default"}
+                      size="lg"
+                      className="flex-1"
+                      {...(passkey && { icon: <Fingerprint />, iconPosition: "start" })}
+                      disabled={state !== "asking"}
+                      onClick={() => void go(it)}
+                    >
+                      {state === "asking"
+                        ? it.button
+                        : passkey || state === "sending"
+                          ? label("confirm_dialog", state)
+                          : it.button}
+                    </Button>
+                  </>
+                )}
+              </GlassDialogFooter>
             </>
-          )
-        }
-      >
-        {ask?.change && (
-          <p className="text-xl font-medium text-title tabular-nums">
-            <span className="text-dim">{ask.change[0]} →</span> {ask.change[1]}
-          </p>
-        )}
-      </Sheet>
+          )}
+        </GlassDialogContent>
+      </GlassDialog>
     </Context>
   );
 }

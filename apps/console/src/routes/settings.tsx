@@ -1,12 +1,14 @@
 import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
-import { Switch } from "@sunshine/kit/switch";
+import { Switch } from "@/glass/controls/Switch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { BellRing, ChevronRight, Info, KeyRound, LogOut, Palette, Users } from "lucide-react";
 import { useState } from "react";
 import { post, queries, useOwner } from "@/api";
 import { About } from "@/parts/about";
-import { Emblem, Item, Page, Pick, Row } from "@/parts/frame";
+import { Pick } from "@/parts/controls";
+import { Emblem, Item, Page, Row } from "@/parts/frame";
+import { useColour } from "@/parts/glass";
 import { takesPush, turnOff, usePush } from "@/parts/push";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
@@ -24,6 +26,7 @@ function Settings() {
   const [about, setAbout] = useState(false);
   const [look, setLook] = useState<Look>(savedLook);
   const push = usePush(owner);
+  const colour = useColour("primary");
   const leave = async () => {
     // Offline or not, one gets out.
     if (owner) await turnOff().catch(() => {});
@@ -92,12 +95,16 @@ function Settings() {
               }
               right={
                 push.on !== undefined && (
-                  <Switch
-                    aria-label="推送到这台设备"
-                    checked={push.on}
-                    disabled={push.busy}
-                    onCheckedChange={(on) => void push.set(on)}
-                  />
+                  // The row has its name already: the switch's own is for who cannot see it.
+                  <span className="[&_label]:sr-only">
+                    <Switch
+                      label="推送到这台设备"
+                      color={colour}
+                      checked={push.on}
+                      disabled={push.busy}
+                      onChange={(on) => void push.set(on)}
+                    />
+                  </span>
                 )
               }
             />

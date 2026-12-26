@@ -1,4 +1,5 @@
-import { Button } from "@sunshine/kit/button";
+import { GlassButton } from "@/glass/glass-button";
+import { Button } from "@/parts/controls";
 import { Drawer } from "@sunshine/kit/drawer";
 import { cn } from "@sunshine/kit/utils";
 import { CircleAlert, Fingerprint, X, type LucideIcon } from "lucide-react";
@@ -111,25 +112,22 @@ interface Sheet {
   /** What to do, under the words that scroll. */
   foot?: ReactNode;
 }
-/** The one way a page asks something or shows more of it: glass that rises from the lower edge, and
- * goes back when pulled down. */
-export function Sheet(p: Sheet) {
-  const leaving = useContext(Leaving);
-  const asked = p.open && !leaving;
-  // Going down it still says what it said.
-  const [said, say] = useState(p);
-  if (asked && said !== p) say(p);
-  const it = asked ? p : said;
+/** Whether something over the page is open: going back closes it and leaves the page. */
+export function useSheet(p: {
+  asked: boolean;
+  may_close: boolean;
+  tell_page: () => void;
+  let_go?: () => void;
+}) {
   const { history } = useRouter();
   const [sheet] = useState(() => new Running("sheet"));
-  const state = useStateOf(sheet);
-  const may_close = !!it.onClose;
-  useLayoutEffect(() => sheet.does({ tell_page: () => it.onClose!(), let_go: () => leaving?.() }));
+  const { asked, may_close } = p;
+  useLayoutEffect(() => sheet.does({ tell_page: p.tell_page, let_go: () => p.let_go?.() }));
   useLayoutEffect(() => {
     if (asked) sheet.send("ASKED");
     else if (sheet.state === "open") sheet.send("DROPPED");
   }, [sheet, asked]);
-  const open = state === "open";
+  const open = useStateOf(sheet) === "open";
   useEffect(() => {
     if (!open) return;
     return history.block({
@@ -141,18 +139,44 @@ export function Sheet(p: Sheet) {
       },
     });
   }, [history, open, sheet, may_close]);
+  return {
+    open,
+    putAway: () => sheet.send("PUT_AWAY", { may_close }),
+    down: () => sheet.send("DOWN"),
+  };
+}
+/** The one way a page shows more of it, or takes something down: glass that rises from the lower edge, and
+ * goes back when pulled down. */
+export function Sheet(p: Sheet) {
+  const leaving = useContext(Leaving);
+  const asked = p.open && !leaving;
+  // Going down it still says what it said.
+  const [said, say] = useState(p);
+  if (asked && said !== p) say(p);
+  const it = asked ? p : said;
+  const { open, putAway, down } = useSheet({
+    asked,
+    may_close: !!it.onClose,
+    tell_page: () => it.onClose!(),
+    let_go: () => leaving?.(),
+  });
   useKeyboard(open);
   return (
     <Drawer.Root
       open={open}
-      onOpenChange={(o) => !o && sheet.send("PUT_AWAY", { may_close })}
-      onOpenChangeComplete={(o) => !o && sheet.send("DOWN")}
+      onOpenChange={(o) => !o && putAway()}
+      onOpenChangeComplete={(o) => {
+        if (!o) return down();
+        // On its way up its buttons took what they passed for what is under them. The glass looks
+        // again when the window changes.
+        dispatchEvent(new Event("resize"));
+      }}
       disablePointerDismissal={!it.onClose}
     >
       <Drawer.Portal>
         <Drawer.Backdrop className="sheet-dim" />
         <Drawer.Viewport>
-          <Drawer.Popup data-glass-host="" className={cn("sheet", floats)}>
+          <Drawer.Popup data-glass-host="" className={cn("sheet", floats, "outline-none! ring-0!")}>
             <Pane />
             <div ref={flows} className="relative flex min-h-0 grow flex-col">
               {it.onClose && (
@@ -172,10 +196,10 @@ export function Sheet(p: Sheet) {
               >
                 {it.close && (
                   <Drawer.Close
+                    render={<GlassButton className="size-11! px-0! [&_svg]:size-5!" />}
                     aria-label="关闭"
-                    className="flex size-11 shrink-0 items-center justify-center rounded-full bg-secondary text-title outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70"
                   >
-                    <X className="size-5" />
+                    <X />
                   </Drawer.Close>
                 )}
                 <Drawer.Title className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
@@ -206,17 +230,13 @@ export const Aside = (p: {
   danger?: boolean;
   onClick: () => void;
 }) => (
-  <button
-    type="button"
+  <GlassButton
     aria-label={p.label}
     onClick={p.onClick}
-    className={cn(
-      "-mt-2 flex size-10 shrink-0 items-center justify-center rounded-full bg-secondary outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70",
-      p.danger ? "text-loss" : "text-title",
-    )}
+    className={cn("-mt-2 size-10! px-0!", p.danger && "text-loss!")}
   >
     <p.icon className="size-[1.125rem]" />
-  </button>
+  </GlassButton>
 );
 
 /** A button at the foot of a sheet. The fingerprint stands on what the passkey signs. */
@@ -238,9 +258,10 @@ export function Do(p: {
       variant={p.second ? "secondary" : p.danger ? "destructive" : "default"}
       disabled={p.disabled}
       onClick={p.onClick}
-      className={p.tall ? "h-16! text-[1.0625rem]!" : "h-13! text-base!"}
+      size="lg"
+      {...(p.signs && { icon: <Fingerprint />, iconPosition: "start" })}
+      className={p.tall ? "h-14! w-full" : "w-full"}
     >
-      {p.signs && <Fingerprint className="size-[1.1875rem]!" />}
       {p.children}
     </Button>
   );
