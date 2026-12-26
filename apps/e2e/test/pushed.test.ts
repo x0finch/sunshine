@@ -72,7 +72,7 @@ it("an order to sign is pushed to the phone, and pressing it leads to the signat
   expect(one.body).toContain("平台没有核对");
   expect(one.navigate).toMatch(new RegExp(`^${CONSOLE}/orders/\\d+\\?sign=true$`));
   await page.goto(one.navigate);
-  await page.getByRole("button", { name: "签名并发送" }).waitFor();
+  await d.owner.slider().waitFor();
 });
 
 it("turned off, or signed out, the phone gets nothing more", async () => {

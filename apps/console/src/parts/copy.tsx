@@ -1,7 +1,7 @@
-import { Button } from "@sunshine/kit/button";
+import { Button } from "@/parts/controls";
 import { cn } from "@sunshine/kit/utils";
 import { Copy } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 
 const copy = (text: string) =>
   navigator.clipboard.writeText(text).then(
@@ -19,8 +19,8 @@ export function Secret({ name, value, long }: { name: string; value: string; lon
         {value}
       </code>
       <Button
-        variant="ghost"
-        size="icon"
+        variant="secondary"
+        round
         disabled={!value}
         aria-label={`复制${name}`}
         onClick={() => void copy(value)}

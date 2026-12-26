@@ -7,7 +7,7 @@ it("signed as the engine died, it is not offered to be signed again until the en
   const id = await d.next();
   const { sent } = await d.s.okx();
   await d.owner.toSign(id);
-  const sign = d.owner.page.getByRole("button", { name: "签名并发送" });
+  const sign = d.owner.slider();
   await expect.poll(() => sign.isEnabled()).toBe(true);
   await d.s.kill("engine");
   const signed = Date.now();

@@ -1,4 +1,4 @@
-import { Button } from "@sunshine/kit/button";
+import { Button } from "@/parts/controls";
 import {
   startRegistration,
   type PublicKeyCredentialCreationOptionsJSON,

@@ -10,7 +10,7 @@ import { seal } from "@sunshine/shared/seal";
 import { isVenue, venueName, VENUES } from "@sunshine/venues/request";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
 import { open as unlock, timed, touch, whyUnsigned } from "./vault";

@@ -45,7 +45,7 @@ const NEEDS: [RegExp, string[]][] = [
   ],
   [/^apps\/console\/(public|scripts)\//, APP],
   [/^apps\/console\/src\/sign\/(add|use)-key/, KEYS],
-  [/^apps\/console\/src\/(sign\/sign-order|liquid\/slide)/, [...MACHINES, ...ORDERS, ...KEYS]],
+  [/^apps\/console\/src\/sign\/sign-order/, [...MACHINES, ...ORDERS, ...KEYS]],
 
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, [...STRATEGIES, "people"]],
   [/^apps\/api\/src\/push\.ts$/, ["pushed"]],

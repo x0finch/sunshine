@@ -1,3 +1,9 @@
+import {
+  GlassAccordion,
+  GlassAccordionContent,
+  GlassAccordionItem,
+  GlassAccordionTrigger,
+} from "@/glass/glass-accordion";
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { headOf, isVenue, priceOf, summaryOf, venueName, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
@@ -11,17 +17,26 @@ import {
 } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, ChevronRight, LoaderCircle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
-import { LiquidSlide } from "@/liquid/slide";
+import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { seal } from "@sunshine/shared/seal";
 import { open as unlock, touch, whyUnsigned } from "./vault";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
+
+/** The slide is at its end before the finger has left it, and a browser asks for a passkey only once
+ * it has: https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event */
+const lifted = () =>
+  new Promise<void>((done) => {
+    const go = new AbortController();
+    const end = () => (go.abort(), done());
+    for (const e of ["pointerup", "pointercancel"])
+      addEventListener(e, end, { capture: true, signal: go.signal });
+  });
 
 /** How long it says that the order was handed over, before it closes. */
 const SAID = 1000;
@@ -71,6 +86,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   }, [whole]);
   /** A button instead of the slide, for who tapped it. */
   const [tapped, setTapped] = useState(false);
+  /** The finger on the slide, where it came down, and when it leaves. */
+  const pressed = useRef<{ x: number; until: Promise<void> } | null>(null);
   const now = useRef(state);
   const [, tick] = useState(0);
 
@@ -194,7 +211,6 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const body =
     o && summary ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
   const unread = o !== undefined && summary === null;
-  const gone = ["signing", "submitting", "done"].includes(state);
   const may = state === "ready" && blocked === "" && !unread;
   const doing = {
     signing: "等你验证",
@@ -233,27 +249,35 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               {doing ?? "签名并发送"}
             </Do>
           ) : (
-            <LiquidSlide
-              label={doing ?? "签名并发送"}
-              icon={
-                state === "done" ? (
-                  <Check />
-                ) : gone ? (
-                  <LoaderCircle className="animate-spin" />
-                ) : (
-                  <ArrowRight />
-                )
-              }
-              gone={gone}
-              disabled={!may}
-              onEnd={() => {
-                void sign();
-                return now.current === "signing";
+            <div
+              // Slid over, it is never the start of pulling down the sheet.
+              data-base-ui-swipe-ignore=""
+              onPointerDownCapture={(e) => {
+                pressed.current = { x: e.clientX, until: lifted() };
               }}
-              onTap={() => setTapped(true)}
+              onClick={(e) => {
+                const moved = Math.abs(e.clientX - (pressed.current?.x ?? -99));
+                if (may && moved < 4) setTapped(true);
+              }}
             >
-              {doing ?? "滑动签名并发送"}
-            </LiquidSlide>
+              <GlassSlideToConfirm
+                key={state === "loading" ? "loading" : "slide"}
+                size="lg"
+                disabled={!may}
+                pendingLabel={doing ?? ""}
+                successLabel="已提交"
+                fillClassName="bg-primary text-primary-foreground"
+                className="w-full"
+                onConfirm={async () => {
+                  await pressed.current?.until;
+                  await sign();
+                  // The thumb goes back, to be slid again.
+                  if (now.current !== "done") throw new Error("not handed over");
+                }}
+              >
+                {state === "loading" ? "正在读取" : "滑动签名并发送"}
+              </GlassSlideToConfirm>
+            </div>
           )}
         </>
       }
@@ -300,35 +324,33 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
           </dl>
           <Head>{UNCHECKED}</Head>
           <p className="px-4 leading-6 wrap-anywhere">{o.why}</p>
-          <button
-            type="button"
-            aria-expanded={whole || unread}
-            onClick={() => setWhole(!whole)}
-            className={`mt-5 w-full outline-none focus-visible:ring-2 focus-visible:ring-ring active:opacity-70 ${PANEL} ${LINE}`}
+          <GlassAccordion
+            className="mt-5"
+            variant="tiles"
+            value={whole || unread ? ["request"] : []}
+            onValueChange={(v: string[]) => setWhole(v.length > 0)}
           >
-            真正签名的内容
-            <ChevronRight
-              className={`size-4 text-muted-foreground ${whole || unread ? "rotate-90" : ""}`}
-            />
-          </button>
-          {(whole || unread) && (
-            <div
-              ref={request}
-              className={`mt-2 scroll-mb-3 px-4 py-3 font-mono text-xs leading-[1.375rem] ${PANEL}`}
-            >
-              <div className="break-all">
-                <span className="text-muted-foreground">{o.shown.request.method}</span>{" "}
-                {o.shown.request.url}
-              </div>
-              {unread && <div className="break-all">{o.shown.request.body}</div>}
-              {body.map(([k, v]) => (
-                <div key={k} className="flex gap-4">
-                  <span className="w-16 shrink-0 text-muted-foreground">{k}</span>
-                  <span className="break-all">{typeof v === "string" ? v : JSON.stringify(v)}</span>
+            <GlassAccordionItem value="request">
+              <GlassAccordionTrigger>真正签名的内容</GlassAccordionTrigger>
+              <GlassAccordionContent>
+                <div ref={request} className="font-mono text-xs leading-[1.375rem]">
+                  <div className="break-all">
+                    <span className="text-muted-foreground">{o.shown.request.method}</span>{" "}
+                    {o.shown.request.url}
+                  </div>
+                  {unread && <div className="break-all">{o.shown.request.body}</div>}
+                  {body.map(([k, v]) => (
+                    <div key={k} className="flex gap-4">
+                      <span className="w-16 shrink-0 text-muted-foreground">{k}</span>
+                      <span className="break-all">
+                        {typeof v === "string" ? v : JSON.stringify(v)}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          )}
+              </GlassAccordionContent>
+            </GlassAccordionItem>
+          </GlassAccordion>
         </>
       )}
     </Sheet>

@@ -1,7 +1,8 @@
 // A strategy's own page: its ui.json, drawn from the platform's components. The page can name a
 // command it declared and nothing more; the platform asks the owner before anything happens.
-import { Button } from "@sunshine/kit/button";
-import { Slider } from "@sunshine/kit/slider";
+import { Button, Pick } from "@/parts/controls";
+import { useColour } from "@/parts/glass";
+import { RangeSlider } from "@/glass/controls/RangeSlider";
 import { cn } from "@sunshine/kit/utils";
 import {
   COMPONENTS,
@@ -20,7 +21,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { tone } from "@/words";
 import { FigureOf, FundsOf } from "./areas";
 import { axes, Chart, type Colour } from "./charts";
-import { Label, Pick, Warn } from "./frame";
+import { Label, Warn } from "./frame";
 
 type Value = string | number;
 interface Given {
@@ -52,6 +53,9 @@ const JUSTIFY = {
   between: "justify-between",
 };
 
+/** A button outside a row starts where the text does. */
+const LONE = "[&>button]:mx-5 [&>button]:my-1.5";
+
 type Shapes = typeof COMPONENTS;
 const catalog = defineCatalog(schema, {
   components: Object.fromEntries(
@@ -68,7 +72,7 @@ const catalog = defineCatalog(schema, {
 });
 const PARTS: Components<typeof catalog> = {
   Funds: () => <Having />,
-  Stack: ({ children }) => <div>{children}</div>,
+  Stack: ({ children }) => <div className={LONE}>{children}</div>,
   Row: ({ props, children }) => (
     <div
       className={cn(
@@ -80,7 +84,7 @@ const PARTS: Components<typeof catalog> = {
     </div>
   ),
   Section: ({ props, children }) => (
-    <section>
+    <section className={LONE}>
       <Label>{props.title}</Label>
       {children}
     </section>
@@ -227,6 +231,12 @@ function Setting({ name }: { name: string }) {
   const was = data.strategy!.params[name]!;
   const choices = p.options ?? steps(p);
   const [held, setHeld] = useState<number | null>(null);
+  const colour = useColour("primary");
+  /** Asked once it is let go, not on the way. */
+  const settle = () => {
+    if (held !== null && held !== was) change(name, held);
+    setHeld(null);
+  };
   const fixed = readOnly || (!choices && (p.min === undefined || p.max === undefined));
   return (
     <div className="flex min-h-[3.25rem] items-center justify-between gap-4 py-1.5 pr-4 pl-5 text-[0.9375rem]">
@@ -245,18 +255,24 @@ function Setting({ name }: { name: string }) {
         />
       ) : (
         <span className="flex w-44 items-center gap-3">
-          <Slider
-            aria-label={p.label}
-            value={[held ?? Number(was)]}
-            min={p.min}
-            max={p.max}
-            step={p.step ?? 1}
-            onValueChange={(v) => setHeld([v].flat()[0]!)}
-            onValueCommitted={(v) => {
-              setHeld(null);
-              change(name, [v].flat()[0]!);
-            }}
-          />
+          <span
+            className="min-w-0 flex-1 *:gap-0! [&_label]:sr-only"
+            onPointerUp={settle}
+            onPointerCancel={() => setHeld(null)}
+            onKeyUp={settle}
+          >
+            <RangeSlider
+              label={p.label}
+              showValue={false}
+              size="sm"
+              color={colour}
+              value={held ?? Number(was)}
+              min={p.min}
+              max={p.max}
+              step={p.step ?? 1}
+              onChange={setHeld}
+            />
+          </span>
           <span className="w-12 shrink-0 text-right text-sm tabular-nums">
             {held ?? was}
             {p.unit}

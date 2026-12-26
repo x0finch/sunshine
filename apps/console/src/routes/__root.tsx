@@ -1,6 +1,6 @@
-import { buttonVariants } from "@sunshine/kit/button";
-import { Toaster } from "@sunshine/kit/sonner";
-import { drawnLook, FIRST_LOOK, followLook, watchLook } from "@sunshine/kit/look";
+import { GlassButton } from "@/glass/glass-button";
+import { GlassToaster } from "@/glass/glass-toast";
+import { FIRST_LOOK, followLook } from "@sunshine/kit/look";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   HeadContent,
@@ -10,7 +10,7 @@ import {
   createRootRouteWithContext,
   useRouterState,
 } from "@tanstack/react-router";
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LAUNCH_SCREENS, launchFile } from "@/launch";
 import { DOORS } from "@/places";
 import { Confirms } from "@/parts/confirm";
@@ -53,9 +53,9 @@ function Lost() {
   return (
     <div className="flex flex-col items-center">
       <Empty>没有这个页面</Empty>
-      <Link to="/" className={buttonVariants({ variant: "secondary" })}>
-        回总览
-      </Link>
+      <GlassButton asChild>
+        <Link to="/">回总览</Link>
+      </GlassButton>
     </div>
   );
 }
@@ -104,22 +104,13 @@ function Root() {
           </Shell>
         </Confirms>
       )}
-      <Toasts />
+      <GlassToaster
+        aria-label="提示"
+        align="center"
+        // Beneath a page's title and its way back, which a message must not cover.
+        offset={72}
+        labels={{ less: "收起", clear: "全部清除" }}
+      />
     </>
-  );
-}
-/** Beneath a page's title and its way back, which a message must not cover. */
-const UNDER_TOP = { top: "calc(var(--top) + 3.25rem)" };
-/** Sonner has colours of its own for each look and must be told which one is drawn. */
-function Toasts() {
-  const look = useSyncExternalStore(watchLook, drawnLook);
-  return (
-    <Toaster
-      containerAriaLabel="提示"
-      position="top-center"
-      theme={look}
-      offset={UNDER_TOP}
-      mobileOffset={UNDER_TOP}
-    />
   );
 }
