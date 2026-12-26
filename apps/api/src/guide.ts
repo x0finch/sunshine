@@ -42,6 +42,7 @@ ctx offers, all of it without a promise to wait for:
   ctx.state                  the strategy's own state; ctx.move("event") follows a declared transition
   ctx.opens, ctx.orders      false while the owner paused opening; your orders not ended yet, by id
   ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${VENUES.okx.publicPaths.join(" or ")}
+                             with the venue "public": any answer in JSON to an address in urls
   ctx.report({name: value})  what the page shows under /report/name
   ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
   ctx.notify(what, more)     a Telegram message to the owner; use it sparingly; web addresses are taken out.
@@ -67,6 +68,12 @@ What a method did is stored whole when it returns, and none of it when it throws
   ["read"]           reads the account too: ${VENUES.okx.privatePaths.join(", ")}
   ["trade"]          proposes orders, and decides on public data only
   ["read", "trade"]  both
+
+"venue" in the manifest says where ctx.read goes, one for each strategy:
+  "okx"     paths of OKX, and orders
+  "public"  no exchange, no keys and no orders: only the addresses in "urls", each written whole, as
+            "https://www.deribit.com/api/v2/public/ticker"; no patterns, and no query, which goes in
+            the second argument of ctx.read. The owner sees them and approves them with the version
 Declare no more than you use: the owner sees it, and what is not declared is refused. For any that
 trades the owner also picks a read-only key, with which the platform looks orders up.
 

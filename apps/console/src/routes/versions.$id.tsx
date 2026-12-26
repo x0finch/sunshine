@@ -125,6 +125,16 @@ function Shown({ data }: { data: VersionPage }) {
                 {v.dropped.join("、")} 会变回默认值，因为现在的值超出了新范围
               </span>,
             ],
+            manifest.venue === "public" && [
+              "读取网址",
+              <span key="urls" className="break-all">
+                {manifest.urls.map((url) => (
+                  <span key={url} className="block">
+                    {url}
+                  </span>
+                ))}
+              </span>,
+            ],
             v.blocked !== "" && [
               "切换",
               <span key="blocked" className="text-warning">

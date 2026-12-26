@@ -13,7 +13,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { Venue, venuesFor, type Http, type Venues } from "./venue.ts";
+import { PublicVenue, Venue, venuesFor, type Http, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -59,6 +59,7 @@ export class Engine {
       this.notices,
       this.keys,
       venues,
+      new PublicVenue(config, http, this.#tasks.signal),
     );
     this.desk = new Desk(
       store,

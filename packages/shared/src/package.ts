@@ -10,6 +10,20 @@ const key = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 const text = z.string().min(1).max(200);
 const scalar = z.union([z.number(), z.string().max(80)]);
 
+/** A whole public address as one is written down: no query, no pattern, and nothing that could lead
+ * into the engine's own network, such as an IP or a name without a public ending. */
+const address = z
+  .string()
+  .max(200)
+  .regex(
+    /^https:\/\/([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(\/[\w.~-]+)*\/?$/,
+    "要写完整的 https 网址，不带参数，不能用通配",
+  )
+  .refine((a) => URL.canParse(a) && new URL(a).href === (a.split("/").length > 3 ? a : `${a}/`), {
+    message: "网址写法不规范",
+  })
+  .refine((a) => !/\.(internal|local|localhost)(\/|$)/.test(a), "不能是内部网址");
+
 export const Param = z.strictObject({
   label: text,
   unit: z.string().max(12).default(""),
@@ -31,7 +45,14 @@ export const StrategyManifest = z.strictObject({
     .max(2)
     .refine((k) => new Set(k).size === k.length, "写重了")
     .describe("What it does with keys: read the account, propose orders, both or neither."),
-  venue: z.enum(Object.keys(VENUES) as VenueId[]).describe("The exchange it reads and trades on."),
+  venue: z
+    .enum([...(Object.keys(VENUES) as VenueId[]), "public"])
+    .describe("The exchange it reads and trades on, or public to only read the addresses in urls."),
+  urls: z
+    .array(address)
+    .max(20)
+    .default([])
+    .describe("With the venue public: every address it reads, whole."),
   every: z.int().min(1).max(86_400).describe("Seconds between two calls of tick()."),
   params: z.record(key, Param).default({}),
   commands: z
@@ -205,6 +226,10 @@ export function manifestProblems(m: StrategyManifest): string[] {
     for (const s of [...t.from, t.to]) known(s, "states.transitions");
   for (const s of Object.values(m.carries)) known(s, "carries");
   if (m.kind === "monitor" && trades(m)) out.push("manifest.json: a monitor does not trade");
+  if (m.venue === "public") {
+    if (m.keys.length) out.push("manifest.json: the venue public takes no keys");
+    if (!m.urls.length) out.push("manifest.json urls: the venue public reads what is listed here");
+  } else if (m.urls.length) out.push("manifest.json urls: only the venue public reads them");
   for (const name of Object.keys(m.commands))
     if (name in PLATFORM_COMMANDS || name in m.params)
       out.push(`manifest.json: command ${name} is taken`);

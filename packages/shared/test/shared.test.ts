@@ -27,7 +27,16 @@ describe("a state machine", () => {
   });
 });
 
+const SITE = "https://www.deribit.com/api/v2/public/ticker";
+const open =
+  (...urls: string[]) =>
+  (v: any): void =>
+    void Object.assign(v, { venue: "public", urls });
+
 describe("a package", () => {
+  it("may read whole public addresses instead of an exchange", () => {
+    expect(change("manifest.json", open(SITE, "https://a.com/fng/"))).toMatchObject({ ok: true });
+  });
   const change = (file: string, edit: (v: any) => void) => {
     const files = watcher();
     const v = JSON.parse(files[file]!);
@@ -118,6 +127,29 @@ describe("a package", () => {
       (v: any) => (v.keys = ["trade"]),
       "a monitor does not trade",
     ],
+    [
+      "an address with the venue okx",
+      "manifest.json",
+      (v: any) => (v.urls = [SITE]),
+      "only the venue",
+    ],
+    ["the venue public with no address", "manifest.json", open(), "reads what is listed"],
+    [
+      "the venue public with a key",
+      "manifest.json",
+      (v: any) => Object.assign(v, { venue: "public", urls: [SITE], keys: ["read"] }),
+      "takes no keys",
+    ],
+    ...[
+      ...["http://a.com/x", "https://a.com/*", "https://*.a.com/x", "https://a.com/x?y=1", "/x"],
+      ...["https://10.0.0.1/x", "https://localhost/x", "https://api.internal/x"],
+      ...["https://a.com:81/x", "https://a@b.com/x", "https://a.com/x/../y", "https://A.com/x"],
+    ].map((url): [string, string, (v: any) => void, string] => [
+      `the address ${url}`,
+      "manifest.json",
+      open(url),
+      "urls.0",
+    ]),
     ["a key it could not have", "manifest.json", (v: any) => (v.keys = ["withdraw"]), "keys"],
     ["no word on keys", "manifest.json", (v: any) => delete v.keys, "keys"],
     [
