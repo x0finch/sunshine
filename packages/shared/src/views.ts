@@ -57,6 +57,9 @@ export interface People {
   viewers: { id: string; name: string; state: string; created_at: string }[];
 }
 
+/** The owner's phones that take a push, each by the hash of its address. */
+export type Phones = string[];
+
 export interface OrderPage {
   order: OrderRecord;
   steps: Transition[];

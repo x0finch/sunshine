@@ -1,4 +1,5 @@
 import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
+import { Switch } from "@sunshine/kit/switch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { BellRing, ChevronRight, Info, KeyRound, LogOut, Palette, Users } from "lucide-react";
@@ -6,7 +7,7 @@ import { useState } from "react";
 import { post, queries, useOwner } from "@/api";
 import { About } from "@/parts/about";
 import { Emblem, Item, Page, Pick, Row } from "@/parts/frame";
-import { tryPush } from "@/parts/push";
+import { turnOff, usePush } from "@/parts/push";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
 
@@ -22,7 +23,10 @@ function Settings() {
   const go = useNavigate();
   const [about, setAbout] = useState(false);
   const [look, setLook] = useState<Look>(savedLook);
+  const push = usePush(owner);
   const leave = async () => {
+    // Offline or not, one gets out.
+    if (owner) await turnOff().catch(() => {});
     await post("/api/session/end");
     client.clear();
     await go({ to: "/login" });
@@ -80,10 +84,21 @@ function Settings() {
             right={next}
           />
           <Row
-            onClick={() => void tryPush()}
             face={<Emblem icon={BellRing} />}
-            title="推送试验"
-            under="发一条通知到这台手机"
+            title="推送到这台设备"
+            under={
+              push.on === undefined ? HELD : push.on ? "和 Telegram 一起发" : "现在只发 Telegram"
+            }
+            right={
+              push.on !== undefined && (
+                <Switch
+                  aria-label="推送到这台设备"
+                  checked={push.on}
+                  disabled={push.busy}
+                  onCheckedChange={(on) => void push.set(on)}
+                />
+              )
+            }
           />
         </>
       )}

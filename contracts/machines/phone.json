@@ -1,0 +1,23 @@
+{
+  "description": "A phone of the owner that messages are pushed to. One that is turned on again is another.",
+  "owner": "frontend",
+  "scope": "one each time push is turned on",
+  "initial": "on",
+  "states": {
+    "on": { "label": "已打开", "meaning": "Messages are pushed to it." },
+    "off": { "label": "已关闭", "meaning": "The owner turned it off.", "final": true },
+    "gone": {
+      "label": "收不到了",
+      "meaning": "Apple says that nobody is there any more.",
+      "final": true
+    }
+  },
+  "events": {
+    "TURNED_OFF": "The owner turned it off or signed out on it, or turned on more than are kept.",
+    "GONE": "Apple refused a push: the app was removed or may no longer notify."
+  },
+  "transitions": [
+    { "from": ["on"], "on": "TURNED_OFF", "to": "off" },
+    { "from": ["on"], "on": "GONE", "to": "gone" }
+  ]
+}

@@ -2,9 +2,10 @@
 // `cpu.ts`.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { secretHash } from "@sunshine/shared/bytes";
+import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
 import { MAX_PACKAGE_BYTES } from "@sunshine/shared/package";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import { SoftPhone } from "../../../packages/shared/test/phone.ts";
 import * as h from "./worker.ts";
 
 export type Call = { url: string; init: RequestInit & { as?: h.Session | string } };
@@ -45,6 +46,18 @@ const said = (text: string) => ({
     open: { label: "看策略", path: "/strategies/x" },
   },
 });
+
+/** A phone as it is turned on, with keys that are real. */
+async function phone(): Promise<Record<string, string>> {
+  const { endpoint, keys } = new SoftPhone();
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+  ])) as CryptoKeyPair;
+  const raw = (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer;
+  const { d } = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
+  const public_key = toBase64Url(new Uint8Array(raw));
+  return { endpoint, ...keys, public_key, private_key: d! };
+}
 
 export async function fill(w: h.Worker) {
   const owner = await h.setUp(w);
@@ -148,6 +161,11 @@ export async function fill(w: h.Worker) {
       JSON.stringify(said("BTC 平值波动率升到 98.0%，超过了 65%".repeat(4))),
       ago(i * HOUR),
     ]),
+  );
+  for (let i = 0; i < 5; i++) await w.call("/api/phones", { ...h.post(await phone()), as: owner });
+  await put(
+    "INSERT INTO pushes (id, notice, phone, state, due) SELECT ?1, ?1, id, 'sent', ?2 FROM phones LIMIT 1",
+    Array.from({ length: 2000 }, (_, i) => [`n${i}`, ago(i * HOUR)]),
   );
   const keyIds = Array.from({ length: 20 }, () => crypto.randomUUID());
   await put(
@@ -304,10 +322,12 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       ...h.post({ after, uploads: uploads(n, bytes) }),
       as: h.ENGINE,
     }));
-  const news = each("POST /engine/sync news", "/engine/sync", async () => ({
-    ...h.post({
-      after: 1e6,
-      uploads: Array.from({ length: 3 }, () => ({
+  const news = (name: string, n: number) =>
+    each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
+      // What an earlier call left waiting would take the place of these.
+      await w.db.prepare("DELETE FROM notices WHERE state != 'sent'").run();
+      await w.db.prepare("DELETE FROM pushes WHERE state != 'sent'").run();
+      const uploads = Array.from({ length: n }, () => ({
         rev: ++rev,
         kind: "notice",
         data: {
@@ -318,10 +338,9 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
           about: "x",
           at: ago(0),
         },
-      })),
-    }),
-    as: h.ENGINE,
-  }));
+      }));
+      return { ...h.post({ after: 1e6, uploads }), as: h.ENGINE };
+    });
   const key = o.owner.key;
   const challenge = async () =>
     ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
@@ -379,13 +398,15 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     request("add_agent" as never, (i) => `agent-${rev++}-${i}`),
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
-    // One it refuses: a page of tests sends nothing to Apple.
-    same("POST /api/push", "/api/push", {
-      ...h.post({ endpoint: "https://x.test", authorization: "vapid x", body: "A".repeat(5460) }),
+    get("/api/phones"),
+    each("POST /api/phones", "/api/phones", async () => ({
+      ...h.post(await phone()),
       as: o.owner,
-    }),
+    })),
+    same("POST /api/phones/off", "/api/phones/off", { ...h.post({ phone: "x" }), as: o.owner }),
     engine("empty", 1e6, 0),
-    news,
+    news("news", 1),
+    news("news, said three times", 3),
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),

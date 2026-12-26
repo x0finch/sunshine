@@ -9,6 +9,13 @@ export const ALL = readdirSync(new URL("../apps/e2e/test/", import.meta.url))
   .map((f) => f.replace(".test.ts", ""))
   .sort();
 
+// One subject each, in as many files as it takes for all of them to be done in two minutes.
+const APP = ["app", "looks"];
+const KEYS = ["keys", "rekeyed"];
+const MACHINES = ["questions", "signing"];
+const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
+const STRATEGIES = ["agents", "strategies"];
+
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
   [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
@@ -18,39 +25,40 @@ const NEEDS: [RegExp, string[]][] = [
   [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
   [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],
 
-  [/^apps\/console\/src\/(routes\/versions|parts\/(code|highlight))/, ["versions", "app"]],
-  [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, ["keys", "versions", "app"]],
-  [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, ["orders", "app"]],
+  [/^apps\/console\/src\/(routes\/versions|parts\/(code|highlight))/, ["versions", ...APP]],
+  [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, [...KEYS, "versions", ...APP]],
+  [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, [...ORDERS, ...APP]],
   [
     /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
-    ["strategies", "app"],
+    [...STRATEGIES, ...APP],
   ],
   [
     /^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/(door|copy|connect))/,
-    ["people", "app"],
+    ["people", ...APP],
   ],
-  [
-    /^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen|push)|glass\/)/,
-    ["app"],
-  ],
-  [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
-  [/^apps\/console\/(public|scripts)\//, ["app"]],
-  [/^apps\/console\/src\/sign\/(add|use)-key/, ["keys"]],
-  [/^apps\/console\/src\/(sign\/sign-order|liquid\/slide)/, ["machines", "orders", "keys"]],
+  [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
+  [/^apps\/console\/src\/parts\/push/, ["pushed"]],
+  [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
+  [/^apps\/console\/(public|scripts)\//, APP],
+  [/^apps\/console\/src\/sign\/(add|use)-key/, KEYS],
+  [/^apps\/console\/src\/(sign\/sign-order|liquid\/slide)/, [...MACHINES, ...ORDERS, ...KEYS]],
 
-  [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
-  [/^apps\/api\/src\/push\.ts$/, ["app"]],
-  [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],
-  [/^apps\/engine\/src\/(orders|venue)\.ts$/, ["orders", "keys"]],
-  [/^packages\/venues\/src\//, ["orders", "keys"]],
-  [/^apps\/engine\/src\/keys\.ts$/, ["keys", "orders"]],
+  [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, [...STRATEGIES, "people"]],
+  [/^apps\/api\/src\/push\.ts$/, ["pushed"]],
+  [/^apps\/api\/src\/passkeys\.ts$/, ["people", ...MACHINES]],
+  [/^apps\/engine\/src\/(orders|venue)\.ts$/, [...ORDERS, ...KEYS]],
+  [/^packages\/venues\/src\//, [...ORDERS, ...KEYS]],
+  [/^apps\/engine\/src\/keys\.ts$/, [...KEYS, ...ORDERS]],
   [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
-  [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, ["strategies", "orders"]],
-  [/^apps\/(engine\/src\/notify|api\/src\/tell)\.ts$/, ["app", "strategies"]],
-  [/^apps\/engine\/src\/watchdog\.ts$/, ["app"]],
+  [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, [...STRATEGIES, ...ORDERS]],
+  [
+    /^apps\/(engine\/src\/notify|api\/src\/(tell|messages))\.ts$/,
+    [...APP, ...STRATEGIES, "pushed"],
+  ],
+  [/^apps\/engine\/src\/watchdog\.ts$/, APP],
   // No drill runs it; the engine's own tests do.
   [/^apps\/engine\/packages\/sma-strike\//, []],
-  [/^apps\/engine\/packages\//, ["strategies"]],
+  [/^apps\/engine\/packages\//, STRATEGIES],
 ];
 
 export function drillsFor(changed: string[]): string[] {

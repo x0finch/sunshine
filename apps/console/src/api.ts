@@ -5,6 +5,7 @@ import type {
   Funds,
   People,
   Metrics,
+  Phones,
   StrategyPage,
   VersionPage,
 } from "@sunshine/shared/views";
@@ -92,6 +93,7 @@ export const queries = {
   logs: (id: string) => get<LogLine[]>("logs", id),
   people: get<People>("people"),
   keys: get<KeysPage>("keys"),
+  phones: get<Phones>("phones"),
 };
 export const useMe = (): Me | undefined => useQuery(queries.me).data;
 export const useOwner = (): boolean => useMe()?.role === "owner";

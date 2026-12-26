@@ -1,5 +1,5 @@
 {
-  "description": "A Telegram message to the owner.",
+  "description": "A message to the owner: its way to Telegram. Its way to a phone is a push.",
   "owner": "frontend",
   "scope": "one per message",
   "initial": "pending",
@@ -57,7 +57,13 @@
       "to": "dropped"
     },
     {
-      "from": ["pending", "retrying"],
+      "from": ["pending"],
+      "on": "TAKEN",
+      "to": "sending",
+      "do": ["send", "push_to_phones"]
+    },
+    {
+      "from": ["retrying"],
       "on": "TAKEN",
       "to": "sending",
       "do": ["send"]

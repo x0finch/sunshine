@@ -13,6 +13,7 @@
       "name": "@sunshine/api",
       "version": "0.0.0",
       "dependencies": {
+        "@block65/webcrypto-web-push": "^2.0.0",
         "@modelcontextprotocol/server": "^2.5.0",
         "@simplewebauthn/server": "^14.2.1",
         "@sunshine/shared": "workspace:*",
@@ -35,7 +36,6 @@
       "name": "@sunshine/console",
       "version": "0.0.0",
       "dependencies": {
-        "@block65/webcrypto-web-push": "^2.0.0",
         "@json-render/core": "^0.24.0",
         "@json-render/react": "^0.24.0",
         "@simplewebauthn/browser": "^14.0.0",

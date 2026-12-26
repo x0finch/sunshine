@@ -8,6 +8,8 @@ const TABLE = {
   request: "requests",
   engine_link: "engine_link",
   notice: "notices",
+  phone: "phones",
+  push: "pushes",
 } as const satisfies Partial<Record<MachineName, string>>;
 type Owned = keyof typeof TABLE;
 
@@ -47,6 +49,16 @@ export async function move(
     ...(and ? [and] : []),
     ...(next.effects.includes("say_gone") ? [say(db, "gone", GONE, GONE_MS)] : []),
     ...(next.effects.includes("say_back") ? [say(db, "back", BACK, 0)] : []),
+    ...(next.effects.includes("push_to_phones")
+      ? [
+          db
+            .prepare(
+              `INSERT INTO pushes (id, notice, phone, state, due)
+               SELECT ?1 || ' ' || id, ?1, id, ?2, ?3 FROM phones WHERE changes() > 0 AND state = 'on'`,
+            )
+            .bind(id, initial("push"), iso()),
+        ]
+      : []),
   ]);
   if (!changed?.meta.changes) return null;
   if (next.effects.includes("end_sessions"))
