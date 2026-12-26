@@ -2,6 +2,7 @@ import { Mark } from "@sunshine/kit/mark";
 import { venueName, summaryOf, titleOfOrder } from "@sunshine/venues/request";
 import { label } from "@sunshine/shared/machine";
 import { priceOf } from "@sunshine/venues/request";
+import type { OrderRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Activity, X } from "lucide-react";
@@ -24,6 +25,7 @@ import {
   Tick,
   Words,
 } from "@/parts/frame";
+import { GrayRows } from "@/parts/opening";
 import { Sheets } from "@/parts/sheet";
 import { SignOrder } from "@/sign/sign-order";
 import { isStopped, left, orderNow, story, UNCHECKED } from "@/words";
@@ -31,8 +33,16 @@ import { isStopped, left, orderNow, story, UNCHECKED } from "@/words";
 export const Route = createFileRoute("/orders/$id")({
   // A message leads here with the question already asked.
   validateSearch: z.object({ sign: z.literal(true).optional().catch(undefined) }),
+  loader: ({ context: { client }, params: { id } }) => void client.prefetchQuery(queries.order(id)),
   component: Order,
 });
+
+const StateChip = ({ o, signed }: { o: OrderRecord; signed: boolean }) => (
+  <Chip live>
+    <Mark state={signed ? "sent" : o.state} />
+    {signed ? "已签名，等引擎回复" : label("order", o.state)}
+  </Chip>
+);
 
 function Order() {
   const { id } = Route.useParams();
@@ -41,11 +51,25 @@ function Order() {
   const sheet = (sign: true | undefined) => void move({ search: { sign }, replace: true });
   const { data, error } = useQuery({ ...queries.order(id), refetchInterval: 1500 });
   const board = useQuery(queries.board).data;
+  const done = useQuery({ ...queries.orders(), enabled: false }).data;
   const me = useMe();
   const ask = useAsk();
   const go = useNavigate();
   if (error && !data) return <Failed error={error} />;
-  if (!data || !me) return <Loading title={`#${id}`} back="/orders" />;
+  const listed = board?.orders.find((o) => o.id === id) ?? done?.find((o) => o.id === id);
+  if (!data || !me) {
+    if (!listed) return <Loading title={`#${id}`} back="/orders" />;
+    return (
+      <>
+        <Thing of="order" no={`#${id}`} title={titleOfOrder(listed.shown)} back="/orders">
+          <Chips>
+            <StateChip o={listed} signed={board?.signed.includes(id) ?? false} />
+          </Chips>
+          <GrayRows />
+        </Thing>
+      </>
+    );
+  }
   const { order: o, steps, signed } = data;
   const { shown } = o;
   const summary = summaryOf(shown);
@@ -92,10 +116,7 @@ function Order() {
         }
       >
         <Chips>
-          <Chip live>
-            <Mark state={signed ? "sent" : o.state} />
-            {signed ? "已签名，等引擎回复" : label("order", o.state)}
-          </Chip>
+          <StateChip o={o} signed={signed} />
           {signable && (
             <Chip>
               剩 <Tick f={() => left(shown.expires_at)} />

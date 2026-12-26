@@ -8,6 +8,8 @@ it("a change runs the drills of what it touches, and all of them when that is no
     "app",
     "keys",
     "looks",
+    "moves",
+    "opening",
     "rekeyed",
     "versions",
   ]);
@@ -26,8 +28,11 @@ it("every drill named by a rule is there", () => {
       true,
     );
   expect(ALL).toEqual([
-    ...["agents", "app", "keys", "looks", "offline", "orders", "people", "pushed", "questions"],
+    ...["agents", "app", "keys", "looks", "moves", "offline", "opening", "orders"],
     ...[
+      "people",
+      "pushed",
+      "questions",
       "rekeyed",
       "restarts",
       "signing",
@@ -39,7 +44,7 @@ it("every drill named by a rule is there", () => {
     ],
   ]);
 });
-it("a release runs every drill there is", () => {
+it("the workflow runs every drill there is", () => {
   const workflow = new URL("../../../.github/workflows/drills.yml", import.meta.url);
   const [, listed] = /\n +file:\n((?: +- \w+\n)+)/.exec(readFileSync(workflow, "utf8"))!;
   expect(listed!.match(/\w+/g)!.sort()).toEqual(ALL);

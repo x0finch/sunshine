@@ -1,0 +1,23 @@
+{
+  "description": "A sheet over a page. Going back while it is open closes it and leaves the page.",
+  "owner": "frontend",
+  "scope": "one per sheet of a page",
+  "initial": "closed",
+  "states": {
+    "closed": { "label": "已关", "meaning": "Nothing of it is drawn." },
+    "open": { "label": "打开", "meaning": "It stands over the page, or is on its way up." },
+    "closing": { "label": "正在关", "meaning": "It goes down and still says what it said." }
+  },
+  "events": {
+    "ASKED": "The page has something for it to show.",
+    "DROPPED": "The page has nothing more for it to show.",
+    "PUT_AWAY": "The person pulled it down, pressed beside it or went back.",
+    "DOWN": "It is off the screen."
+  },
+  "transitions": [
+    { "from": ["closed", "closing"], "on": "ASKED", "to": "open" },
+    { "from": ["open"], "on": "DROPPED", "to": "closing" },
+    { "from": ["open"], "on": "PUT_AWAY", "when": "may_close", "do": ["tell_page"] },
+    { "from": ["closing"], "on": "DOWN", "to": "closed", "do": ["let_go"] }
+  ]
+}

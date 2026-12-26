@@ -280,17 +280,17 @@ it("the console goes on a home screen, and comes back from it as the version las
   await d.owner.page.route(`${CONSOLE}/`, (route) =>
     route.fulfill({ contentType: "text/html", body }),
   );
-  // Not while a question is open.
+  // Not under who is reading, nor while a question is open: it comes with the next page.
   await d.owner.go("/keys");
   await d.owner.ofKey("手机下单", "删除");
-  await d.owner.page.evaluate(() => void (document.body.dataset.old = ""));
   await comeBack();
   await d.owner.page.waitForTimeout(1000);
   expect(await old()).toBe(1);
   await d.owner.press("取消");
-  await d.owner.go("/notices");
-  await d.owner.page.getByRole("navigation", { name: "主导航" }).waitFor();
-  await comeBack();
+  await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
+  expect(await old()).toBe(1);
+  await d.owner.place("通知");
   await d.owner.page.locator("body[data-old]").waitFor({ state: "detached" });
+  await d.owner.page.waitForURL("**/notices");
   await d.owner.page.unroute(`${CONSOLE}/`);
 });

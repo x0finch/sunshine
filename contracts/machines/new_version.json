@@ -1,0 +1,31 @@
+{
+  "description": "A newer build of the console than the one that runs. It is taken between two pages, never under the reader.",
+  "owner": "frontend",
+  "scope": "one per load of the console",
+  "initial": "current",
+  "states": {
+    "current": { "label": "最新", "meaning": "None is known." },
+    "found": { "label": "有新版本", "meaning": "There is one; the page being read stays." },
+    "loading": {
+      "label": "正在更新",
+      "meaning": "The console loads anew, and starts over with it.",
+      "final": true
+    }
+  },
+  "events": {
+    "FOUND": "The server hands out another build than this one.",
+    "MOVED": "The person went to another page.",
+    "PAGE_GONE": "A page not loaded yet went away with the old build."
+  },
+  "transitions": [
+    { "from": ["current"], "on": "FOUND", "to": "found" },
+    { "from": ["found"], "on": "MOVED", "to": "loading", "do": ["load_anew"] },
+    {
+      "from": ["current", "found"],
+      "on": "PAGE_GONE",
+      "when": "not_just_loaded",
+      "to": "loading",
+      "do": ["load_anew"]
+    }
+  ]
+}

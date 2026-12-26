@@ -1,0 +1,44 @@
+{
+  "description": "How one page gives way to another: what is drawn between them follows from the state.",
+  "owner": "frontend",
+  "scope": "one per load of the console",
+  "initial": "still",
+  "states": {
+    "still": { "label": "停着", "meaning": "A page stands." },
+    "forward": { "label": "进入", "meaning": "A page under this one comes in from the right." },
+    "back": {
+      "label": "返回",
+      "meaning": "This page leaves to the right, over the one before it."
+    },
+    "switching": {
+      "label": "换一栏",
+      "meaning": "The other page takes the place at once: another place of the bar, or a swipe the browser itself has drawn."
+    }
+  },
+  "events": {
+    "OPENED": "A page under this one was asked for.",
+    "WENT_BACK": "The page before this one was asked for.",
+    "SWITCHED": "Another place of the bar was asked for.",
+    "PRESSED_HERE": "The place that is open was pressed again.",
+    "ARRIVED": "The page asked for is drawn."
+  },
+  "transitions": [
+    {
+      "from": ["still", "forward", "back", "switching"],
+      "on": "OPENED",
+      "when": "browser_drew_it",
+      "to": "switching"
+    },
+    { "from": ["still", "forward", "back", "switching"], "on": "OPENED", "to": "forward" },
+    {
+      "from": ["still", "forward", "back", "switching"],
+      "on": "WENT_BACK",
+      "when": "browser_drew_it",
+      "to": "switching"
+    },
+    { "from": ["still", "forward", "back", "switching"], "on": "WENT_BACK", "to": "back" },
+    { "from": ["still", "forward", "back", "switching"], "on": "SWITCHED", "to": "switching" },
+    { "from": ["still"], "on": "PRESSED_HERE", "do": ["scroll_to_top"] },
+    { "from": ["forward", "back", "switching"], "on": "ARRIVED", "to": "still" }
+  ]
+}

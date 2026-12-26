@@ -130,10 +130,86 @@
   }
 }
 
-/* A finger held on what is pressed starts no selection of its words. */
+/* A finger held on what is pressed, or on a title, starts no selection, and no menu of the link. */
 button,
-a {
+a,
+nav,
+h1,
+h2,
+h3 {
   @apply select-none;
+  -webkit-touch-callout: none;
+}
+/* On the home screen the page is an app and keeps its size. In a browser it can be made larger. */
+html[data-app] {
+  touch-action: pan-x pan-y;
+}
+
+.bar {
+  @apply fixed inset-x-0 bottom-(--low) z-30 mx-auto flex max-w-md items-center gap-2.5 px-[1.3125rem];
+}
+/* What the app is not opened on: the way in has no bar. */
+[data-door] .opening {
+  display: none;
+}
+
+/* One page gives way to another (`page_move`): the one under it comes in from the right and leaves
+   to the right again, and the bar and what was said in passing stay where they are. */
+.bar {
+  view-transition-name: bar;
+}
+[data-sonner-toaster] {
+  view-transition-name: toasts;
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(bar),
+::view-transition-new(bar) {
+  animation: none;
+}
+::view-transition-old(bar) {
+  display: none;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  mix-blend-mode: normal;
+  animation: 0.4s var(--sheet-spring) both;
+}
+:active-view-transition-type(forward)::view-transition-new(root) {
+  animation-name: beside;
+}
+:active-view-transition-type(forward)::view-transition-old(root) {
+  animation-name: under;
+}
+:active-view-transition-type(back)::view-transition-old(root) {
+  z-index: 1;
+  animation-name: away;
+}
+:active-view-transition-type(back)::view-transition-new(root) {
+  animation-name: behind;
+}
+@keyframes beside {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes away {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes under {
+  to {
+    transform: translateX(-30%);
+    opacity: 0.6;
+  }
+}
+@keyframes behind {
+  from {
+    transform: translateX(-30%);
+    opacity: 0.6;
+  }
 }
 
 /* A drop on what is chosen. Flat it is a quiet ground; risen (`--up`) it is clear, with a bright rim

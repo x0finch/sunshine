@@ -33,6 +33,14 @@ const draw = (look: "dark" | "light") => {
   const ground = getComputedStyle(document.documentElement).getPropertyValue("--background");
   bar.setAttribute("content", ground.trim());
 };
+/** The image an iPhone shows as the app starts is chosen by the phone's look when it is put on the
+ * home screen. Who chose a look for the app gets that one. */
+const launchIn = (look: Look) => {
+  for (const l of document.querySelectorAll<HTMLLinkElement>("[rel=apple-touch-startup-image]")) {
+    const own = l.media.includes("light") ? "light" : "dark";
+    l.href = l.href.replace(/(light|dark)(?=\.png$)/, look === "system" ? own : look);
+  }
+};
 
 /** `draw(lookNow())` for the page's head, where it runs before the first paint and before any
  * module is there. Written out as text, and not taken from a function: the page as it is built
@@ -49,6 +57,7 @@ export function applyLook(look: Look): void {
     // A private window keeps nothing; the look still applies to this visit.
   }
   draw(lookNow(look));
+  launchIn(look);
 }
 /** Tells of every change of the look drawn, for `useSyncExternalStore`. */
 export function watchLook(changed: () => void): () => void {
@@ -62,5 +71,6 @@ export const drawnLook = (): "dark" | "light" =>
 /** Draws the saved look, and again whenever the system changes under who follows it. */
 export function followLook(): void {
   draw(lookNow());
+  launchIn(savedLook());
   bright().addEventListener("change", () => draw(lookNow()));
 }
