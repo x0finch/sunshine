@@ -7,6 +7,7 @@ export interface Env {
   TELEGRAM_URL: string;
   TELEGRAM_CHAT: string;
   TELEGRAM_TOKEN: string;
+  PUSH_URL: string;
 }
 
 export type Role = "owner" | "viewer" | "agent" | "engine" | "anyone";

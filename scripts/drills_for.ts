@@ -29,13 +29,17 @@ const NEEDS: [RegExp, string[]][] = [
     /^apps\/console\/src\/(routes\/(people|login|setup|invite)|parts\/(door|copy|connect))/,
     ["people", "app"],
   ],
-  [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, ["app"]],
+  [
+    /^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen|push)|glass\/)/,
+    ["app"],
+  ],
   [/^apps\/console\/src\/parts\/confirm/, ["machines", "strategies"]],
   [/^apps\/console\/(public|scripts)\//, ["app"]],
   [/^apps\/console\/src\/sign\/(add|use)-key/, ["keys"]],
   [/^apps\/console\/src\/(sign\/sign-order|liquid\/slide)/, ["machines", "orders", "keys"]],
 
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, ["strategies", "people"]],
+  [/^apps\/api\/src\/push\.ts$/, ["app"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", "machines"]],
   [/^apps\/engine\/src\/(orders|venue)\.ts$/, ["orders", "keys"]],
   [/^packages\/venues\/src\//, ["orders", "keys"]],

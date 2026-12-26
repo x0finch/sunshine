@@ -6,6 +6,7 @@ import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
+import { push } from "./push.ts";
 import * as reads from "./reads.ts";
 import { readRequest, take } from "./requests.ts";
 import { move, prune, sweep } from "./state.ts";
@@ -264,6 +265,14 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         await sweep(c.env.DB);
         return c.json(await readRequest(c.env, c.req.param("id")!));
+      },
+    },
+    {
+      method: "post",
+      path: "/api/push",
+      run: async (c) => {
+        await push(c.env, await body(c));
+        return c.json({ ok: true });
       },
     },
     {
