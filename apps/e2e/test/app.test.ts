@@ -1,3 +1,4 @@
+import type { Board } from "@sunshine/shared/views";
 import { expect, it } from "vite-plus/test";
 import { drill } from "../src/drill.ts";
 import { CONSOLE } from "../src/stack.ts";
@@ -194,11 +195,53 @@ it("the overview says what there is in its own coin, and the day pointed at", as
   const has = await row.getByText(/^0\.0\d+ BTC$/).textContent();
   // One strategy counts in BTC: all there is in BTC is what it has.
   await d.owner.page.getByRole("region", { name: "资金" }).getByText(has!).waitFor();
+  const days = Array.from({ length: 12 }, (_, i) => 0.03 + i / 1000);
+  await d.owner.past({}, { "call-buyer": days });
+  await d.owner.go("/");
   await d.owner.page.getByRole("img", { name: "BTC 资金历史，30 天" }).waitFor();
   await d.owner.press("7 天");
-  await d.owner.page.getByRole("img", { name: "BTC 资金历史，7 天" }).waitFor();
+  const chart = d.owner.page.getByRole("img", { name: "BTC 资金历史，7 天" });
+  await chart.waitFor();
+  const box = (await chart.boundingBox())!;
+  await d.owner.page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await d.owner.sees("0.03500 BTC");
+  await d.owner.page.getByRole("heading", { name: /^\d+ 月 \d+ 日$/, level: 1 }).waitFor();
+  await d.owner.page.mouse.move(0, 0);
   await d.owner.link(/BTC 看涨期权/);
   await d.owner.page.getByRole("region", { name: "资金" }).getByText(has!).waitFor();
+  await d.owner.page.getByRole("img", { name: "资金历史，30 天" }).waitFor();
+  await d.owner.page.unrouteAll({ behavior: "wait" });
+});
+
+it("in the first week the overview draws every coin by the hour, each an area of its own", async () => {
+  const { page } = d.owner;
+  await d.owner.past({
+    "call-buyer": [0.031, 0.0312, 0.0377, 0.0405, 0.0366, 0.0368],
+    "vol-watch": [900, 950, 940, 1000],
+  });
+  // A second one with funds, in a coin of its own.
+  const board = await page.evaluate(
+    async () => (await (await fetch("/api/board")).json()) as Board,
+  );
+  const other = board.strategies.find((s) => s.id === "vol-watch")!;
+  other.funds = { metric: "funds", coin: "USDT", now: 1010 };
+  await page.route("**/api/board", (route) => route.fulfill({ json: board }));
+  await d.owner.go("/");
+  const chart = page.getByRole("img", { name: "BTC、USDT 资金历史，按小时" });
+  await chart.waitFor();
+  await d.shot(d.owner, "phone-overview-hours");
+  expect(await chart.locator("g").count()).toBe(2);
+  await d.owner.sees("1,010.00 USDT");
+  // Pointed at, both are that hour's, and the one that is younger was not there yet.
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
+  await d.owner.sees("0.04050 BTC");
+  await d.owner.sees("950.00 USDT");
+  await page.getByRole("heading", { name: /^\d+ 月 \d+ 日 \d+ 点$/, level: 1 }).waitFor();
+  await page.mouse.move(box.x + 1, box.y + box.height / 2);
+  await d.owner.sees("— USDT");
+  await page.mouse.move(0, 0);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 it("strategies taken off are listed when asked for", async () => {

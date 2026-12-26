@@ -1,5 +1,5 @@
 // What a strategy has, day by day, as every page shows it.
-import type { Funds } from "./views.ts";
+import type { Funds, Series } from "./views.ts";
 
 const DAY = 86_400_000;
 /** A day as `YYYY-MM-DD` on the reader's own calendar. */
@@ -31,7 +31,27 @@ export function daily(
   return { list, before };
 }
 
-/** Days of several strategies added up, each counted from its first; the last of all is today. */
+const HOUR = 3_600_000;
+/** The start of every hour from the first anything was said in to the one `now` is in. */
+export function hoursOf(said: (Series | undefined)[], now: number): number[] {
+  const from = Math.min(now, ...said.flatMap((s) => (s?.at.length ? [Date.parse(s.at[0]!)] : [])));
+  const [first, last] = [Math.floor(from / HOUR), Math.floor(now / HOUR)];
+  return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * HOUR);
+}
+
+/** One figure for each of these hours, the last of them `now`. As with days, an hour it said nothing
+ * keeps the figure before, and hours before its first are left out. */
+export function hourly(said: Series | undefined, now: number | null, hours: number[]): number[] {
+  const at = (said?.at ?? []).map((t) => Date.parse(t));
+  const list = hours.flatMap((t) => {
+    const i = at.findLastIndex((x) => x < t + HOUR);
+    return i < 0 ? [] : [said!.value[i]!];
+  });
+  if (now !== null) list.splice(-1, 1, now);
+  return list;
+}
+
+/** Days or hours of several strategies added up, each counted from its first; the last is now. */
 export const together = (lists: number[][]): number[] => {
   const longest = Math.max(0, ...lists.map((l) => l.length));
   return Array.from({ length: longest }, (_, i) =>
