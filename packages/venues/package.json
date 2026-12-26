@@ -12,8 +12,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "decimal.js": "^10.6.0",
-    "zod": "catalog:"
+    "decimal.js": "^10.6.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",

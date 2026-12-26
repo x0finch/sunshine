@@ -120,8 +120,7 @@ contracts/       what all of them must agree on: state machines
 A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
 no network, no files and nothing of the engine in sight. The engine reads for it: OKX, and the few
-public sources in `packages/venues/src/public.ts`, without a key and with a query held to what each
-takes. What a strategy does during one call is
+public sources in `packages/venues/src/public.ts`, without a key. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
 are submitted and approved like any other.
 

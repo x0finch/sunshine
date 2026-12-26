@@ -91,7 +91,7 @@ play(
   async (s) => {
     s.okx.dvol = null;
     await begin(s, TREND, "09:06");
-    await s.logged("503 from www.deribit.com");
+    await s.logged("503 from deribit");
     expect(own(s, TREND).own).toBe("loading");
     expect(told(s)).toEqual([]);
     s.shift += 46 * 60;
@@ -140,27 +140,20 @@ play("the collars are listed on request, without the mood, whatever the rule say
   expect(told(s)).toEqual([]);
 });
 
-play("a public source is read by its own address and its own query alone", async (s) => {
+play("what is on no list is not read, whoever's it is", async (s) => {
   await s.up();
   const files = folder(COLLAR);
   files["strategy.ts"] = `export class Strategy {
     tick(ctx) {
-      const tries = [
-        ["https://api.alternative.me/fng/", { limit: "1", note: "0.5 BTC" }],
-        ["https://api.alternative.me/fng/", { limit: "much" }],
-        ["https://api.alternative.me/v2/ticker/", {}],
-        ["https://example.com/", {}],
-        ["https://api.alternative.me/fng/", { limit: "1" }],
-      ];
-      for (const [address, query] of tries)
-        try { ctx.log("got " + ctx.read(address, query).data[0].value); }
+      for (const path of ["/api/v2/private/get_positions", "/v2/ticker/", "https://example.com/", "/fng/"])
+        try { ctx.log("got " + ctx.read(path, { limit: 1 }).data[0].value); }
         catch (e) { ctx.log("refused " + e.message); }
     }
   }`;
   await s.done(s.approve(await s.submit(files)));
   await s.logged("got 40");
   const refused = s.front.log.filter((l) => l.includes("refused"));
-  expect(refused.slice(0, 4).map((l) => /note|limit|not allowed/.exec(l)?.[0])).toEqual([
-    ...["note", "limit", "not allowed", "not allowed"],
+  expect(refused.slice(0, 3).map((l) => /reading (\S+) is not allowed/.exec(l)?.[1])).toEqual([
+    ...["/api/v2/private/get_positions", "/v2/ticker/", "https://example.com/"],
   ]);
 });

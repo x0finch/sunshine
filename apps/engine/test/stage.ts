@@ -237,8 +237,8 @@ export class Stage {
       trading: true,
       venueUrls: {
         okx: this.okx.url,
-        "www.deribit.com": this.okx.url,
-        "api.alternative.me": this.okx.url,
+        deribit: this.okx.url,
+        alternative: this.okx.url,
       },
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
       // Confining takes root; the test of the confinement itself always has it.

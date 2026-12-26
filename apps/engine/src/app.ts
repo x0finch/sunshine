@@ -4,18 +4,16 @@ import { join } from "node:path";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import type { Config } from "./config.ts";
 import { Desk } from "./desk.ts";
-import type { Http } from "./http.ts";
 import { Keys } from "./keys.ts";
 import { Notices } from "./notify.ts";
 import { Orders } from "./orders.ts";
 import { checkOwner } from "./owner.ts";
-import { Public } from "./public.ts";
 import { Runs } from "./runs.ts";
 import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { Venue, venuesFor, type Venues } from "./venue.ts";
+import { Venue, venuesFor, type Http, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -61,7 +59,6 @@ export class Engine {
       this.notices,
       this.keys,
       venues,
-      new Public(config, http, this.#tasks.signal),
     );
     this.desk = new Desk(
       store,

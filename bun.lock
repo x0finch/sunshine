@@ -141,7 +141,6 @@
       "version": "0.0.0",
       "dependencies": {
         "decimal.js": "^10.6.0",
-        "zod": "catalog:",
       },
       "devDependencies": {
         "@types/node": "catalog:",

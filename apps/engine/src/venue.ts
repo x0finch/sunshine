@@ -1,4 +1,5 @@
 // The one door to a venue: it reads what may be read and sends what the phone signed.
+import { SOURCES, type PublicSource } from "@sunshine/venues/public";
 import {
   urlOf,
   VENUE_IDS,
@@ -11,9 +12,12 @@ import {
 } from "@sunshine/venues/request";
 import { TRADING, type Trading } from "@sunshine/venues/trading";
 import type { Config } from "./config.ts";
-import { ask, type Http } from "./http.ts";
-import { iso, Refused } from "./util.ts";
+import { iso, nameOf, NoAnswer, Refused } from "./util.ts";
 
+export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
+
+// OKX answers a client it does not know with 403.
+const AGENT = { "user-agent": "Mozilla/5.0 (compatible; sunshine)" };
 const SECONDS = 10;
 
 const under = (path: string, places: readonly string[]): boolean =>
@@ -47,10 +51,14 @@ export class Venue {
   /** A GET of what may be read; what is private with this read-only key. */
   async fetchQuery(query: Query, key: VenueKey | null): Promise<unknown> {
     const { path } = query;
-    const { hosts, publicPaths } = this.trading;
-    const own = this.isPrivate(path);
-    if (!own && !under(path, publicPaths)) throw new Refused(`reading ${path} is not allowed`);
-    if (!own) return this.#exchange({ url: urlOf(hosts, query), headers: {} });
+    if (!this.isPrivate(path)) {
+      const from = Object.entries<PublicSource>({ [this.id]: this.trading, ...SOURCES }).find(
+        ([, { publicPaths }]) => under(path, publicPaths),
+      );
+      if (from === undefined) throw new Refused(`reading ${path} is not allowed`);
+      const [id, { hosts }] = from;
+      return this.#exchange({ url: urlOf(hosts, query), headers: {} }, {}, id, hosts);
+    }
     if (key === null) throw new Refused(`no read-only key to read ${path} with`);
     return this.fetchSigned(await this.trading.signQuery(query, key, iso(this.#now())));
   }
@@ -70,20 +78,37 @@ export class Venue {
     );
   }
 
-  /** Nothing goes anywhere but to the venue's own hosts; a rehearsal has a stand-in for them. */
-  #where(url: string): string {
+  /** Nothing goes anywhere but to the hosts listed; a rehearsal has a stand-in for them. */
+  #where(url: string, id: string, hosts: Record<string, string>): string {
     const { origin } = new URL(url);
-    if (!Object.values(this.trading.hosts).includes(origin))
-      throw new Refused(`${origin} is not ${this.id}`);
-    return (this.#config.venueUrls[this.id] ?? origin) + url.slice(origin.length);
+    if (!Object.values(hosts).includes(origin)) throw new Refused(`${origin} is not ${id}`);
+    return (this.#config.venueUrls[id] ?? origin) + url.slice(origin.length);
   }
 
-  async #exchange({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
-    const demo = this.#config.demo ? this.trading.demoHeaders : {};
-    return ask(this.#http, this.#where(url), {
-      ...{ of: this.id, seconds: SECONDS, stop: this.#stop },
-      how: { ...how, headers: { ...headers, ...demo } },
-    });
+  async #exchange(
+    { url, headers }: Signed,
+    how: BunFetchRequestInit = {},
+    id: string = this.id,
+    hosts: Record<string, string> = this.trading.hosts,
+  ): Promise<unknown> {
+    const where = this.#where(url, id, hosts);
+    try {
+      const r = await this.#http(where, {
+        ...how,
+        headers: {
+          ...AGENT,
+          ...headers,
+          ...(this.#config.demo && id === this.id ? this.trading.demoHeaders : {}),
+        },
+        redirect: "manual",
+        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
+      });
+      if (r.status >= 500) throw new NoAnswer(`${r.status} from ${id}`);
+      return await r.json();
+    } catch (e) {
+      if (e instanceof NoAnswer) throw e;
+      throw new NoAnswer(`${nameOf(e)} from ${id}`);
+    }
   }
 }
 export type Venues = Record<VenueId, Venue>;

@@ -30,7 +30,7 @@ const GIVE_UP = 45 * MINUTE;
 const TOO_LATE = 6 * HOUR;
 // Past prices and volatility come from Deribit, which goes years back in both; the option to buy
 // from OKX, where the owner's account is.
-const DERIBIT = "https://www.deribit.com/api/v2/public";
+const DERIBIT = "/api/v2/public";
 /** Deribit gives no more hours than this at once. */
 const PRICE_HOURS = 5000;
 const DVOL_HOURS = 1000;

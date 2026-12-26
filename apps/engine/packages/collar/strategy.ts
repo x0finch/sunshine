@@ -30,10 +30,10 @@ const GIVE_UP = 45 * MINUTE;
 const TOO_LATE = 6 * HOUR;
 // Past prices come from Deribit, which goes years back; the options from OKX, where the owner's
 // account is.
-const CHART = "https://www.deribit.com/api/v2/public/get_tradingview_chart_data";
+const CHART = "/api/v2/public/get_tradingview_chart_data";
 /** Deribit gives no more hours than this at once. */
 const HOURS = 5000;
-const MOOD = "https://api.alternative.me/fng/";
+const MOOD = "/fng/";
 const MOODS: Record<string, string> = {
   "Extreme Fear": "极度恐惧",
   Fear: "恐惧",
