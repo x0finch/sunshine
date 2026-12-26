@@ -137,6 +137,14 @@ are submitted and approved like any other.
   every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
+- All drills of a release are done within two minutes, from the first machine's start to the last
+  one's end, by the owner's decision. Each file has a machine of its own, so the slowest decides:
+  none takes more than 70 seconds there. A drill shows what only the whole in a browser can; what a
+  test of the engine, the back end or `packages/shared` can show goes there. Where a file grows
+  past that, cut it up by subject and add the new one to `.github/workflows/drills.yml` and
+  `scripts/drills_for.ts`; let time pass on the page's own clock where only the page looks at it.
+  Never get there by leaving a drill out or by loosening it. After a release, look at how long they
+  took, and bring them back under it before anything else is added.
 - Only a human lifts an emergency stop.
 - The frontend, its database and Telegram sit off the path of an order already signed: a failure
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
