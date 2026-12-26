@@ -58,7 +58,7 @@ play("the page draws where a sold put wins and from where on it loses", async (s
   // Half a coin sold at 0.03 brings 0.015 at most, and 98,000 / 1.03 is where that is used up.
   expect(p.marks.map((m: Json) => m.name)).toEqual([
     "95,146 开始亏",
-    "98,000 行权价",
+    "98,000 止损价",
     "101,000 现在",
   ]);
   expect(p.ticks).toEqual([0, 0.015]);

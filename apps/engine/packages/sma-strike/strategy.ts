@@ -123,7 +123,7 @@ function payoff(held: Held, size: Decimal, spot: Decimal): Row | null {
     loss: line(even, bad),
     marks: [
       mark(even, "开始亏", call ? above : below),
-      mark(strike, "行权价", call ? below : above),
+      mark(strike, "止损价", call ? below : above),
       made(spot).isNegative() ? mark(spot, "现在", "insideEndTop") : mark(spot, "现在", above, 110),
     ],
     now: [[Number(held.gain.toFixed(6)), Number(spot.toFixed(0))]],
