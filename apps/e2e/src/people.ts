@@ -60,7 +60,7 @@ export class Person {
     await page.addInitScript(() => {
       const seen = new WeakSet<Element>();
       new MutationObserver(() => {
-        for (const it of document.querySelectorAll("[data-sonner-toast]"))
+        for (const it of document.querySelectorAll("[data-slot=toast]"))
           if (!seen.has(it)) {
             seen.add(it);
             console.debug(`toast ${new Date().toISOString()} ${it.textContent}`);
@@ -89,7 +89,7 @@ export class Person {
     });
   /** Presses a place of the bar. */
   place = (name: string) =>
-    this.page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name }).tap();
+    this.page.getByRole("navigation", { name: "主导航" }).getByRole("tab", { name }).tap();
   /** Whether the finger is the right one, on the page now open. Played here and not by the virtual
    * authenticator, which locks itself for good after a few wrong ones. */
   finger = (right: boolean) =>
@@ -111,17 +111,19 @@ export class Person {
     await this.press(which);
     await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
   }
-  /** Another value for something with several, by the end of its name. */
+  /** What shows the value chosen of several, and opens the others. */
+  picked = (what: string) => this.page.getByRole("combobox", { name: what });
+  /** Another value for something with several. */
   async pick(what: string, value: string): Promise<void> {
-    await this.press(new RegExp(`^${what}：`));
-    await this.page.getByRole("menuitemradio", { name: value }).click();
+    await this.picked(what).click();
+    await this.page.getByRole("option", { name: value }).click();
   }
   /** One of the things beside the title of the sheet that a key opens. */
   async ofKey(name: string, what: "重命名" | "删除"): Promise<void> {
     await this.press(new RegExp(`^${name}`));
     await this.dialog().getByRole("button", { name: what, exact: true }).click();
   }
-  tab = (name: string) => this.page.getByRole("tab", { name }).click();
+  tab = (name: string) => this.page.getByRole("radio", { name }).click({ force: true });
   sees = (text: string | RegExp, seconds = 20) =>
     this.page
       .getByText(text)
@@ -152,7 +154,7 @@ export class Person {
   private async answer(yes: string): Promise<void> {
     await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
     await this.gone();
-    await this.page.locator("[data-sonner-toast][data-type=success]").first().waitFor();
+    await this.page.locator("[data-slot=toast][data-type=success]").first().waitFor();
   }
   async setUp(s: Stack): Promise<void> {
     await this.go("/");
@@ -245,10 +247,14 @@ export class Person {
       }),
     );
   }
-  /** Slides a finger over what signs, all the way or a share of it, and lets go. */
-  async slide(share = 1): Promise<void> {
-    const thumb = this.dialog().getByRole("button", { name: "签名并发送", exact: true });
+  slider = () => this.page.getByRole("slider", { name: "滑动签名并发送" });
+  thumb = () => this.dialog().locator("[data-glass-slide=thumb]");
+  /** Slides a finger over what signs, all the way or a share of it, and lets go. `held` is while it
+   * is there still. */
+  async slide(share = 1, held?: () => Promise<void>): Promise<void> {
+    const thumb = this.thumb();
     // The sheet has come to rest, and it can be signed.
+    await this.slider().and(this.page.locator(":enabled")).waitFor();
     await thumb.click({ trial: true });
     const at = (await thumb.boundingBox())!;
     const track = (await thumb.locator("..").boundingBox())!;
@@ -261,6 +267,7 @@ export class Person {
       });
     await touch("touchStart");
     for (let i = 1; i <= 10; i++) await touch("touchMove", (way * i) / 10);
+    await held?.();
     await touch("touchEnd");
   }
   async sign(id: string): Promise<void> {

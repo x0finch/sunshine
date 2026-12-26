@@ -4,10 +4,9 @@ import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { Skeleton } from "@sunshine/kit/skeleton";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@sunshine/kit/button";
+import { Button, Pick } from "@/parts/controls";
 import { useState } from "react";
 import { queries } from "@/api";
-import { Pick } from "@/parts/frame";
 import { Sheets } from "@/parts/sheet";
 import { AddKey } from "@/sign/add-key";
 import { ROLE, type Role } from "@/words";
@@ -85,7 +84,6 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
         <Pick
           label={`${ROLE[role]}密钥`}
           value={p.value[role]}
-          shown={list.find((k) => k.id === p.value[role])?.name}
           items={list.map(
             (k) => [k.id, several.size > 1 ? `${k.name}，${accountOf(k)}` : k.name] as const,
           )}

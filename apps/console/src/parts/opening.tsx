@@ -27,14 +27,14 @@ export const Opening = () => (
       <GrayRows />
     </div>
     <div aria-hidden className="bar">
-      <div className={cn("flex h-[3.875rem] flex-1 rounded-full p-1", floats)}>
+      <div className={cn("flex h-[62px] flex-1 rounded-full p-1", floats)}>
         {NAV.map(([to, text, Icon]) => (
           <span
             key={to}
-            className="flex flex-1 flex-col items-center justify-center gap-[0.1875rem] text-muted-foreground"
+            className="flex flex-1 flex-col items-center justify-center gap-px pt-px text-muted-foreground"
           >
-            <Icon strokeWidth={1.9} className="size-[1.375rem]" />
-            <span className="text-[0.6875rem] leading-none font-medium">{text}</span>
+            <Icon strokeWidth={1.9} className="m-0.5 size-6" />
+            <span className="text-[10px] leading-3 font-semibold">{text}</span>
           </span>
         ))}
       </div>

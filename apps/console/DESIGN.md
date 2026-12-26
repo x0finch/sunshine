@@ -1,7 +1,7 @@
 # Design
 
-For every page of the console. The manner is that of Linear's phone app: text on
-one ground, bright where something waits, dim where it is done. A desk shows the same pages, in a
+For every page of the console. What is pressed is Liquid Glass, what is read is as in Linear's
+phone app: text on one ground, bright where something waits, dim where it is done. A desk shows the same pages, in a
 column in the middle.
 
 ## Pages
@@ -24,14 +24,14 @@ column in the middle.
   what is pressed cannot be selected, what one may want to copy can.
 - **One main action a page**, floating above the bar. Everything else, the dangerous included, is
   in the round "…" at the top right, which only stands where it holds something.
-- **A sheet** (`Sheet`) is the one way to ask something or to show more of the page: glass from the
+- **A question** with a yes and a no is the library's dialog in the middle (`useAsk`). Going back
+  puts it away and stays on the page, as with a sheet.
+- **A sheet** (`Sheet`) shows more of the page or takes something down: glass from the
   lower edge, pulled down to close, and going back closes it and stays on the page. Signing, keys, versions and logs come up in it. A page that shows
   one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone. It grows and
   shrinks by itself to what it holds: nothing keeps room in it for what is still to come.
-- **What slides under a finger** (`liquid/`: the bar) is a drop that rises when held. Its
-  springs are UiUi's, at four fifths of their time; change them there and nowhere else.
-- **Signing an order** is a slide to the end (`liquid/slide`): the track stays whole in every state,
-  and it acts as the finger lets go. Apple wants no gesture to be the only way, so a tap on the thumb
+- **Signing an order** is the library's slide to the end. It is decided at the end of the track, and the
+  passkey is asked for once the finger has left it: a browser gives none before. Apple wants no gesture to be the only way, so a tap on the thumb
   puts a button in its place. Nothing else is slid.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
@@ -54,10 +54,10 @@ column in the middle.
 - **A strategy's page** goes from what is so to what is set: its state, its funds, its own sections,
   its orders, and last the settings, which are changed rarely. When it last worked is said only once
   that is late.
-- **On or off** is a `Switch` at the right, and it stands where the thing itself does: what failed to
+- **On or off** is the library's `Switch` at the right, and it stands where the thing itself does: what failed to
   change moves back.
-- **One of several** is always `Pick`: the present value at the right in glass, which grows into
-  the list. A strategy's setting asks for its signature at once, on what it was and will be.
+- **One of several** is always `Pick`: the present value at the right in glass, and the list
+  comes out of it. Two or three parts of a page are `GlassTabs`. A strategy's setting asks for its signature at once, on what it was and will be.
 
 ## Words
 
@@ -78,10 +78,15 @@ column in the middle.
   Three brightnesses of text do what lines and weights would. Colour is for the main action, what is
   new, whose it is, gain and loss, and a warning. The first coin and
   every other chart are lavender; the second and third coin a soft teal and a soft rose.
-- **Glass** is only what floats: round buttons, the bar, menus, the main action. Dark, hardly
-  bending what is under it, and never two layers.
-- **Components**: shadcn/ui's `base-vega` on Base UI, in `packages/kit/src/ui`, and the glass in
-  `src/glass`, kept close to how they come. Icons are Lucide. Candles and heat maps are ECharts.
+- **Glass** is for what is pressed and what opens over the page, never for what is read: no list, no
+  figures and no code lie on it. It looks as the library has it. Only a sheet is made denser
+  (`Pane`), since it is read over a page of words.
+- **Components** come from liquid-glass (https://github.com/bilalgursen/liquid-glass), copied into
+  `src/glass` as they are and never changed there; its newer files replace them whole. A control it has
+  is never written here, also one no page uses yet, such as its `Checkbox`: copy its file.
+  `parts/controls.tsx` gives them the theme's colours and says what is the same everywhere. A button
+  that waits for an answer is `Waits`. What it does not have, the sheet from below, is shadcn/ui's
+  `base-vega` on Base UI in `packages/kit/src/ui`. Icons are Lucide. Candles and heat maps are ECharts.
 - **Radius**: fully round wherever the shape allows; else from `--radius`.
 - **Sizes**: a page's title 24px, a thing's 23px, rows 15px over 13px and 68px high, labels 13px.
   Text starts 20px from the edge, panels 12px. Nothing to press is under 36px, nothing that
@@ -90,7 +95,7 @@ column in the middle.
 
 ## Interaction
 
-- **Actions** all go through `useAsk`, one sheet that follows `confirm_dialog`. A fingerprint icon
+- **Actions** all go through `useAsk`, one dialog that follows `confirm_dialog`. A fingerprint icon
   stands on what needs the passkey and on nothing else. Stopping asks once, without the passkey: a round
   button's menu lies over it, and a second tap must not stop the engine.
 - **What went wrong** is red. What one field is to blame for stands under that field, until it is

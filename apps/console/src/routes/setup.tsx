@@ -1,4 +1,4 @@
-import { Input } from "@sunshine/kit/input";
+import { Input } from "@/parts/controls";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { afterSetup } from "@/parts/connect";

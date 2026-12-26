@@ -58,7 +58,7 @@ it("a sheet grows to what comes into it, and shrinks to what is left, without a 
   expect(low).toBeLessThan(200);
   expect(high).toBeGreaterThan(400);
   expect(new Set(up.filter((h) => h > low && h < high)).size).toBeGreaterThan(2);
-  await button("签名并发送").waitFor();
+  await d.owner.slider().waitFor();
   await page.unrouteAll({ behavior: "ignoreErrors" });
 
   // Why it failed comes under the question, and goes when it is asked again.
@@ -92,7 +92,7 @@ it("the signing sheet goes through every state it has", async () => {
   await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor();
   seen.add("loading");
   d.s.consoleDown = false;
-  await button("签名并发送").waitFor();
+  await d.owner.slider().waitFor();
   seen.add("ready");
 
   await d.owner.page.evaluate(() => {
@@ -100,7 +100,7 @@ it("the signing sheet goes through every state it has", async () => {
       new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
   });
   await d.owner.slide();
-  await button("等你验证").waitFor();
+  await d.owner.status("等你验证");
   seen.add("signing");
   await d.owner.sees("刷脸没有完成，订单没有发送");
   await d.shot(d.owner, "phone-sign-failed");
@@ -110,7 +110,7 @@ it("the signing sheet goes through every state it has", async () => {
   const { sent } = await d.s.okx();
   say("waiting");
   await d.owner.slide();
-  await button("引擎正在核对").waitFor();
+  await d.owner.status("引擎正在核对");
   seen.add("submitting");
   say("failed", "引擎说不行");
   await d.owner.sees("引擎说不行");
@@ -127,7 +127,7 @@ it("the signing sheet goes through every state it has", async () => {
   await d.owner.done("立即平仓", "确定");
   const close = await d.next();
   await d.owner.toSign(close);
-  await button("签名并发送").waitFor();
+  await d.owner.slider().waitFor();
   say("expired");
   await d.owner.slide();
   await d.owner.sees("引擎没有回复");
@@ -138,7 +138,7 @@ it("the signing sheet goes through every state it has", async () => {
 
   await d.owner.toSign(await d.next());
   await d.owner.slide();
-  await button("已提交").waitFor({ timeout: 60_000 });
+  await d.owner.status("已提交");
   seen.add("done");
   await d.shot(d.owner, "phone-sign-done");
   await dialog().waitFor({ state: "hidden" });
@@ -150,13 +150,13 @@ it("an order that runs out while it is read can no longer be signed", async () =
   await d.owner.sees("持仓中");
   await d.owner.done("立即平仓", "确定");
   await d.owner.toSign(await d.next());
-  await button("签名并发送").waitFor();
+  await d.owner.slider().waitFor();
   await d.owner.page.clock.install();
   await d.owner.page.reload();
-  await button("签名并发送").waitFor();
+  await d.owner.slider().waitFor();
   await d.owner.page.clock.fastForward("31:00");
   await d.owner.sees("快过期了");
-  expect(await button("签名并发送").count()).toBe(0);
+  expect(await d.owner.slider().count()).toBe(0);
   await d.owner.page.clock.resume();
 });
 

@@ -3,7 +3,6 @@ import { Navigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { CircleStop, KeyRound, Radio } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { queries } from "@/api";
-import { LiquidBar } from "@/liquid/bar";
 import { useStateOf } from "@/machine";
 import { goTo } from "@/moves";
 import type { Place } from "@/places";
@@ -14,7 +13,8 @@ import { Away } from "./away";
 import { afterSetup, ConnectEngine } from "./connect";
 import { LIFT, useAsk } from "./confirm";
 import { Act, State, toDo } from "./frame";
-import { NAV, Opening } from "./opening";
+import { NavBar } from "./nav";
+import { Opening } from "./opening";
 import { useSeen } from "./seen";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -135,23 +135,15 @@ function Bar({ at }: { at: Place }) {
     <>
       <div aria-hidden className="veil-low" />
       <div className="bar">
-        <LiquidBar
-          label="主导航"
+        <NavBar
           at={at}
           go={(to) => goTo(router, at, to)}
-          items={NAV.map(([to, text, Icon]) => ({
-            to,
-            text,
-            icon: (
-              <span className="relative flex">
-                <Icon strokeWidth={1.9} className="size-[1.375rem]" />
-                {to === "/orders" && waiting > 0 && <Count n={waiting} />}
-                {to === "/notices" && news > 0 && (
-                  <i className="absolute -top-0.5 -right-0.5 size-[0.5625rem] rounded-full bg-new ring-2 ring-glass" />
-                )}
-              </span>
+          mark={{
+            "/orders": waiting > 0 && <Count n={waiting} />,
+            "/notices": news > 0 && (
+              <i className="absolute top-0.5 right-0.5 size-[0.5625rem] rounded-full bg-new ring-2 ring-glass" />
             ),
-          }))}
+          }}
         />
         {/* A page may put one thing to do here (`Beside`). */}
         <div id="beside" className="flex empty:hidden" />

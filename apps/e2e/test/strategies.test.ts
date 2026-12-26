@@ -64,7 +64,7 @@ it("in its first week the funds are drawn by the hour, and the hour pointed at i
   await chart.waitFor();
   await d.shot(d.owner, "phone-funds-hours");
   // The whole of it is one week at most, so there are no days to choose from.
-  expect(await funds.getByRole("group", { name: "时间范围" }).count()).toBe(0);
+  expect(await funds.getByRole("radiogroup", { name: "时间范围" }).count()).toBe(0);
   const box = (await chart.boundingBox())!;
   await d.owner.page.mouse.move(box.x + box.width * 0.6, box.y + box.height / 2);
   await funds.getByText("0.04050 BTC").waitFor();
@@ -76,8 +76,8 @@ it("in its first week the funds are drawn by the hour, and the hour pointed at i
 it("what the reader opened on a strategy's page stays open while its figures move", async () => {
   await d.owner.go("/strategies/vol-watch");
   await d.owner.sees("$100,000");
-  await d.owner.press(/^超过多少提醒：/);
-  const choice = d.owner.page.getByRole("menuitemradio", { name: "75%" });
+  await d.owner.picked("超过多少提醒").click();
+  const choice = d.owner.page.getByRole("option", { name: "75%" });
   await choice.waitFor();
   await d.s.okx({ spot: 101_000 });
   await d.owner.sees("$101,000", 30);
@@ -98,7 +98,7 @@ it("a setting changes with one signature on what it was and what it will be, or 
   await d.owner.sees("持仓中");
   const before = await params();
   const sheet = d.owner.page.getByRole("dialog");
-  const shown = d.owner.page.getByRole("button", { name: /^一次最多花：/ });
+  const shown = d.owner.picked("一次最多花");
   const close = d.owner.page.getByRole("button", { name: "立即平仓" });
   await close.evaluate((e) => e.setAttribute("data-same", ""));
 

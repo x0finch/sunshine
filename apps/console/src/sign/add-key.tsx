@@ -1,7 +1,7 @@
 import { queries } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { Input } from "@sunshine/kit/input";
+import { Input, Pick, Waits } from "@/parts/controls";
 import { VENUE_IDS, venueName, VENUES } from "@sunshine/venues/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
@@ -14,9 +14,8 @@ import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
-import { Pick } from "@/parts/frame";
 import { Do, Sheet } from "@/parts/sheet";
 import { ROLE, USE_OF, type Role } from "@/words";
 import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned } from "./vault";
@@ -116,8 +115,9 @@ export function AddKey(p: {
         const { target } = envelope.request;
         p.onAdded?.(target);
         const added = client.getQueryData(queries.keys.queryKey)?.keys.find((k) => k.id === target);
-        if (!added || added.account_name) return onClose();
-        return setUnnamed(added);
+        if (!added || added.account_name) onClose();
+        else setUnnamed(added);
+        return true;
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
       const at = r.state !== "expired" && keyFields.find((f) => f.wrong === r.answer);
@@ -194,9 +194,19 @@ export function AddKey(p: {
       title="添加密钥"
       foot={
         <>
-          <Do signs form="key" disabled={state !== "asking"}>
-            {state === "asking" ? "加密保存" : label("confirm_dialog", state)}
-          </Do>
+          <Waits
+            signs
+            type="submit"
+            form="key"
+            disabled={state === "undelivered"}
+            pendingLabel={label("confirm_dialog", state)}
+            successLabel="已添加"
+            onAction={async () => {
+              if (!(await save())) throw new Error("not added");
+            }}
+          >
+            加密保存
+          </Waits>
         </>
       }
     >
@@ -204,8 +214,8 @@ export function AddKey(p: {
         id="key"
         className="flex flex-col gap-3.5 pb-1"
         onSubmit={(e) => {
+          // The button that submits it saves.
           e.preventDefault();
-          void save();
         }}
       >
         {VENUE_IDS.length > 1 && (

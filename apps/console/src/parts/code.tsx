@@ -1,4 +1,4 @@
-import { Button } from "@sunshine/kit/button";
+import { Button } from "@/parts/controls";
 import { cn } from "@sunshine/kit/utils";
 import { diffLines } from "diff";
 import { FileText, PanelLeft } from "lucide-react";
@@ -180,13 +180,15 @@ export function Code(p: { files: Files; before: Files | null }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-11 shrink-0 items-center gap-2 px-2 text-xs">
           <Button
-            variant="ghost"
-            size={wide ? "icon-sm" : "sm"}
+            variant="secondary"
+            size="sm"
+            icon={<PanelLeft />}
+            iconPosition="start"
+            className={cn(wide && "size-8! px-0!")}
             aria-label={open ? "收起目录" : "展开目录"}
             aria-expanded={open}
             onClick={() => setChosen(!open)}
           >
-            <PanelLeft />
             {/* On a phone the list is closed, and that more than this file changed must show. */}
             {!wide && (changed > 1 ? `改了 ${changed} 个文件` : `${files.length} 个文件`)}
           </Button>

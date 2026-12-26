@@ -4,6 +4,10 @@
 :root {
   --under: calc(var(--low) + 6.875rem);
 }
+/* The glass is drawn a little past what it is of: past the page's edge it would move what is fixed. */
+html {
+  overflow-x: clip;
+}
 .veil-top,
 .veil-low {
   @apply pointer-events-none fixed inset-x-0 z-10;
@@ -47,7 +51,7 @@
 }
 
 /* The sheet every question and every second look comes up in: Base UI's Drawer moves it, to the
-   measures of a sheet of iOS 26 as UiUi has them (`liquid/`). The curve is its spring, of mass 3 and
+   measures of a sheet of iOS 26 as UiUi has them (github.com/ktiays/UiUi). The curve is its spring, of mass 3 and
    stiffness 1000, played faster than iOS does: up in 0.4 s and down in 0.3 s. */
 :root {
   --sheet-spring: linear(
@@ -158,7 +162,7 @@ html[data-app] {
 .bar {
   view-transition-name: bar;
 }
-[data-sonner-toaster] {
+[data-slot="toast-region"] {
   view-transition-name: toasts;
 }
 ::view-transition {
@@ -212,94 +216,6 @@ html[data-app] {
   }
 }
 
-/* A drop on what is chosen. Flat it is a quiet ground; risen (`--up`) it is clear, with a bright rim
-   and the shade of its own edge. */
-.drop,
-.knob,
-.thumb {
-  --up: 0;
-  position: absolute;
-  border-radius: 999px;
-  pointer-events: none;
-  will-change: transform;
-}
-.drop::before,
-.knob::before,
-.thumb::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--accent);
-  opacity: calc(1 - var(--up) * 0.75);
-}
-.knob::before {
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.2);
-  opacity: calc(1 - var(--up) * 0.86);
-}
-.drop::after,
-.knob::after,
-.thumb::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  opacity: var(--up);
-  box-shadow:
-    inset 0 0 0 0.5px color-mix(in srgb, #fff 38%, transparent),
-    inset 0.5px 1px 0.5px -0.25px color-mix(in srgb, #fff 80%, transparent),
-    inset -0.5px -1px 0.5px -0.25px color-mix(in srgb, #fff 55%, transparent),
-    inset 0 0 0.5rem color-mix(in srgb, #fff 10%, transparent),
-    0 0.4375rem 0.5rem rgb(0 0 0 / 0.14),
-    0 0 0.25rem rgb(0 0 0 / 0.1);
-}
-/* What is slid to the end (`liquid/slide`): the track stays whole in every state, the thumb is
-   always clear glass, and the words go as it comes. */
-.slide {
-  --way: 0;
-  --at: 0px;
-  background: color-mix(in srgb, var(--title) 9%, transparent);
-  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--title) 14%, transparent);
-}
-.slide-fill {
-  position: absolute;
-  inset: 0.25rem auto 0.25rem 0.25rem;
-  width: calc(3.5rem + var(--at));
-  border-radius: 999px;
-  background: var(--primary);
-  opacity: min(1, var(--way) * 12);
-}
-.slide-words {
-  opacity: calc(1 - var(--way) * 1.7);
-}
-.thumb {
-  --up: inherit;
-  pointer-events: auto;
-  backdrop-filter: blur(3px);
-}
-.thumb:disabled {
-  pointer-events: none;
-}
-.slide:not([data-gone]) .thumb:disabled {
-  opacity: 0.5;
-}
-.slide[data-gone] .thumb {
-  color: var(--primary-foreground);
-}
-.thumb::before {
-  background: color-mix(in srgb, var(--title) 16%, transparent);
-}
-.slide[data-gone] .thumb::before {
-  background: rgb(0 0 0 / 0.22);
-}
-.thumb::after {
-  opacity: calc(0.65 + var(--up) * 0.35);
-}
-.seen {
-  --near: 0;
-  color: color-mix(in srgb, var(--title) calc(var(--near) * 100%), var(--muted-foreground));
-}
 /* What is wrong with the whole stands where a page's own thing to do would, never over it. */
 body:has(.acts) .states {
   display: none;
