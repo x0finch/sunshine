@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
-import { MACHINES, type Machine } from "../src/machine.ts";
+import { MACHINES, step, type Machine, type MachineName } from "../src/machine.ts";
 
 const contracts = new URL("../../../contracts/", import.meta.url);
 const text = (path: string): string => readFileSync(new URL(path, contracts), "utf8");
@@ -98,4 +98,78 @@ describe("an order", () => {
       { from: ["waiting", "resign"], on: "SIGNED", when: "acceptable" },
     ]);
   });
+});
+
+// How the pages move. Every state with every event: what is not in a table changes nothing.
+const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>> = {
+  app_start: {
+    asking: {
+      "ANSWERED page_named": "shown",
+      "ANSWERED work_waits": "shown",
+      ANSWERED: "leading open_overview",
+      SIGNED_OUT: "door open_door",
+      NO_ANSWER: "unreachable",
+    },
+    leading: { ARRIVED: "shown", SIGNED_OUT: "door open_door" },
+    shown: { SIGNED_OUT: "door open_door" },
+    door: { SIGNED_IN: "asking" },
+    unreachable: {
+      "ANSWERED page_named": "shown",
+      "ANSWERED work_waits": "shown",
+      ANSWERED: "leading open_overview",
+      SIGNED_OUT: "door open_door",
+      AGAIN: "asking ask",
+    },
+  },
+  page_move: {
+    still: {
+      "OPENED browser_drew_it": "switching",
+      OPENED: "forward",
+      "WENT_BACK browser_drew_it": "switching",
+      WENT_BACK: "back",
+      SWITCHED: "switching",
+      PRESSED_HERE: "still scroll_to_top",
+    },
+    // Whoever is quicker than the page is followed.
+    ...Object.fromEntries(
+      ["forward", "back", "switching"].map((s) => [
+        s,
+        {
+          "OPENED browser_drew_it": "switching",
+          OPENED: "forward",
+          "WENT_BACK browser_drew_it": "switching",
+          WENT_BACK: "back",
+          SWITCHED: "switching",
+          ARRIVED: "still",
+        },
+      ]),
+    ),
+  },
+  sheet: {
+    closed: { ASKED: "open" },
+    open: { DROPPED: "closing", "PUT_AWAY may_close": "open tell_page" },
+    closing: { ASKED: "open", DOWN: "closed let_go" },
+  },
+  new_version: {
+    current: { FOUND: "found", "PAGE_GONE not_just_loaded": "loading load_anew" },
+    found: {
+      MOVED: "loading load_anew",
+      "PAGE_GONE not_just_loaded": "loading load_anew",
+    },
+    loading: {},
+  },
+};
+it.each(Object.entries(FLOWS))("%s answers every event in every state", (name, table) => {
+  const m = MACHINES[name as MachineName];
+  expect(Object.keys(table)).toEqual(Object.keys(m.states));
+  const guards = new Set(m.transitions.flatMap((t) => t.when ?? []));
+  for (const state of Object.keys(m.states))
+    for (const event of Object.keys(m.events))
+      for (const guard of [undefined, ...guards]) {
+        const got = step(name as MachineName, state, event, guard ? { [guard]: true } : {});
+        const want = table[state]![`${event} ${guard}`] ?? table[state]![event];
+        expect(got && [got.state, ...got.effects].join(" "), `${state} ${event} ${guard}`).toBe(
+          want ?? null,
+        );
+      }
 });

@@ -4,7 +4,7 @@ import { label } from "@sunshine/shared/machine";
 import { PLATFORM_COMMANDS, trades, type StrategyManifest } from "@sunshine/shared/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
-import type { StrategyPage as Data } from "@sunshine/shared/views";
+import type { Board, StrategyPage as Data } from "@sunshine/shared/views";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
@@ -33,23 +33,30 @@ import {
   Warn,
   warnButton,
 } from "@/parts/frame";
+import { GrayRows } from "@/parts/opening";
 import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { StrategyUI } from "@/parts/strategy-ui";
 import { ago, isStopped, STANDING, standing } from "@/words";
 
+/** What its charts show at first. */
+const DAYS = 30;
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
     tab: z.enum(["versions", "logs", "keys"]).optional().catch(undefined),
   }),
+  loader: ({ context: { client }, params: { id } }) => {
+    void client.prefetchQuery(queries.strategy(id));
+    void client.prefetchQuery(queries.metrics(id, DAYS));
+  },
   component: Strategy,
 });
 
 function Strategy() {
   const { id } = Route.useParams();
   const { tab } = Route.useSearch();
-  const [days, setDays] = useState(30);
+  const [days, setDays] = useState(DAYS);
   const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
   const figures = useQuery({ ...queries.metrics(id, days), placeholderData: keepPreviousData });
   const board = useQuery(queries.board).data;
@@ -82,9 +89,22 @@ function Strategy() {
     });
   };
   if (error && !data) return <Failed error={error} />;
-  if (!data || !manifest || figures.isPending) return <Loading title="策略" back="/" />;
+  if (!data || !manifest || figures.isPending) {
+    const listed = board?.strategies.find((s) => s.id === id);
+    if (!listed) return <Loading title="策略" back="/" />;
+    return (
+      <>
+        <Thing of="strategy" title={listed.name} back="/">
+          <Chips>
+            <RunChip s={listed} paused={pausedNow(listed, board)} />
+          </Chips>
+          <GrayRows />
+        </Thing>
+      </>
+    );
+  }
   const s = data.strategy;
-  const paused = s?.state === "running" && standing(s, isStopped(board)) === "paused";
+  const paused = !!s && pausedNow(s, board);
   // Said only once a call or two were missed: while all is well it would always be "just now".
   const late =
     !!s?.updated_at && dataUpdatedAt - Date.parse(s.updated_at) > (2 * manifest.every + 60) * 1000;
@@ -137,16 +157,7 @@ function Strategy() {
       >
         {s && (
           <Chips>
-            <Chip live>
-              {paused ? (
-                <span className="text-warning">{STANDING.paused}</span>
-              ) : (
-                <>
-                  <Mark state={s.state} />
-                  {label("strategy_run", s.state)}
-                </>
-              )}
-            </Chip>
+            <RunChip s={s} paused={paused} />
             {s.state === "running" && <Chip>{s.own_label}</Chip>}
             {s.state === "running" && s.health === "failing" && (
               <Chip warn>{label("strategy_health", s.health)}</Chip>
@@ -202,6 +213,21 @@ function Strategy() {
     </>
   );
 }
+
+const pausedNow = (s: StrategyRecord, board: Board | undefined) =>
+  s.state === "running" && standing(s, isStopped(board)) === "paused";
+const RunChip = ({ s, paused }: { s: StrategyRecord; paused: boolean }) => (
+  <Chip live>
+    {paused ? (
+      <span className="text-warning">{STANDING.paused}</span>
+    ) : (
+      <>
+        <Mark state={s.state} />
+        {label("strategy_run", s.state)}
+      </>
+    )}
+  </Chip>
+);
 
 function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose: () => void }) {
   const { s, manifest } = p;

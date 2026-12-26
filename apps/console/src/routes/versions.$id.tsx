@@ -23,16 +23,39 @@ import {
   Steps,
   Thing,
 } from "@/parts/frame";
+import { GrayRows } from "@/parts/opening";
 import { ago, story } from "@/words";
 
-export const Route = createFileRoute("/versions/$id")({ component: Version });
+export const Route = createFileRoute("/versions/$id")({
+  loader: ({ context: { client }, params: { id } }) =>
+    void client.prefetchQuery(queries.version(id)),
+  component: Version,
+});
+
+const StateChip = ({ state }: { state: string }) => (
+  <Chip live>
+    <Mark state={state} />
+    {label("package_version", state)}
+  </Chip>
+);
 
 function Version() {
   const { id } = Route.useParams();
   const { data, error } = useQuery(queries.version(id));
+  const waiting = useQuery(queries.board).data?.versions;
+  const reviewed = useQuery({ ...queries.reviewed, enabled: false }).data;
   if (error && !data) return <Failed error={error} />;
-  if (!data) return <Loading title="版本" back="/orders" />;
-  return <Shown key={id} data={data} />;
+  if (data) return <Shown key={id} data={data} />;
+  const v = [...(waiting ?? []), ...(reviewed ?? [])].find((v) => v.id === id);
+  if (!v) return <Loading title="版本" back="/orders" />;
+  return (
+    <Thing of="code" no={`${v.name} 第 ${v.n} 版`} title={v.note} back="/orders">
+      <Chips>
+        <StateChip state={v.state} />
+      </Chips>
+      <GrayRows />
+    </Thing>
+  );
 }
 
 function Shown({ data }: { data: VersionPage }) {
@@ -86,10 +109,7 @@ function Shown({ data }: { data: VersionPage }) {
         }
       >
         <Chips>
-          <Chip live>
-            <Mark state={v.state} />
-            {label("package_version", v.state)}
-          </Chip>
+          <StateChip state={v.state} />
           <Chip>
             <Bot className="size-3.5" />
             {v.author}

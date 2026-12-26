@@ -2,7 +2,17 @@ import { Button } from "@sunshine/kit/button";
 import { Drawer } from "@sunshine/kit/drawer";
 import { cn } from "@sunshine/kit/utils";
 import { CircleAlert, Fingerprint, X, type LucideIcon } from "lucide-react";
-import { createContext, Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type ReactNode,
+} from "react";
+import { useRouter } from "@tanstack/react-router";
+import { Running, useStateOf } from "@/machine";
 import { floats, Pane } from "./glass";
 
 /** iOS lays its keyboard over what is fixed at the lower edge: how much of it is covered now. */
@@ -105,17 +115,38 @@ interface Sheet {
  * goes back when pulled down. */
 export function Sheet(p: Sheet) {
   const leaving = useContext(Leaving);
-  const open = p.open && !leaving;
+  const asked = p.open && !leaving;
   // Going down it still says what it said.
   const [said, say] = useState(p);
-  if (open && said !== p) say(p);
-  const it = open ? p : said;
+  if (asked && said !== p) say(p);
+  const it = asked ? p : said;
+  const { history } = useRouter();
+  const [sheet] = useState(() => new Running("sheet"));
+  const state = useStateOf(sheet);
+  const may_close = !!it.onClose;
+  useLayoutEffect(() => sheet.does({ tell_page: () => it.onClose!(), let_go: () => leaving?.() }));
+  useLayoutEffect(() => {
+    if (asked) sheet.send("ASKED");
+    else if (sheet.state === "open") sheet.send("DROPPED");
+  }, [sheet, asked]);
+  const open = state === "open";
+  useEffect(() => {
+    if (!open) return;
+    return history.block({
+      enableBeforeUnload: false,
+      blockerFn: ({ action }) => {
+        if (action !== "BACK" && action !== "GO") return false;
+        sheet.send("PUT_AWAY", { may_close });
+        return true;
+      },
+    });
+  }, [history, open, sheet, may_close]);
   useKeyboard(open);
   return (
     <Drawer.Root
       open={open}
-      onOpenChange={(o) => !o && p.onClose?.()}
-      onOpenChangeComplete={(o) => !o && leaving?.()}
+      onOpenChange={(o) => !o && sheet.send("PUT_AWAY", { may_close })}
+      onOpenChangeComplete={(o) => !o && sheet.send("DOWN")}
       disablePointerDismissal={!it.onClose}
     >
       <Drawer.Portal>

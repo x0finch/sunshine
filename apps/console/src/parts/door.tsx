@@ -8,6 +8,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Activity, Fingerprint } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ApiError, post, queries } from "@/api";
+import { start } from "@/begin";
 
 /** The page before one is let in: one question, one button. */
 export function Door(p: {
@@ -28,6 +29,7 @@ export function Door(p: {
       await p.go();
       // Who one is now, before the page that asks for it is drawn.
       await client.fetchQuery({ ...queries.me, staleTime: 0 });
+      start.send("SIGNED_IN");
       await go({ href: p.to ?? "/orders", replace: true });
     } catch (e) {
       setWhy(e instanceof ApiError ? e.message : "没有通过通行密钥验证，请再试一次");
