@@ -106,7 +106,7 @@ apps/console/    the console: TanStack Start built to static files, no server fu
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      four strategies an agent could have written
+  packages/      six strategies an agent could have written
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:
@@ -118,7 +118,9 @@ contracts/       what all of them must agree on: state machines
 
 A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
-no network, no files and nothing of the engine in sight. What a strategy does during one call is
+no network, no files and nothing of the engine in sight. The engine reads for it: OKX, and the few
+public sources in `packages/shared/src/sources.ts`, without a key and with a query held to what each
+takes. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
 are submitted and approved like any other.
 

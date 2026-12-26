@@ -1,0 +1,57 @@
+{
+  "type": "strategy",
+  "id": "trend-options",
+  "name": "趋势期权提示",
+  "kind": "monitor",
+  "keys": ["read"],
+  "venue": "okx",
+  "every": 60,
+  "params": {
+    "budget": {
+      "label": "每次花账户的",
+      "unit": "%",
+      "default": 2.5,
+      "options": [1, 2, 2.5, 3, 5]
+    }
+  },
+  "commands": {},
+  "states": {
+    "initial": "loading",
+    "labels": {
+      "loading": "正在读取数据",
+      "quiet": "没有信号",
+      "buy": "有信号",
+      "dear": "趋势掉头但期权偏贵",
+      "failed": "最近一次没算出来"
+    },
+    "transitions": [
+      {
+        "from": ["loading", "buy", "dear", "failed"],
+        "on": "stayed",
+        "to": "quiet"
+      },
+      {
+        "from": ["loading", "quiet", "dear", "failed"],
+        "on": "turned",
+        "to": "buy"
+      },
+      {
+        "from": ["loading", "quiet", "buy", "failed"],
+        "on": "turned_dear",
+        "to": "dear"
+      },
+      {
+        "from": ["loading", "quiet", "buy", "dear"],
+        "on": "gave_up",
+        "to": "failed"
+      }
+    ]
+  },
+  "carries": {
+    "loading": "loading",
+    "quiet": "quiet",
+    "buy": "buy",
+    "dear": "dear",
+    "failed": "failed"
+  }
+}

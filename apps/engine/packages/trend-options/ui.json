@@ -1,0 +1,212 @@
+{
+  "root": "page",
+  "elements": {
+    "page": {
+      "type": "Stack",
+      "children": ["failed", "verdict", "advice", "average", "volatility", "settings", "about"]
+    },
+    "failed": {
+      "type": "Alert",
+      "props": {
+        "text": "最近一次检查没取到数据，下面是之前的结论"
+      },
+      "visible": {
+        "$state": "/own",
+        "eq": "failed"
+      }
+    },
+    "verdict": {
+      "type": "Section",
+      "props": {
+        "title": "结论"
+      },
+      "children": ["day", "waiting", "last"],
+      "visible": {
+        "$state": "/report/day"
+      }
+    },
+    "day": {
+      "type": "Status",
+      "props": {
+        "label": "最近检查",
+        "value": {
+          "$state": "/report/day"
+        }
+      }
+    },
+    "waiting": {
+      "type": "Status",
+      "props": {
+        "label": "在等",
+        "value": {
+          "$state": "/report/waiting"
+        }
+      }
+    },
+    "last": {
+      "type": "Status",
+      "props": {
+        "label": "最近提示",
+        "value": {
+          "$state": "/report/last"
+        }
+      }
+    },
+    "advice": {
+      "type": "Section",
+      "props": {
+        "title": "建议买入"
+      },
+      "children": ["contract", "delta", "ask", "cost", "size"],
+      "visible": {
+        "$state": "/report/contract"
+      }
+    },
+    "contract": {
+      "type": "Status",
+      "props": {
+        "label": "合约",
+        "value": {
+          "$state": "/report/contract"
+        }
+      }
+    },
+    "delta": {
+      "type": "Status",
+      "props": {
+        "label": "Delta",
+        "value": {
+          "$state": "/report/delta"
+        }
+      }
+    },
+    "ask": {
+      "type": "Status",
+      "props": {
+        "label": "提示时卖一价",
+        "value": {
+          "$state": "/report/ask"
+        }
+      }
+    },
+    "cost": {
+      "type": "Status",
+      "props": {
+        "label": "每张",
+        "value": {
+          "$state": "/report/cost"
+        }
+      }
+    },
+    "size": {
+      "type": "Status",
+      "props": {
+        "label": "张数",
+        "value": {
+          "$state": "/report/size"
+        }
+      }
+    },
+    "average": {
+      "type": "Section",
+      "props": {
+        "title": "趋势"
+      },
+      "children": ["averages"],
+      "visible": {
+        "$state": "/report/day"
+      }
+    },
+    "averages": {
+      "type": "Row",
+      "children": ["price", "fast", "slow"]
+    },
+    "price": {
+      "type": "Metric",
+      "props": {
+        "label": "09:00 UTC 价格",
+        "value": {
+          "$state": "/report/price"
+        }
+      }
+    },
+    "fast": {
+      "type": "Metric",
+      "props": {
+        "label": "6 日均线",
+        "value": {
+          "$state": "/report/fast"
+        }
+      }
+    },
+    "slow": {
+      "type": "Metric",
+      "props": {
+        "label": "60 日均线",
+        "value": {
+          "$state": "/report/slow"
+        }
+      }
+    },
+    "volatility": {
+      "type": "Section",
+      "props": {
+        "title": "期权贵不贵"
+      },
+      "children": ["vols"],
+      "visible": {
+        "$state": "/report/day"
+      }
+    },
+    "vols": {
+      "type": "Row",
+      "children": ["dvol", "rank", "cheap"]
+    },
+    "dvol": {
+      "type": "Metric",
+      "props": {
+        "label": "波动率",
+        "value": {
+          "$state": "/report/volatility"
+        }
+      }
+    },
+    "rank": {
+      "type": "Metric",
+      "props": {
+        "label": "高于过去一年",
+        "value": {
+          "$state": "/report/rank"
+        }
+      }
+    },
+    "cheap": {
+      "type": "Metric",
+      "props": {
+        "label": "现在",
+        "value": {
+          "$state": "/report/cheap"
+        }
+      }
+    },
+    "settings": {
+      "type": "Section",
+      "props": {
+        "title": "参数"
+      },
+      "children": ["budget"]
+    },
+    "budget": {
+      "type": "Setting",
+      "props": {
+        "param": "budget"
+      }
+    },
+    "about": {
+      "type": "Text",
+      "props": {
+        "text": "每天 09:05 UTC 检查一次。6 日均线穿过 60 日均线，并且波动率低于过去一年里 62% 的日子，才建议买。只提示，不下单。"
+      }
+    }
+  }
+}

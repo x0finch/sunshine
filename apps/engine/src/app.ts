@@ -8,6 +8,7 @@ import { Keys } from "./keys.ts";
 import { Notices } from "./notify.ts";
 import { Orders } from "./orders.ts";
 import { checkOwner } from "./owner.ts";
+import { Public } from "./public.ts";
 import { Runs } from "./runs.ts";
 import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
@@ -59,6 +60,7 @@ export class Engine {
       this.notices,
       this.keys,
       venues,
+      new Public(config, http, this.#tasks.signal),
     );
     this.desk = new Desk(
       store,

@@ -1,4 +1,5 @@
 import { COMPONENTS, HOLDS_CHILDREN, PLATFORM_COMMANDS } from "@sunshine/shared/package";
+import { SOURCES } from "@sunshine/shared/sources";
 import { VENUES } from "@sunshine/venues/request";
 import { z } from "zod";
 import { example } from "./example.ts";
@@ -16,6 +17,13 @@ const components = Object.entries(COMPONENTS)
     });
     return `  ${name} {${props.join(", ")}}: ${shape.description}`;
   })
+  .join("\n");
+
+const sources = Object.entries(SOURCES)
+  .map(
+    ([address, query]) =>
+      `    ${address} {${Object.keys(query.shape).join(", ")}}: ${query.description}`,
+  )
   .join("\n");
 
 export const GUIDE = `# Writing a package for Sunshine
@@ -42,6 +50,8 @@ ctx offers, all of it without a promise to wait for:
   ctx.state                  the strategy's own state; ctx.move("event") follows a declared transition
   ctx.opens, ctx.orders      false while the owner paused opening; your orders not ended yet, by id
   ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${VENUES.okx.publicPaths.join(" or ")}
+                             or, by its whole address, one of these public figures and nothing else:
+${sources}
   ctx.report({name: value})  what the page shows under /report/name
   ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
   ctx.notify(what, more)     a Telegram message to the owner; use it sparingly; web addresses are taken out.

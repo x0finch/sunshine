@@ -25,6 +25,18 @@ const HOUR = 3_600_000;
 /** The day so many from now, as OKX writes it in an option's name. */
 export const inDays = (days: number): string =>
   new Date(Date.now() + days * 24 * HOUR).toISOString().slice(2, 10).replaceAll("-", "");
+/** The names of every option of a family. */
+const listed = (family: string): string[] =>
+  [3, 10, 13, 30, 60].flatMap((d) =>
+    Array.from({ length: 21 }, (_, i) => 80_000 + i * 2000).flatMap((k) =>
+      ["C", "P"].map((right) => `${family}-${inDays(d)}-${k}-${right}`),
+    ),
+  );
+/** Roughly what a delta is: half at the money, less the farther out. */
+const delta = (spot: number, strike: number, right: string): number => {
+  const call = Math.min(0.99, Math.max(0.01, 0.5 + ((spot - strike) / spot) * 2));
+  return right === "C" ? call : call - 1;
+};
 export const expiries = (): string[] => [3, 10, 30, 90].map(inDays);
 
 const ok = (...data: Row[]): Answer => ({ code: "0", msg: "", data });
@@ -38,8 +50,15 @@ export class Okx {
   /** The index at 09:00 UTC: today, null for as it is now, and on every day before. */
   nine: number | null = null;
   usual = 100_000;
+  /** The index hour by hour, where a drill needs a shape and not two figures. */
+  index: ((at: number) => number) | null = null;
+  /** Deribit's volatility index in percent, and the mood; null: neither answers. */
+  dvol: ((at: number) => number) | null = () => 50;
+  mood: [value: number, name: string] | null = [40, "Fear"];
   /** How much the best price of a book takes; the one after it takes 1000. */
   depth = 1000;
+  /** How far the bids in the list of all options stand above their asks. */
+  crossed = -0.002;
   /** What each option held has gained. */
   gained = "0";
   /** How the next orders are treated: fill, no_fill, refuse, expired, or an answer lost after
@@ -109,6 +128,15 @@ export class Okx {
       this.beats++;
       return answer({}, this.beats_fail ? 500 : 200);
     }
+    if (path.startsWith("/fng/")) {
+      if (this.mood === null) return answer({}, 503);
+      const [value, value_classification] = this.mood;
+      return answer({ data: [{ value: String(value), value_classification }] });
+    }
+    if (path.startsWith("/api/v2/public/get_volatility_index_data")) {
+      if (this.dvol === null) return answer({}, 503);
+      return answer(this.#volatility(new URL(path, "http://deribit").searchParams));
+    }
     if (q.method === "GET") return answer(this.#get(path, q.headers));
     if (path.startsWith("/push/")) {
       const body = (await buffer(q)).toString("base64");
@@ -145,12 +173,34 @@ export class Okx {
     return [known.key!, ""];
   }
 
+  /** As Deribit does: at most 1000 rows, the last ones, and where to go on before them. */
+  #volatility(q: URLSearchParams): unknown {
+    const [from, to] = [Number(q.get("start_timestamp")), Number(q.get("end_timestamp"))];
+    const last = Math.floor(Math.min(to, this.#now()) / HOUR) * HOUR;
+    const rows = Math.min(1000, Math.floor((last - from) / HOUR) + 1);
+    const data = Array.from({ length: Math.max(0, rows) }, (_, i) => {
+      const vol = this.dvol!(last - (rows - 1 - i) * HOUR);
+      return [last - (rows - 1 - i) * HOUR, vol, vol, vol, vol];
+    });
+    const first = last - rows * HOUR;
+    return { result: { data, continuation: first >= from ? first : null } };
+  }
+
   #get(full: string, headers: Headers): Answer {
     const url = new URL(full, "http://okx");
     const q = Object.fromEntries(url.searchParams);
     const path = url.pathname;
     if (path === "/api/v5/market/index-tickers")
       return ok({ instId: q.instId!, idxPx: String(this.spot) });
+    if (path === "/api/v5/market/tickers")
+      return ok(
+        ...listed(q.instFamily!).map((instId) => {
+          const [, , , strike, right] = instId.split("-");
+          const inside = right === "C" ? this.spot - Number(strike) : Number(strike) - this.spot;
+          const ask = Math.max(0, inside) / this.spot + 0.05;
+          return { instId, askPx: ask.toFixed(4), bidPx: (ask + this.crossed).toFixed(4) };
+        }),
+      );
     if (path === "/api/v5/public/opt-summary") {
       const base = Math.floor(this.spot / 5000) * 5000;
       return ok(
@@ -158,6 +208,7 @@ export class Okx {
           [-3, -2, -1, 0, 1, 2, 3].flatMap((k) =>
             ["C", "P"].map((right) => ({
               instId: `BTC-USD-${day}-${base + k * 5000}-${right}`,
+              deltaBS: delta(this.spot, base + k * 5000, right).toFixed(4),
               markVol: (this.vol + Math.abs(k) * 0.02 + (3 - i) * 0.03).toFixed(4),
             })),
           ),
@@ -183,10 +234,16 @@ export class Okx {
       return ok({ asks, bids } as unknown as Row);
     }
     if (path === "/api/v5/market/history-index-candles") {
-      const now = Math.floor(this.#now() / HOUR) * HOUR;
+      const long = q.bar === "1Dutc" ? 24 * HOUR : HOUR;
+      const now = Math.floor(this.#now() / long) * long;
       const day = (at: number): number => Math.floor(at / 24 / HOUR);
       const rows = Array.from({ length: Number(q.limit) }, (_, i) => {
-        const at = Number(q.after ?? now + HOUR) - (i + 1) * HOUR;
+        const at =
+          Math.ceil(Math.min(Number(q.after ?? Infinity), now + long) / long - i - 1) * long;
+        if (this.index) {
+          const [open, close] = [this.index(at), this.index(at + long)];
+          return [`${at}`, `${open}`, `${open}`, `${open}`, `${close}`, at < now ? "1" : "0"];
+        }
         return [`${at}`, `${day(at) === day(now) ? (this.nine ?? this.spot) : this.usual}`];
       });
       return ok(...(rows as unknown as Row[]));
@@ -219,14 +276,7 @@ export class Okx {
       if (q.instId && q.instId === this.unknown) return no("51001", "Instrument ID doesn't exist.");
       if (q.instId && this.broken) return ok({ ...named(q.instId), lotSz: "?" });
       if (q.instId) return ok(named(q.instId));
-      const strikes = Array.from({ length: 21 }, (_, i) => 80_000 + i * 2000);
-      return ok(
-        ...[3, 10, 13, 30].flatMap((d) =>
-          strikes.flatMap((k) =>
-            ["C", "P"].map((right) => named(`${q.instFamily}-${inDays(d)}-${k}-${right}`)),
-          ),
-        ),
-      );
+      return ok(...listed(q.instFamily!).map(named));
     }
     const [who, code] = this.#who(headers, "GET", full, "");
     if (!who) return no(code, "auth");

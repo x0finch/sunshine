@@ -1,0 +1,47 @@
+{
+  "type": "strategy",
+  "id": "collar",
+  "name": "领口提示",
+  "kind": "monitor",
+  "keys": [],
+  "venue": "okx",
+  "every": 60,
+  "params": {},
+  "commands": {
+    "offers": {
+      "label": "重新读取领口方案"
+    }
+  },
+  "states": {
+    "initial": "loading",
+    "labels": {
+      "loading": "正在读取数据",
+      "calm": "信号未触发",
+      "fired": "信号已触发",
+      "failed": "最近一次没算出来"
+    },
+    "transitions": [
+      {
+        "from": ["loading", "fired", "failed"],
+        "on": "calmed",
+        "to": "calm"
+      },
+      {
+        "from": ["loading", "calm", "failed"],
+        "on": "fired",
+        "to": "fired"
+      },
+      {
+        "from": ["loading", "calm", "fired"],
+        "on": "gave_up",
+        "to": "failed"
+      }
+    ]
+  },
+  "carries": {
+    "loading": "loading",
+    "calm": "calm",
+    "fired": "fired",
+    "failed": "failed"
+  }
+}
