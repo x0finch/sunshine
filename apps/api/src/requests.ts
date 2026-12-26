@@ -84,8 +84,8 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
 }
 
 export async function finish(env: Env, id: string, ok: boolean, text: string): Promise<void> {
-  if ((await move(env.DB, "request", id, ok ? "APPLIED" : "REFUSED")) !== null)
-    await env.DB.prepare("UPDATE requests SET answer = ? WHERE id = ?").bind(text, id).run();
+  const and = env.DB.prepare("UPDATE requests SET answer = ? WHERE id = ? AND changes() > 0");
+  await move(env.DB, "request", id, ok ? "APPLIED" : "REFUSED", { and: and.bind(text, id) });
 }
 
 async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {

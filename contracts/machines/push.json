@@ -1,0 +1,39 @@
+{
+  "description": "A message to the owner on its way to one of their phones. Telegram takes the same message on its own; neither waits for the other.",
+  "owner": "frontend",
+  "scope": "one per message and phone",
+  "initial": "waiting",
+  "states": {
+    "waiting": { "label": "等待推送", "meaning": "Not sent yet, or to be tried again." },
+    "sending": {
+      "label": "推送中",
+      "meaning": "On its way to Apple; nobody else sends it meanwhile."
+    },
+    "sent": { "label": "已推送", "meaning": "Apple took it.", "final": true },
+    "dropped": { "label": "不用推了", "meaning": "The phone takes none any more.", "final": true },
+    "failed": {
+      "label": "推送失败",
+      "meaning": "Given up; Telegram has the message.",
+      "final": true
+    }
+  },
+  "events": {
+    "TAKEN": "Its turn has come.",
+    "ACCEPTED": "Apple took it.",
+    "ERROR": "Sending failed, or nothing was heard of it in time.",
+    "NO_PHONE": "The phone was turned off or is gone."
+  },
+  "transitions": [
+    { "from": ["waiting"], "on": "TAKEN", "to": "sending", "do": ["send"] },
+    { "from": ["sending"], "on": "ACCEPTED", "to": "sent" },
+    {
+      "from": ["sending"],
+      "on": "ERROR",
+      "when": "tries_left",
+      "to": "waiting",
+      "do": ["send_later"]
+    },
+    { "from": ["sending"], "on": "ERROR", "to": "failed" },
+    { "from": ["waiting", "sending"], "on": "NO_PHONE", "to": "dropped" }
+  ]
+}

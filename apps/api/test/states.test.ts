@@ -2,6 +2,8 @@
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import type { Env } from "../src/env.ts";
+import { finish } from "../src/requests.ts";
 import { move, sweep } from "../src/state.ts";
 import {
   add,
@@ -57,6 +59,14 @@ const PUT = {
         "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', 0, ?1, ?2, ?3, ?3)",
       )
       .bind(id, state, PAST),
+  phone: (id: string, state: string) =>
+    db()
+      .prepare("INSERT INTO phones VALUES (?1, ?1, '', '', '', '', '', ?2, ?3)")
+      .bind(id, state, PAST),
+  push: (id: string, state: string) =>
+    db()
+      .prepare("INSERT INTO pushes (id, notice, phone, state, due) VALUES (?1, '', '', ?2, ?3)")
+      .bind(id, state, PAST),
 };
 const TABLE = {
   viewer: "users",
@@ -64,6 +74,8 @@ const TABLE = {
   request: "requests",
   engine_link: "engine_link",
   notice: "notices",
+  phone: "phones",
+  push: "pushes",
 } as const;
 
 describe("every event in every state moves as defined or leaves no trace", () => {
@@ -179,12 +191,40 @@ it("in use, each of them takes every turn it has", async () => {
       )
     ).map((t) => `${t.machine} ${t.from_state} ${t.event}`),
   );
-  // A message takes its turns in tell.test.ts.
-  const used = Object.keys(PUT).filter((name) => name !== "notice");
+  // A message takes its turns in tell.test.ts, a phone and what is pushed to it in push.test.ts.
+  const used = Object.keys(PUT).filter((name) => !["notice", "phone", "push"].includes(name));
   const defined = used.flatMap((name) =>
     MACHINES[name as MachineName].transitions.flatMap((t) =>
       t.from.map((from) => `${name} ${from} ${t.on}`),
     ),
   );
   expect(defined.filter((t) => !made.has(t))).toEqual([]);
+});
+
+it("a request is never read as refused without the reason", async () => {
+  await PUT.request("half", "waiting").run();
+  // Whoever reads it next does so before anything more is stored.
+  let moved = false;
+  const cut = new Proxy(db(), {
+    get(it, name) {
+      if (moved) throw new Error("cut off");
+      if (name === "batch")
+        return async (all: D1PreparedStatement[]) => {
+          const r = await it.batch(all);
+          moved = true;
+          return r;
+        };
+      const value = Reflect.get(it, name) as unknown;
+      return typeof value === "function" ? value.bind(it) : value;
+    },
+  });
+  await finish({ DB: cut } as Env, "half", false, "还在用它").catch(() => {});
+  expect(
+    await db().prepare("SELECT state, answer FROM requests WHERE id = 'half'").first(),
+  ).toEqual({ state: "failed", answer: "还在用它" });
+  // One that is over keeps the answer it had.
+  await finish({ DB: db() } as Env, "half", true, "");
+  expect(await db().prepare("SELECT answer FROM requests WHERE id = 'half'").first("answer")).toBe(
+    "还在用它",
+  );
 });

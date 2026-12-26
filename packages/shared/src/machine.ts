@@ -9,6 +9,8 @@ import notice from "../../../contracts/machines/notice.json" with { type: "json"
 import opens_switch from "../../../contracts/machines/opens_switch.json" with { type: "json" };
 import order from "../../../contracts/machines/order.json" with { type: "json" };
 import package_version from "../../../contracts/machines/package_version.json" with { type: "json" };
+import phone from "../../../contracts/machines/phone.json" with { type: "json" };
+import push from "../../../contracts/machines/push.json" with { type: "json" };
 import request from "../../../contracts/machines/request.json" with { type: "json" };
 import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
 import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
@@ -36,6 +38,8 @@ export const MACHINES = {
   opens_switch,
   order,
   package_version,
+  phone,
+  push,
   request,
   signing_page,
   strategy_health,
@@ -56,6 +60,8 @@ export type MachineName =
   | "opens_switch"
   | "order"
   | "package_version"
+  | "phone"
+  | "push"
   | "request"
   | "signing_page"
   | "strategy_health"

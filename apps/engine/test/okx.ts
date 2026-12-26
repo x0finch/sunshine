@@ -3,7 +3,7 @@
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { text } from "node:stream/consumers";
+import { buffer, text } from "node:stream/consumers";
 import type { VenueKey } from "@sunshine/venues/request";
 
 type Row = Record<string, string>;
@@ -78,6 +78,8 @@ export class Okx {
   gone: string[] = [];
   known = [TRADE, READ];
   telegram: string[] = [];
+  /** What came for the owner's phone, as Apple is given it. */
+  pushed: { authorization: string; body: string }[] = [];
   /** Milliseconds this clock is ahead of the real one. */
   ahead = 0;
   url = "";
@@ -108,6 +110,11 @@ export class Okx {
       return answer({}, this.beats_fail ? 500 : 200);
     }
     if (q.method === "GET") return answer(this.#get(path, q.headers));
+    if (path.startsWith("/push/")) {
+      const body = (await buffer(q)).toString("base64");
+      this.pushed.push({ authorization: q.headers.authorization!, body });
+      return answer({}, 201);
+    }
     const body = await text(q);
     if (path.startsWith("/bot")) {
       this.telegram.push((JSON.parse(body) as { text: string }).text);
@@ -115,7 +122,7 @@ export class Okx {
     }
     if (path === "/control") {
       Object.assign(this, JSON.parse(body));
-      return answer({ sent: this.sent.length, telegram: this.telegram });
+      return answer({ sent: this.sent.length, telegram: this.telegram, pushed: this.pushed });
     }
     const said = this.#post(path, body, q.headers);
     if (said === null) q.socket.destroy();

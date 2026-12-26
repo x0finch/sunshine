@@ -24,10 +24,10 @@ export const TELEGRAM = {
   TELEGRAM_CHAT: "1",
   TELEGRAM_TOKEN: "bot-token",
 };
-export const PUSH_URL = "https://web.push.apple.com";
+export const PUSH_URL = "http://127.0.0.1:9";
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 
-export async function start(telegram = TELEGRAM.TELEGRAM_URL) {
+export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) {
   const out = await build({
     entryPoints: [at("../src/index.ts")],
     bundle: true,
@@ -58,7 +58,7 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL) {
             TELEGRAM_URL: text(telegram),
             TELEGRAM_CHAT: text(TELEGRAM.TELEGRAM_CHAT),
             TELEGRAM_TOKEN: text(TELEGRAM.TELEGRAM_TOKEN),
-            PUSH_URL: text(PUSH_URL),
+            PUSH_URL: text(apple),
           },
         },
       },

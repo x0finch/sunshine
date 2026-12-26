@@ -29,6 +29,11 @@ export const KEYS = {
   交易: { "API Key": "trade-key", "Secret Key": "trade-secret", Passphrase: "trade-pass" },
   只读: { "API Key": "read-key", "Secret Key": "read-secret", Passphrase: "read-pass" },
 };
+/** What OKX says each of them may do. */
+export const KEYS_AS_THEY_ARE = {
+  "trade-key": { perm: "read_only,trade", ip: "10.0.0.1", label: "phone" },
+  "read-key": { perm: "read_only", ip: "", label: "engine" },
+};
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -38,6 +43,12 @@ async function until(what: () => Promise<boolean>, name: string, log: () => stri
     await wait(200);
   }
   throw new Error(`${name} did not come up:\n${log().slice(-3000)}`);
+}
+
+interface Told {
+  sent: number;
+  telegram: string[];
+  pushed: { authorization: string; body: string }[];
 }
 
 export class Stack {
@@ -105,6 +116,7 @@ export class Stack {
       TELEGRAM_URL: OKX,
       TELEGRAM_TOKEN: "bot",
       TELEGRAM_CHAT: "1",
+      PUSH_URL: OKX,
     });
     this.run(
       "api",
@@ -147,9 +159,9 @@ export class Stack {
   }
 
   /** Sets how the stand-in for OKX behaves, and says what reached it. */
-  async okx(change: Record<string, unknown> = {}): Promise<{ sent: number; telegram: string[] }> {
+  async okx(change: Record<string, unknown> = {}): Promise<Told> {
     const r = await fetch(`${OKX}/control`, { method: "POST", body: JSON.stringify(change) });
-    return (await r.json()) as { sent: number; telegram: string[] };
+    return (await r.json()) as Told;
   }
 
   private tls(): void {

@@ -21,7 +21,7 @@ import type {
 import type { Locked } from "@sunshine/shared/requests";
 import type { PageSpec, StrategyManifest } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
-import { messageOf, type Said } from "./tell.ts";
+import { messageOf, type Said } from "./messages.ts";
 import { sweep } from "./state.ts";
 
 const VERSION =
