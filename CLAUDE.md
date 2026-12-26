@@ -140,14 +140,13 @@ are submitted and approved like any other.
   every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
-- All drills of a release are done within two minutes, from the first machine's start to the last
+- All drills are done within two minutes, from the first machine's start to the last
   one's end, by the owner's decision. Each file has a machine of its own, so the slowest decides:
   none takes more than 70 seconds there. A drill shows what only the whole in a browser can; what a
   test of the engine, the back end or `packages/shared` can show goes there. Where a file grows
   past that, cut it up by subject and add the new one to `.github/workflows/drills.yml` and
   `scripts/drills_for.ts`; let time pass on the page's own clock where only the page looks at it.
-  Never get there by leaving a drill out or by loosening it. After a release, look at how long they
-  took, and bring them back under it before anything else is added.
+  Never get there by leaving a drill out or by loosening it.
 - Only a human lifts an emergency stop.
 - The frontend, its database and Telegram sit off the path of an order already signed: a failure
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
@@ -173,8 +172,7 @@ bun run --filter @sunshine/shared test         what the apps share, and that eve
 bun run --filter @sunshine/api test            the back end, on the real Workers runtime
 bun run --filter @sunshine/e2e stack           everything locally, with a stand-in for OKX
 bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root; scripts/drills_for.ts names
-                                               those a change needs. No pull request runs them in
-                                               CI, by the owner's decision; a release runs all
+                                               those a change touches
 ```
 
 Front end: shadcn/ui's `base-vega` components on Base UI, floating controls of glass
@@ -190,8 +188,11 @@ rules are in `apps/console/DESIGN.md`.
 - `v2` is given up and its apps are stopped. The old apps live on `main`, and its `sandbox` and
   `live` branches keep deploying them.
 - `v3` is merged into `release` to ship it. A push to `release` starts the **Release** workflow:
-  drills, then a human's approval, then the console and the engine, live. Started by hand it can
-  leave the drills out (`skip_drills`), only when the owner says so.
+  a human's approval, then the console and the engine, live.
+- The drills run only on a pull request with the label `rehearsal`, and not before a release, by the
+  owner's decision. An agent does not run them, here or by that label, before a commit or a pull
+  request either, unless there is a real need: something only they can show, that is likely to be
+  broken. Then it runs the one file that shows it, and says why.
 - A human approves every deployment in the run; an agent never does. Say which merged pull
   requests a release ships before starting it.
 - Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
