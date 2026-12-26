@@ -24,7 +24,7 @@ import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { seal } from "@sunshine/shared/seal";
-import { open as unlock, touch, whyUnsigned } from "./vault";
+import { open as unlock, touch, whyUnsigned, wipe } from "./vault";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
 
@@ -178,8 +178,9 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         me.rp_id,
         key.credential,
       );
-      const opened = await unlock(shown.key, key, secret);
-      const signed = await venue.signOrder(shown.request, opened, request.signed_at);
+      const signed = await unlock(shown.key, key, secret)
+        .then((opened) => venue.signOrder(shown.request, opened, request.signed_at))
+        .finally(() => wipe(secret));
       const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
     } catch (e) {
