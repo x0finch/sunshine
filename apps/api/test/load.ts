@@ -322,10 +322,12 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       ...h.post({ after, uploads: uploads(n, bytes) }),
       as: h.ENGINE,
     }));
-  const news = each("POST /engine/sync news", "/engine/sync", async () => ({
-    ...h.post({
-      after: 1e6,
-      uploads: Array.from({ length: 3 }, () => ({
+  const news = (name: string, n: number) =>
+    each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
+      // What an earlier call left waiting would take the place of these.
+      await w.db.prepare("DELETE FROM notices WHERE state != 'sent'").run();
+      await w.db.prepare("DELETE FROM pushes WHERE state != 'sent'").run();
+      const uploads = Array.from({ length: n }, () => ({
         rev: ++rev,
         kind: "notice",
         data: {
@@ -336,10 +338,9 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
           about: "x",
           at: ago(0),
         },
-      })),
-    }),
-    as: h.ENGINE,
-  }));
+      }));
+      return { ...h.post({ after: 1e6, uploads }), as: h.ENGINE };
+    });
   const key = o.owner.key;
   const challenge = async () =>
     ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
@@ -404,7 +405,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     })),
     same("POST /api/phones/off", "/api/phones/off", { ...h.post({ phone: "x" }), as: o.owner }),
     engine("empty", 1e6, 0),
-    news,
+    news("news", 1),
+    news("news, said three times", 3),
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),

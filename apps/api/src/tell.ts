@@ -100,7 +100,8 @@ export async function tell(env: Env): Promise<void> {
           .bind(iso(Date.now() + LEASE_MS), n.seq),
       });
       if (mine === null) return;
-      await push(env);
+      // After repeats this call has asked enough, and the engine makes the next within seconds.
+      if (i === 0) await push(env);
       if (await send(env, formatted(messageOf(n), n.count, env.ORIGIN)))
         await move(db, "notice", n.id, "ACCEPTED");
       else await failed();
