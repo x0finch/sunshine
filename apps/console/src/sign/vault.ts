@@ -35,7 +35,14 @@ export const timed = (ahead: number) => {
   };
 };
 
-/** One fingerprint: the passkey signs `challenge` and gives out the secret the keys are under. */
+/** Whatever opened a key or was opened goes as soon as it has been used. A text cannot be wiped, so
+ * the key itself is only let go of. */
+export const wipe = (...used: (ArrayBuffer | null)[]): void => {
+  for (const b of used) if (b) new Uint8Array(b).fill(0);
+};
+
+/** One fingerprint: the passkey signs `challenge` and gives out the secret the keys are under, which
+ * who asked for it wipes. */
 export async function touch(
   challenge: string,
   rpId: string,
@@ -62,6 +69,8 @@ export async function touch(
       : typeof prf === "string"
         ? fromBase64Url(prf)
         : new Uint8Array(prf as ArrayBuffer);
+  const secret = bytes && bytes.slice().buffer;
+  if (bytes) wipe(bytes.buffer);
   return {
     assertion: {
       credentialId: r.id,
@@ -69,7 +78,7 @@ export async function touch(
       clientDataJson: r.response.clientDataJSON,
       signature: r.response.signature,
     },
-    secret: bytes && bytes.slice().buffer,
+    secret,
   };
 }
 
@@ -83,11 +92,14 @@ export async function lock(
 ): Promise<Locked> {
   if (secret === null) throw new NoPrf();
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: utf8(id) },
-    await stretch(secret, purpose(id), ["encrypt"]),
-    utf8(JSON.stringify(key)),
-  );
+  const plain = utf8(JSON.stringify(key));
+  const data = await crypto.subtle
+    .encrypt(
+      { name: "AES-GCM", iv, additionalData: utf8(id) },
+      await stretch(secret, purpose(id), ["encrypt"]),
+      plain,
+    )
+    .finally(() => wipe(plain.buffer));
   return { credential, iv: toBase64Url(iv), data: toBase64Url(new Uint8Array(data)) };
 }
 
@@ -98,5 +110,9 @@ export async function open(id: string, k: Locked, secret: ArrayBuffer | null): P
     await stretch(secret, purpose(id), ["decrypt"]),
     fromBase64Url(k.data),
   );
-  return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+  try {
+    return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+  } finally {
+    wipe(plain);
+  }
 }

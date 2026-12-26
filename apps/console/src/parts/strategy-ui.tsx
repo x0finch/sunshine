@@ -20,7 +20,7 @@ import { schema } from "@json-render/react/schema";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { tone } from "@/words";
 import { FigureOf, FundsOf } from "./areas";
-import { axes, Chart, type Colour } from "./charts";
+import { axes, Chart, described, type Colour } from "./charts";
 import { Label, Warn } from "./frame";
 
 type Value = string | number;
@@ -122,6 +122,9 @@ const PARTS: Components<typeof catalog> = {
   CandleChart: ({ props }) => <Candles title={props.title} data={list(props.data)} />,
   Heatmap: ({ props }) => (
     <Heat title={props.title} x={list(props.x)} y={list(props.y)} data={list(props.data)} />
+  ),
+  Chart: ({ props }) => (
+    <Described title={props.title} option={props.option} height={props.height ?? 240} />
   ),
   Table: ({ props }) => (
     <Rows columns={props.columns} rows={list(props.rows)} sign={props.tone === "sign"} />
@@ -387,6 +390,17 @@ function Candles({
     [data, title],
   );
   return data.length ? <Chart make={make} height={220} title={title} /> : <Quiet>还没有数据</Quiet>;
+}
+
+function Described(p: { title: string; option: unknown; height: number }) {
+  // Filled in anew whenever the page is drawn, and mostly the same: a finger may be on it.
+  const said = JSON.stringify(p.option);
+  const make = useMemo(() => said && ((c: Colour) => described(c, JSON.parse(said))), [said]);
+  return make ? (
+    <Chart make={make} height={p.height} title={p.title} held />
+  ) : (
+    <Quiet>还没有数据</Quiet>
+  );
 }
 
 function Heat({

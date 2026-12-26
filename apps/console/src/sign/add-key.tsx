@@ -18,7 +18,7 @@ import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
 import { ROLE, USE_OF, type Role } from "@/words";
-import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned } from "./vault";
+import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */
@@ -84,15 +84,19 @@ export function AddKey(p: {
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
-      const told = trade
-        ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
-        : key;
-      envelope = {
-        request,
-        assertion,
-        sealed: await seal(library.seal_key, told, await keyBinding(request)),
-        locked: trade ? await lock(request.target, key, secret, assertion.credentialId) : null,
-      };
+      try {
+        const told = trade
+          ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
+          : key;
+        envelope = {
+          request,
+          assertion,
+          sealed: await seal(library.seal_key, told, await keyBinding(request)),
+          locked: trade ? await lock(request.target, key, secret, assertion.credentialId) : null,
+        };
+      } finally {
+        wipe(secret);
+      }
     } catch (e) {
       move("SIGN_FAILED");
       const [title, description] =
@@ -110,6 +114,8 @@ export function AddKey(p: {
     try {
       const r = await send(envelope);
       if (r.state === "applied") {
+        // The sheet may stay to ask for a name; what was typed must not stay with it.
+        setValues({});
         toast.success(`${ROLE[role]}密钥${name.trim() && `“${name.trim()}”`} 已添加`);
         await client.invalidateQueries();
         const { target } = envelope.request;

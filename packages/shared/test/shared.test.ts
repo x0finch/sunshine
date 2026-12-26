@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { amount, daily, decimals, decimalsOf, hourly, hoursOf, together } from "../src/funds.ts";
+import { painted } from "../src/chart.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
 import { keysOf, readPackage } from "../src/package.ts";
 import { watcher } from "./samples.ts";
@@ -27,11 +28,48 @@ describe("a state machine", () => {
   });
 });
 
+/** The page with a chart of its own, changed. */
+const chart =
+  (edit: (option: any) => void = () => {}) =>
+  (v: any): void => {
+    const data = { $state: "/report/points" };
+    const option = { series: [{ type: "line", lineStyle: { color: "gain" }, data }] };
+    edit(option);
+    v.elements.iv = { type: "Chart", props: { title: "盈亏", option } };
+  };
 const SITE = "https://www.deribit.com/api/v2/public/ticker";
 const open =
   (...urls: string[]) =>
   (v: any): void =>
     void Object.assign(v, { venue: "public", urls });
+
+describe("a chart a strategy describes", () => {
+  const paint = (name: string) => `<${name}>`;
+  const series = [
+    { type: "line", data: [{ value: [1, 2], name: "赚", label: { color: "gain" } }] },
+  ];
+  it("is drawn in the colours of the look, those reported with its figures included", () => {
+    expect(painted({ series }, paint)).toEqual({
+      series: [{ type: "line", data: [{ value: [1, 2], name: "赚", label: { color: "<gain>" } }] }],
+    });
+  });
+  it.each([
+    [
+      "a colour that came with its figures",
+      { series: [{ type: "line", color: "red" }] },
+      "a colour",
+    ],
+    ["a picture that did", { series: [{ type: "line", symbol: "image://x" }] }, "no pictures"],
+    [
+      "what was never filled in",
+      { series: [{ type: "line", data: { $state: "/x" } }] },
+      "not filled",
+    ],
+    ["no series", { series: undefined }, "a list"],
+  ])("is not drawn with %s", (_, option, why) => {
+    expect(() => painted(option, paint)).toThrow(why);
+  });
+});
 
 describe("a package", () => {
   it("may read whole public addresses instead of an exchange", () => {
@@ -43,6 +81,9 @@ describe("a package", () => {
     edit(v);
     return readPackage({ ...files, [file]: JSON.stringify(v) });
   };
+  it("may draw a chart of its own, its figures still to come", () => {
+    expect(change("ui.json", chart())).toMatchObject({ ok: true });
+  });
   it("is taken when its three files agree", () => {
     expect(readPackage(watcher())).toMatchObject({ ok: true, manifest: { id: "vol-watch" } });
   });
@@ -61,6 +102,36 @@ describe("a package", () => {
       "ui.json",
       (v: any) => (v.elements.now.type = "Script"),
       "no component Script",
+    ],
+    [
+      "a chart in a colour of its own",
+      "ui.json",
+      chart((o) => (o.series[0].lineStyle = { color: "#ff0000" })),
+      "a colour is one of title",
+    ],
+    [
+      "a chart with a picture from elsewhere",
+      "ui.json",
+      chart((o) => (o.series[0].symbol = "image://https://a.com/x.png")),
+      "no pictures",
+    ],
+    [
+      "a chart that writes HTML",
+      "ui.json",
+      chart((o) => (o.tooltip = { renderMode: "html" })),
+      "tooltip.renderMode: not allowed",
+    ],
+    [
+      "a chart with a link in it",
+      "ui.json",
+      chart((o) => (o.title = { link: "https://a.com" })),
+      "option.title: only grid",
+    ],
+    [
+      "a chart of a kind the platform does not draw",
+      "ui.json",
+      chart((o) => (o.series[0].type = "custom")),
+      "series.0.type: one of line",
     ],
     [
       "a command it did not declare",

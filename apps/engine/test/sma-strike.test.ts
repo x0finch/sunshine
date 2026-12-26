@@ -33,10 +33,58 @@ play("a position sold elsewhere is taken over and held while its strike holds", 
   expect(orders(s)).toBe(0);
   // The page's row ends in what the position made, and no figure runs to OKX's sixteen digits.
   const [row] = own(s).report.position;
-  expect(row.slice(1, 4)).toEqual(["-50", "0.03", "0.04912"]);
+  expect(row[0]).toMatch(/^卖出 BTC 98,000 看跌 \d+ 月 \d+ 日$/);
+  expect(row.slice(1, 4)).toEqual(["50", "0.03", "0.04912"]);
   expect(row[4]).toMatch(/^\d\.\d 天$/);
   expect(row[5]).toBe("+0.00466 BTC");
   expect(decision(s)).toMatch(/^\d+ 月 \d+ 日继续持有：101,000 没有碰到行权价 98,000$/);
+});
+
+/** How the drawn line reads at a price: [gain, what is said there]. */
+const drawnAt = (p: Json, price: number): [number, string] => {
+  const near = (a: Json, b: Json) =>
+    Math.abs(a.value[1] - price) <= Math.abs(b.value[1] - price) ? a : b;
+  const { value, name } = [...p.gain, ...p.loss].reduce(near);
+  return [value[0], name];
+};
+
+play("the page draws where a sold put wins and from where on it loses", async (s) => {
+  s.okx.spot = 101_000;
+  s.okx.gained = "0.0046579";
+  await begin(s, "09:01", 50);
+  await s.until(() => own(s).report?.payoff);
+  const { payoff: p, sold } = own(s).report;
+  expect(sold).toBe("yes");
+  // Half a coin sold at 0.03 brings 0.015 at most, and 98,000 / 1.03 is where that is used up.
+  expect(p.marks.map((m: Json) => m.name)).toEqual([
+    "95,146 开始亏",
+    "98,000 行权价",
+    "101,000 现在",
+  ]);
+  expect(p.ticks).toEqual([0, 0.015]);
+  expect(p.now).toEqual([[0.004658, 101_000]]);
+  expect(drawnAt(p, p.high)[0]).toBe(0.015);
+  expect(drawnAt(p, 98_000)).toEqual([0.015, "到期价 98,000\n赚 0.0150 BTC"]);
+  expect(drawnAt(p, 95_146)[1]).toBe("到期价 95,146\n不赚不亏");
+  const [worst, said] = drawnAt(p, p.low);
+  expect(worst).toBeCloseTo((0.03 - (98_000 - p.low) / p.low) * 0.5, 4);
+  expect(said).toContain("亏 ");
+});
+
+play("a sold call loses above, and what was bought is drawn by nothing", async (s) => {
+  const call = `BTC-USD-${inDays(6)}-104000-C`;
+  s.okx.spot = 101_000;
+  s.okx.positions.set(call, -50);
+  await begin(s, "05:01", 0);
+  await s.until(() => own(s).report?.payoff);
+  const { payoff: p } = own(s).report;
+  expect(p.marks[0].name).toBe("107,216 开始亏");
+  expect(drawnAt(p, p.low)[0]).toBe(0.015);
+  expect(drawnAt(p, p.high)[0]).toBeLessThan(0);
+  s.okx.positions.set(call, 50);
+  await s.until(() => own(s).report.sold === "no");
+  expect(own(s).report.payoff).toBeNull();
+  expect(own(s).report.position[0][0]).toStartWith("买入 BTC 104,000 看涨");
 });
 
 play("a strike that is crossed is bought back, then the other side is sold", async (s) => {

@@ -16,6 +16,7 @@ const STRIKES_PER_SIDE = 3;
 const SELL_FLOOR = "0.80";
 const BUY_CAP = "1.50";
 const OPEN_TRIES = 8;
+const LINE_POINTS = 24;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -71,6 +72,62 @@ function named(instrument: string): string {
   const { day, strike, right } = parts(instrument);
   const date = `${Number(day.slice(2, 4))} 月 ${Number(day.slice(4))} 日`;
   return `${COIN} ${whole(strike)} ${RIGHTS[right]} ${date}`;
+}
+
+/** What one sold option brings at expiry, drawn with the price of the coin upright: how much is won
+ * or lost at each price, and where that stands now. `size` is in coin, fees are left out. */
+function payoff(held: Held, size: Decimal, spot: Decimal): Row | null {
+  const { strike, right } = parts(held.instrument);
+  const call = right === "C";
+  const even = call ? strike.div(new Decimal(1).minus(held.price)) : strike.div(held.price.plus(1));
+  if (!even.isFinite() || even.lte(0) || size.lte(0)) return null;
+  const made = (at: Decimal): Decimal =>
+    held.price.minus(Decimal.max(0, call ? at.minus(strike) : strike.minus(at)).div(at)).mul(size);
+  const lowest = Decimal.min(strike, even, spot);
+  const highest = Decimal.max(strike, even, spot);
+  const room = Decimal.max(
+    even.minus(strike).abs().mul(2),
+    highest.minus(lowest).mul(0.6),
+    strike.mul(0.03),
+  );
+  const low = Decimal.max(lowest.minus(room), lowest.div(2));
+  const high = highest.plus(room);
+  const [safe, bad] = call ? [low, high] : [high, low];
+  const point = (at: Decimal, gain: Decimal): Row => ({
+    value: [Number(gain.toFixed(6)), Number(at.toFixed(0))],
+    name: `到期价 ${whole(at)}\n${gain.toFixed(4) === "0.0000" || gain.toFixed(4) === "-0.0000" ? "不赚不亏" : `${gain.isNegative() ? "亏" : "赚"} ${gain.abs().toFixed(4)} ${COIN}`}`,
+  });
+  const line = (from: Decimal, to: Decimal): Row[] =>
+    Array.from({ length: LINE_POINTS + 1 }, (_, i) => {
+      const at = from.plus(to.minus(from).mul(i).div(LINE_POINTS));
+      return point(at, made(at));
+    });
+  const most = held.price.mul(size);
+  const least = Decimal.min(made(bad), held.gain);
+  const furthest = Decimal.max(most, held.gain, least.abs().mul(0.1));
+  // The strike and where losing begins are named on their far sides, and today's price beside them or,
+  // where it loses, at the empty right: no two names meet however near the prices are.
+  const mark = (at: Decimal, name: string, position: string, along = 0): Row => ({
+    yAxis: Number(at.toFixed(0)),
+    name: `${whole(at)} ${name}`,
+    label: { position, distance: [along, 4] },
+  });
+  const [above, below] = ["insideStartTop", "insideStartBottom"] as const;
+  return {
+    low: Number(low.toFixed(0)),
+    high: Number(high.toFixed(0)),
+    least: Number(least.mul(1.15).toFixed(6)),
+    most: Number(furthest.mul(1.35).toFixed(6)),
+    ticks: [0, Number(most.toSignificantDigits(3))],
+    gain: [...line(safe, strike), ...line(strike, even)],
+    loss: line(even, bad),
+    marks: [
+      mark(even, "开始亏", call ? above : below),
+      mark(strike, "行权价", call ? below : above),
+      made(spot).isNegative() ? mark(spot, "现在", "insideEndTop") : mark(spot, "现在", above, 110),
+    ],
+    now: [[Number(held.gain.toFixed(6)), Number(spot.toFixed(0))]],
+  };
 }
 
 /** What was decided, its day as one says it. */
@@ -506,6 +563,24 @@ export class Strategy {
     ctx.notify(what, more);
   }
 
+  /** How much coin one contract is; null while OKX does not say. Kept, as it never changes. */
+  unit(ctx: Context, instrument: string): Decimal | null {
+    const { memory } = ctx;
+    if (memory.unit?.instrument !== instrument) {
+      const query = { instType: "OPTION", instFamily: FAMILY, instId: instrument };
+      try {
+        const row = this.get(ctx, "/api/v5/public/instruments", query)[0]!;
+        const size = new Decimal(row.ctVal).mul(row.ctMult);
+        memory.unit = { instrument, size: plain(size) };
+      } catch (e) {
+        // Only the drawing needs it; the pass that watches the position must not fail for it.
+        ctx.log(`${instrument}: ${e instanceof Error ? e.message : String(e)}`);
+        return null;
+      }
+    }
+    return new Decimal(memory.unit.size);
+  }
+
   show(
     ctx: Context,
     { equity, held }: Account,
@@ -521,8 +596,8 @@ export class Strategy {
       distance = `${signed(room.div(spot).mul(100), 1)}%`;
       const left = (expiryOf(h.instrument) - ctx.now.getTime()) / DAY;
       return [
-        named(h.instrument),
-        plain(h.size),
+        `${h.size.isNegative() ? "卖出" : "买入"} ${named(h.instrument)}`,
+        plain(h.size.abs()),
         plain(h.price),
         // OKX works it out to sixteen digits.
         h.mark === null ? "没有" : plain(h.mark.toSignificantDigits(4)),
@@ -531,11 +606,15 @@ export class Strategy {
       ];
     });
     const { halt, close, decision } = ctx.memory;
+    const short = held.length === 1 && held[0]!.size.isNegative() ? held[0]! : null;
+    const unit = short && this.unit(ctx, short.instrument);
     ctx.report({
       price: `$${whole(spot)}`,
       average: average === null ? "还不齐" : `$${whole(average)}`,
       distance,
       position,
+      sold: short ? "yes" : "no",
+      payoff: short && unit && payoff(short, short.size.abs().mul(unit), spot),
       decision: decision === undefined ? "还没有做过决策" : told(decision),
       halted: halt === undefined ? "no" : "yes",
       halt: `已停止开新仓：${halt ?? ""}`,
