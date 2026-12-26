@@ -71,6 +71,7 @@ play("a turn downwards while volatility is high is told as one to skip", async (
   await settled(s, TREND, "dear");
   await s.told("趋势期权提示 趋势掉头但期权偏贵，这次不买");
   expect(told(s)[0]).toContain("趋势向下：6 日均线");
+  expect(folder(TREND)["ui.json"]).toContain("押错了最多亏掉这笔钱");
   expect(own(s, TREND).report).toMatchObject({ contract: "", waiting: "均线上穿，并且期权变便宜" });
 });
 
@@ -105,7 +106,6 @@ play(
 
 play("a price that stopped near its high is told once in two weeks", async (s) => {
   s.okx.crossed = 0;
-  s.okx.index = () => 100_000;
   await begin(s, COLLAR, "09:08");
   await settled(s, COLLAR, "fired");
   await s.told("领口提示 价格在高位停住了，可以看看领口");
@@ -119,6 +119,7 @@ play("a price that stopped near its high is told once in two weeks", async (s) =
     ...[expiry, "94,000（-6%）", "120,000（+20%）", "0.05", "0.05", "0 BTC"],
   ]);
   expect(report.how).toContain("两边各 100 张");
+  expect(folder(COLLAR)["ui.json"]).toContain("代价是涨过封顶价的部分赚不到");
   s.shift += DAY / 1000;
   await s.until(() => own(s, COLLAR).report.day.startsWith(spoken(s.now().getTime())));
   expect(told(s)).toHaveLength(1);

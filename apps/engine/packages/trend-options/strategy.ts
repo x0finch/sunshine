@@ -28,9 +28,11 @@ const RETRY = 5 * MINUTE;
 const GIVE_UP = 45 * MINUTE;
 /** Later than this the price has moved on from the one the rule was tested with. */
 const TOO_LATE = 6 * HOUR;
-const PAGES = 15;
-const DVOL = "https://www.deribit.com/api/v2/public/get_volatility_index_data";
+// Past prices and volatility come from Deribit, which goes years back in both; the option to buy
+// from OKX, where the owner's account is.
+const DERIBIT = "https://www.deribit.com/api/v2/public";
 /** Deribit gives no more hours than this at once. */
+const PRICE_HOURS = 5000;
 const DVOL_HOURS = 1000;
 
 type Row = Record<string, any>;
@@ -108,7 +110,6 @@ export class Strategy {
     const late = now - Date.parse(day) - CHECK_AT;
     if (memory.done === day || now < (memory.retry_at ?? 0)) return;
     try {
-      if (!this.prices(ctx, day) || !this.volatilities(ctx, day)) return;
       this.decide(ctx, day, late <= TOO_LATE);
       memory.done = day;
       delete memory.retry_at;
@@ -127,14 +128,11 @@ export class Strategy {
   decide(ctx: Context, day: string, tell: boolean): void {
     const { memory } = ctx;
     const days = Array.from({ length: RANK_DAYS }, (_, i) => back(day, i + 1));
-    const past = days.map((d) => memory.volatilities[d]).filter((v) => typeof v === "number");
+    const volatilities = this.volatilities(ctx, day);
+    const past = days.map((d) => volatilities[d]).filter((v) => v !== null && v !== undefined);
     if (past.length < LEAST_RANK_DAYS)
       throw new Error(`volatility of ${past.length} of ${RANK_DAYS} days`);
-    const prices = Array.from(
-      { length: HISTORY_DAYS },
-      (_, i) => memory.prices[back(day, HISTORY_DAYS - 1 - i)] as number,
-    );
-    const signal = judge(prices, past, memory.volatilities[day]);
+    const signal = judge(this.prices(ctx, day), past, volatilities[day]!);
     const advice = signal.verdict !== "stayed" && tell ? this.advise(ctx, day, signal) : {};
     const { fast, slow, rank, volatility, price } = signal;
     const cheap = rank < MAX_RANK;
@@ -215,34 +213,38 @@ export class Strategy {
     return answer.data;
   }
 
-  /** The index at 09:00 UTC by day; false while there is more to read in the next call. */
-  prices(ctx: Context, day: string): boolean {
-    const days = Array.from({ length: HISTORY_DAYS }, (_, i) => back(day, i));
-    const have = this.kept(ctx, "prices", days);
-    for (let page = 0; page < PAGES; page++) {
-      const next = days.find((d) => !(d in have));
-      if (next === undefined) return true;
-      const rows = this.get(ctx, "/api/v5/market/history-index-candles", {
-        ...{ instId: FAMILY, bar: "1H", limit: 100 },
-        after: Date.parse(next) + PRICE_AT + 1,
-      }) as unknown as string[][];
-      for (const [at, open] of rows)
-        if (Number(at) % DAY === PRICE_AT) have[dayOf(Number(at))] = Number(open);
-      if (!(next in have)) throw new Error(`no price of ${next}`);
+  /** The price at 09:00 UTC of each day up to this one, the oldest first. */
+  prices(ctx: Context, day: string): number[] {
+    const days = Array.from({ length: HISTORY_DAYS }, (_, i) => back(day, HISTORY_DAYS - 1 - i));
+    const oldest = Date.parse(days[0]!) + PRICE_AT;
+    const found = new Map<string, number>();
+    for (let end = Date.parse(day) + PRICE_AT; end >= oldest; end -= PRICE_HOURS * HOUR) {
+      const { ticks, open } = ctx.read(`${DERIBIT}/get_tradingview_chart_data`, {
+        ...{ instrument_name: `${COIN}-PERPETUAL`, resolution: "60" },
+        start_timestamp: `${Math.max(oldest, end - (PRICE_HOURS - 1) * HOUR)}`,
+        end_timestamp: `${end}`,
+      }).result as { ticks: number[]; open: number[] };
+      for (const [i, at] of ticks.entries())
+        if (at % DAY === PRICE_AT) found.set(dayOf(at), open[i]!);
     }
-    return days.every((d) => d in have);
+    return days.map((d) => {
+      const price = found.get(d);
+      if (price === undefined) throw new Error(`no price of ${d}`);
+      return price;
+    });
   }
 
-  /** Deribit's index at 09:00 UTC by day, as OKX publishes no past volatility. */
-  volatilities(ctx: Context, day: string): boolean {
+  /** The volatility index at 09:00 UTC by day, kept in memory; only what is missing is read. */
+  volatilities(ctx: Context, day: string): Record<string, number | null> {
     const days = Array.from({ length: RANK_DAYS + 1 }, (_, i) => back(day, i));
-    const have = this.kept(ctx, "volatilities", days);
-    for (let page = 0; page < PAGES; page++) {
+    const kept: Record<string, number | null> = ctx.memory.volatilities ?? {};
+    const have = Object.fromEntries(days.filter((d) => d in kept).map((d) => [d, kept[d]!]));
+    for (;;) {
       const next = days.find((d) => !(d in have));
-      if (next === undefined) return true;
+      if (next === undefined) break;
       const end = Date.parse(next) + PRICE_AT;
       const start = end - (DVOL_HOURS - 1) * HOUR;
-      const answer = ctx.read(DVOL, {
+      const answer = ctx.read(`${DERIBIT}/get_volatility_index_data`, {
         ...{ currency: COIN, resolution: "3600" },
         ...{ start_timestamp: `${start}`, end_timestamp: `${end}` },
       });
@@ -250,16 +252,9 @@ export class Strategy {
         if (at! % DAY === PRICE_AT) have[dayOf(at!)] = open! / 100;
       if (!(day in have)) throw new Error(`no volatility of ${day}`);
       // A day it does not have is not asked for again.
-      for (const d of days) if (Date.parse(d) + PRICE_AT >= start) have[d] ??= null;
+      for (const d of days) if (Date.parse(d) + PRICE_AT >= start) have[d] ??= null as never;
     }
-    return days.every((d) => d in have);
-  }
-
-  /** What memory holds of these days, and of no other. */
-  kept(ctx: Context, name: string, days: string[]): Record<string, number | null> {
-    const wanted = new Set(days);
-    const have = Object.entries<number | null>(ctx.memory[name] ?? {});
-    return (ctx.memory[name] = Object.fromEntries(have.filter(([d]) => wanted.has(d))));
+    return (ctx.memory.volatilities = have);
   }
 
   quotes(ctx: Context, day: string): Quote[] {

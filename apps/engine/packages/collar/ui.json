@@ -3,7 +3,7 @@
   "elements": {
     "page": {
       "type": "Stack",
-      "children": ["failed", "now", "offers", "actions", "about"]
+      "children": ["failed", "what", "now", "offers", "actions", "about"]
     },
     "failed": {
       "type": "Alert",
@@ -144,7 +144,20 @@
     "about": {
       "type": "Text",
       "props": {
-        "text": "每天 09:07 UTC 检查一次。离最高点 3% 以内，且近 30 天涨幅不到 10%，才提示。2020 年至今信号响过 7 次：2 次是大顶，5 次不是；3 个大顶漏过 1 个。只提示，不下单。"
+        "text": "每天 09:07 UTC 检查一次。离 4 年最高点 3% 以内，且近 30 天涨幅不到 10%，才提示。2020 年至今信号响过 7 次：2 次是大顶，5 次不是；3 个大顶漏过 1 个。价格来自 Deribit，期权报价来自 OKX。只提示，不下单。"
+      }
+    },
+    "what": {
+      "type": "Section",
+      "props": {
+        "title": "做什么用"
+      },
+      "children": ["purpose"]
+    },
+    "purpose": {
+      "type": "Text",
+      "props": {
+        "text": "给手里的 BTC 上一份不花钱的保险：买看跌期权保底，跌破保底价的部分不再亏；再卖看涨期权，用收来的钱付保费。代价是涨过封顶价的部分赚不到。"
       }
     }
   }

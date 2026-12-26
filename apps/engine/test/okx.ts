@@ -50,8 +50,8 @@ export class Okx {
   /** The index at 09:00 UTC: today, null for as it is now, and on every day before. */
   nine: number | null = null;
   usual = 100_000;
-  /** The index hour by hour, where a drill needs a shape and not two figures. */
-  index: ((at: number) => number) | null = null;
+  /** The price at Deribit at any time. */
+  index: (at: number) => number = () => 100_000;
   /** Deribit's volatility index in percent, and the mood; null: neither answers. */
   dvol: ((at: number) => number) | null = () => 50;
   mood: [value: number, name: string] | null = [40, "Fear"];
@@ -133,6 +133,8 @@ export class Okx {
       const [value, value_classification] = this.mood;
       return answer({ data: [{ value: String(value), value_classification }] });
     }
+    if (path.startsWith("/api/v2/public/get_tradingview_chart_data"))
+      return answer(this.#chart(new URL(path, "http://deribit").searchParams));
     if (path.startsWith("/api/v2/public/get_volatility_index_data")) {
       if (this.dvol === null) return answer({}, 503);
       return answer(this.#volatility(new URL(path, "http://deribit").searchParams));
@@ -173,6 +175,15 @@ export class Okx {
     return [known.key!, ""];
   }
 
+  /** As Deribit does: at most 5000 candles, the last ones. */
+  #chart(q: URLSearchParams): unknown {
+    const [from, to] = [Number(q.get("start_timestamp")), Number(q.get("end_timestamp"))];
+    const last = Math.floor(Math.min(to, this.#now()) / HOUR);
+    const first = Math.max(Math.ceil(from / HOUR), last - 4999);
+    const ticks = Array.from({ length: last - first + 1 }, (_, i) => (first + i) * HOUR);
+    const close = ticks.map((at) => this.index(Math.min(at + HOUR, this.#now())));
+    return { result: { ticks, open: ticks.map(this.index), close, status: "ok" } };
+  }
   /** As Deribit does: at most 1000 rows, the last ones, and where to go on before them. */
   #volatility(q: URLSearchParams): unknown {
     const [from, to] = [Number(q.get("start_timestamp")), Number(q.get("end_timestamp"))];
@@ -234,16 +245,10 @@ export class Okx {
       return ok({ asks, bids } as unknown as Row);
     }
     if (path === "/api/v5/market/history-index-candles") {
-      const long = q.bar === "1Dutc" ? 24 * HOUR : HOUR;
-      const now = Math.floor(this.#now() / long) * long;
+      const now = Math.floor(this.#now() / HOUR) * HOUR;
       const day = (at: number): number => Math.floor(at / 24 / HOUR);
       const rows = Array.from({ length: Number(q.limit) }, (_, i) => {
-        const at =
-          Math.ceil(Math.min(Number(q.after ?? Infinity), now + long) / long - i - 1) * long;
-        if (this.index) {
-          const [open, close] = [this.index(at), this.index(at + long)];
-          return [`${at}`, `${open}`, `${open}`, `${open}`, `${close}`, at < now ? "1" : "0"];
-        }
+        const at = Number(q.after ?? now + HOUR) - (i + 1) * HOUR;
         return [`${at}`, `${day(at) === day(now) ? (this.nine ?? this.spot) : this.usual}`];
       });
       return ok(...(rows as unknown as Row[]));

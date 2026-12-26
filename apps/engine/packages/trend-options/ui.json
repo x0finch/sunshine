@@ -3,7 +3,16 @@
   "elements": {
     "page": {
       "type": "Stack",
-      "children": ["failed", "verdict", "advice", "average", "volatility", "settings", "about"]
+      "children": [
+        "failed",
+        "what",
+        "verdict",
+        "advice",
+        "average",
+        "volatility",
+        "settings",
+        "about"
+      ]
     },
     "failed": {
       "type": "Alert",
@@ -205,7 +214,20 @@
     "about": {
       "type": "Text",
       "props": {
-        "text": "每天 09:05 UTC 检查一次。6 日均线穿过 60 日均线，并且波动率低于过去一年里 62% 的日子，才建议买。只提示，不下单。"
+        "text": "每天 09:05 UTC 检查一次。6 日均线穿过 60 日均线，就算趋势掉头。波动率低于过去一年里 62% 的日子，才算期权便宜，才建议买。价格和波动率来自 Deribit，合约和报价来自 OKX。只提示，不下单。"
+      }
+    },
+    "what": {
+      "type": "Section",
+      "props": {
+        "title": "做什么用"
+      },
+      "children": ["purpose"]
+    },
+    "purpose": {
+      "type": "Text",
+      "props": {
+        "text": "趋势刚掉头时，花一小笔钱押它继续走：向上就买看涨期权，向下就买看跌期权。押对了可能赚很多，押错了最多亏掉这笔钱。过去的测试里，十次大约有六次会全部亏掉。"
       }
     }
   }

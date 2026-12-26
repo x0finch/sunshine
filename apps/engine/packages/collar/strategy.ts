@@ -28,7 +28,11 @@ const CHECK_AT = 9 * HOUR + 7 * MINUTE;
 const RETRY = 5 * MINUTE;
 const GIVE_UP = 45 * MINUTE;
 const TOO_LATE = 6 * HOUR;
-const PAGES = 20;
+// Past prices come from Deribit, which goes years back; the options from OKX, where the owner's
+// account is.
+const CHART = "https://www.deribit.com/api/v2/public/get_tradingview_chart_data";
+/** Deribit gives no more hours than this at once. */
+const HOURS = 5000;
 const MOOD = "https://api.alternative.me/fng/";
 const MOODS: Record<string, string> = {
   "Extreme Fear": "极度恐惧",
@@ -168,8 +172,9 @@ export class Strategy {
   look(ctx: Context): Looked {
     const today = dayOf(ctx.now.getTime());
     const closes = this.closes(ctx, today);
-    const [index] = this.get(ctx, "/api/v5/market/index-tickers", { instId: FAMILY });
-    const price = Number(index!.idxPx);
+    const now = ctx.now.getTime();
+    const price = this.hours(ctx, now - 2 * HOUR, now).at(-1)?.close;
+    if (price === undefined) throw new Error("no price of now");
     const reading = read(closes, price, today);
     const mood = this.mood(ctx);
     const found = offers(this.quotes(ctx), price, today);
@@ -220,29 +225,33 @@ export class Strategy {
     return answer.data;
   }
 
-  /** The index at the end of each day, kept in memory; only what is missing is read. */
+  hours(ctx: Context, start: number, end: number): { at: number; close: number }[] {
+    const { ticks, close } = ctx.read(CHART, {
+      ...{ instrument_name: `${COIN}-PERPETUAL`, resolution: "60" },
+      ...{ start_timestamp: `${start}`, end_timestamp: `${end}` },
+    }).result as { ticks: number[]; close: number[] };
+    return ticks.map((at, i) => ({ at, close: close[i]! }));
+  }
+
+  /** The price at the end of each day, kept in memory; only what is missing is read. */
   closes(ctx: Context, today: string): Closes {
     const days = Array.from({ length: HIGH_DAYS }, (_, i) => back(today, i + 1));
     const kept: Closes = ctx.memory.closes ?? {};
     const have: Closes = Object.fromEntries(
       days.filter((d) => d in kept).map((d) => [d, kept[d]!]),
     );
-    ctx.memory.closes = have;
-    for (let page = 0; page < PAGES; page++) {
+    for (;;) {
       const next = days.find((d) => !(d in have));
       if (next === undefined) break;
-      const rows = this.get(ctx, "/api/v5/market/history-index-candles", {
-        ...{ instId: FAMILY, bar: "1Dutc", limit: 100 },
-        after: Date.parse(next) + 1,
-      }) as unknown as string[][];
-      for (const [at, , , , close, ended] of rows)
-        if (ended === "1") have[dayOf(Number(at))] = Number(close);
-      // Yesterday may only be late; an older day it does not have is not asked for again.
-      const oldest = rows.length ? dayOf(Number(rows.at(-1)![0])) : "";
-      for (const d of days) if (d !== days[0] && d >= oldest) have[d] ??= null;
-      if (!(next in have)) throw new Error(`no close of ${next}`);
+      const end = Date.parse(next) + 23 * HOUR;
+      const start = end - (HOURS - 1) * HOUR;
+      for (const { at, close } of this.hours(ctx, start, end))
+        if (at % DAY === 23 * HOUR) have[dayOf(at)] = close;
+      if (!(days[0]! in have)) throw new Error(`no close of ${days[0]}`);
+      // A day it does not have is not asked for again.
+      for (const d of days) if (Date.parse(d) + 23 * HOUR >= start) have[d] ??= null;
     }
-    return have;
+    return (ctx.memory.closes = have);
   }
 
   quotes(ctx: Context): Quote[] {
