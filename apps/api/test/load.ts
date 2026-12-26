@@ -379,6 +379,11 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     request("add_agent" as never, (i) => `agent-${rev++}-${i}`),
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
+    // One it refuses: a page of tests sends nothing to Apple.
+    same("POST /api/push", "/api/push", {
+      ...h.post({ endpoint: "https://x.test", authorization: "vapid x", body: "A".repeat(5460) }),
+      as: o.owner,
+    }),
     engine("empty", 1e6, 0),
     news,
     engine("10 reports", 1e6, 10),

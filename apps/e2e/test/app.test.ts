@@ -1,3 +1,11 @@
+import {
+  createDecipheriv,
+  createECDH,
+  createPublicKey,
+  hkdfSync,
+  randomBytes,
+  verify,
+} from "node:crypto";
 import { expect, it } from "vite-plus/test";
 import { drill, eager, fast } from "../src/drill.ts";
 import { DESK, example, type Person } from "../src/people.ts";
@@ -101,6 +109,74 @@ it("a second tap on the round button stops nothing, and stopping asks first", as
   await d.shot(d.owner, "phone-stop");
   await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
   await page.getByRole("dialog").waitFor({ state: "hidden" });
+});
+
+it("the push trial tells a browser that cannot, and encrypts for a phone that can", async () => {
+  const { page } = d.owner;
+  await d.owner.go("/settings");
+  await page.evaluate(() => Reflect.deleteProperty(window, "pushManager"));
+  await d.owner.press(/^推送试验/);
+  await d.owner.sees("从 iPhone 主屏幕打开 Sunshine 再试");
+
+  // A phone as Safari has it: Chromium gives a page no `pushManager` of its own.
+  const phone = createECDH("prime256v1");
+  const auth = randomBytes(16);
+  const keys = {
+    p256dh: phone.generateKeys("base64url"),
+    auth: auth.toString("base64url"),
+  };
+  await page.evaluate((keys) => {
+    Notification.requestPermission = () => Promise.resolve("granted");
+    const made = { toJSON: () => ({ endpoint: "https://web.push.apple.com/phone", keys }) };
+    const pushManager = {
+      getSubscription: () => Promise.resolve(null),
+      subscribe: () => Promise.resolve(made),
+    };
+    Object.assign(window, { pushManager });
+  }, keys);
+  const sent = page.waitForRequest("**/api/push");
+  // Not on to Apple from here.
+  await page.route("**/api/push", (r) => r.fulfill({ json: { ok: true } }));
+  await d.owner.press(/^推送试验/);
+  const { authorization, body } = (await sent).postDataJSON() as Record<string, string>;
+  await d.owner.sees("推送已发出");
+  await d.shot(d.owner, "phone-push");
+  await page.unroute("**/api/push");
+
+  // Read as the phone would: https://www.rfc-editor.org/rfc/rfc8291
+  const bytes = Buffer.from(body!, "base64url");
+  const [salt, theirs, sealed] = [
+    bytes.subarray(0, 16),
+    bytes.subarray(21, 86),
+    bytes.subarray(86),
+  ];
+  const hkdf = (key: Buffer, salt: Buffer, info: Buffer | string, n: number) =>
+    Buffer.from(hkdfSync("sha256", key, salt, info, n));
+  const info = Buffer.concat([Buffer.from("WebPush: info\0"), phone.getPublicKey(), theirs]);
+  const secret = hkdf(phone.computeSecret(theirs), auth, info, 32);
+  const open = createDecipheriv(
+    "aes-128-gcm",
+    hkdf(secret, salt, "Content-Encoding: aes128gcm\0", 16),
+    hkdf(secret, salt, "Content-Encoding: nonce\0", 12),
+  );
+  open.setAuthTag(sealed.subarray(-16));
+  const text = Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]).toString();
+  expect(JSON.parse(text.slice(0, text.indexOf("\u0002")))).toMatchObject({
+    web_push: 8030,
+    notification: { title: "Sunshine 推送试验", navigate: `${CONSOLE}/notices` },
+  });
+  // Signed by the key the phone was asked to take: https://www.rfc-editor.org/rfc/rfc8292
+  const [, head, claims, mark, k] = /^vapid t=(.+)\.(.+)\.(.+), k=(.+)$/.exec(authorization!)!;
+  const point = Buffer.from(k!, "base64url");
+  const [x, y] = [point.subarray(1, 33), point.subarray(33)].map((b) => b.toString("base64url"));
+  const key = createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: x!, y: y! } });
+  const by = { key, dsaEncoding: "ieee-p1363" } as const;
+  const said = Buffer.from(`${head}.${claims}`);
+  expect(verify("sha256", said, by, Buffer.from(mark!, "base64url"))).toBe(true);
+  expect(JSON.parse(Buffer.from(claims!, "base64url").toString())).toMatchObject({
+    aud: "https://web.push.apple.com",
+    sub: CONSOLE,
+  });
 });
 
 it("every menu lies over the button it grew out of", async () => {

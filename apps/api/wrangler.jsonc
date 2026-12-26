@@ -25,6 +25,8 @@
     "RP_ID": "localhost",
     "ORIGIN": "http://localhost:8787",
     "TELEGRAM_URL": "https://api.telegram.org",
+    // Where an iPhone's notifications go through.
+    "PUSH_URL": "https://web.push.apple.com",
     // The chat the owner reads; the Release workflow sets it.
     "TELEGRAM_CHAT": "",
   },

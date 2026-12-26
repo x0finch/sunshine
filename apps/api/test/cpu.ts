@@ -6,9 +6,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cases, fill, type Call } from "./load.ts";
 import { record, replay, requestOf, type Tape } from "./replay.ts";
-import { ENGINE_HASH, ORIGIN, SETUP_HASH, start, TELEGRAM } from "./worker.ts";
+import { ENGINE_HASH, ORIGIN, PUSH_URL, SETUP_HASH, start, TELEGRAM } from "./worker.ts";
 
-const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH, ...TELEGRAM };
+const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH, PUSH_URL, ...TELEGRAM };
 const FILE = "/tmp/one-call.json";
 const used = (since: NodeJS.CpuUsage) => {
   const { user, system } = process.cpuUsage(since);
