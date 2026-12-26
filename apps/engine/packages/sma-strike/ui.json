@@ -3,7 +3,7 @@
   "elements": {
     "page": {
       "type": "Stack",
-      "children": ["funds", "halted", "position", "decision", "now", "settings"]
+      "children": ["halted", "trade", "position", "funds", "decision", "now", "settings"]
     },
     "funds": {
       "type": "Funds",
@@ -35,6 +35,43 @@
       "type": "Button",
       "props": {
         "command": "clear_halt"
+      }
+    },
+    "trade": {
+      "type": "Section",
+      "props": {
+        "title": "这一单"
+      },
+      "children": ["result"],
+      "visible": {
+        "$state": "/report/sold",
+        "eq": "yes"
+      }
+    },
+    "result": {
+      "type": "Row",
+      "children": ["won", "most"]
+    },
+    "won": {
+      "type": "Metric",
+      "props": {
+        "label": "现在平掉赚或亏",
+        "value": {
+          "$state": "/report/won"
+        },
+        "tone": "sign"
+      }
+    },
+    "most": {
+      "type": "Metric",
+      "props": {
+        "label": "最多能赚",
+        "value": {
+          "$state": "/report/most"
+        }
+      },
+      "visible": {
+        "$state": "/report/most"
       }
     },
     "position": {

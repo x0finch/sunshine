@@ -614,6 +614,8 @@ export class Strategy {
       distance,
       position,
       sold: short ? "yes" : "no",
+      won: short && `${signed(short.gain, 5)} ${COIN}`,
+      most: short && unit && `${plain(short.price.mul(short.size.abs()).mul(unit))} ${COIN}`,
       payoff: short && unit && payoff(short, short.size.abs().mul(unit), spot),
       decision: decision === undefined ? "还没有做过决策" : told(decision),
       halted: halt === undefined ? "no" : "yes",

@@ -53,8 +53,9 @@ play("the page draws where a sold put wins and from where on it loses", async (s
   s.okx.gained = "0.0046579";
   await begin(s, "09:01", 50);
   await s.until(() => own(s).report?.payoff);
-  const { payoff: p, sold } = own(s).report;
+  const { payoff: p, sold, won, most } = own(s).report;
   expect(sold).toBe("yes");
+  expect([won, most]).toEqual(["+0.00466 BTC", "0.015 BTC"]);
   // Half a coin sold at 0.03 brings 0.015 at most, and 98,000 / 1.03 is where that is used up.
   expect(p.marks.map((m: Json) => m.name)).toEqual([
     "95,146 开始亏",
@@ -83,6 +84,7 @@ play("a sold call loses above, and what was bought is drawn by nothing", async (
   expect(drawnAt(p, p.high)[0]).toBeLessThan(0);
   s.okx.positions.set(call, 50);
   await s.until(() => own(s).report.sold === "no");
+  expect(own(s).report.won).toBeNull();
   expect(own(s).report.payoff).toBeNull();
   expect(own(s).report.position[0][0]).toStartWith("买入 BTC 104,000 看涨");
 });
