@@ -13,7 +13,7 @@ import { useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
-import { open as unlock, timed, touch, whyUnsigned } from "./vault";
+import { open as unlock, timed, touch, whyUnsigned, wipe } from "./vault";
 
 /** Uses a trade key for one signed question that trades nothing: the exchange stops one that is
  * bound to no IP and lies unused. */
@@ -48,11 +48,9 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
         me.rp_id,
         locked.credential,
       );
-      const signed = await venue.signQuery(
-        venue.buildKeyInfoQuery(),
-        await unlock(of.id, locked, secret),
-        request.signed_at,
-      );
+      const signed = await unlock(of.id, locked, secret)
+        .then((opened) => venue.signQuery(venue.buildKeyInfoQuery(), opened, request.signed_at))
+        .finally(() => wipe(secret));
       const bound = await keyBinding({ target: of.id, role: of.role, venue: of.venue });
       envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
     } catch (e) {
