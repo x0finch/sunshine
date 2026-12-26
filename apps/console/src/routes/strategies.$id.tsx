@@ -20,19 +20,8 @@ import { useCallback, useState } from "react";
 import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import {
-  Chip,
-  Chips,
-  Failed,
-  Item,
-  Label,
-  Loading,
-  Parts,
-  Row,
-  Thing,
-  Warn,
-  warnButton,
-} from "@/parts/frame";
+import { Chip, Chips, Failed, Item, Label, Loading, Parts, Row, Thing, Warn } from "@/parts/frame";
+import { Button } from "@/parts/controls";
 import { GrayRows } from "@/parts/opening";
 import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
@@ -175,9 +164,9 @@ function Strategy() {
               icon={TriangleAlert}
               right={
                 owner && (
-                  <button type="button" className={warnButton} onClick={() => to("keys")}>
+                  <Button variant="secondary" size="sm" onClick={() => to("keys")}>
                     更换密钥
-                  </button>
+                  </Button>
                 )
               }
             >

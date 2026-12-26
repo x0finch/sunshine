@@ -1,9 +1,7 @@
-import { cn } from "@sunshine/kit/utils";
 import { Unplug } from "lucide-react";
-import { LiquidBar } from "@/liquid/bar";
+import { GlassButton } from "@/glass/glass-button";
 import { isPlace, type Place } from "@/places";
-import { floats, Glass } from "./glass";
-import { NAV } from "./opening";
+import { NavBar } from "./nav";
 
 /** The app when nothing can be reached: it stands as ever, with one thing to do.
  * Why is not said: the phone, the way there and the server all look the same from here.
@@ -18,28 +16,12 @@ export function Away(p: { trying?: boolean; again: () => void }) {
         <p role="alert" className="text-[0.9375rem] text-title">
           连不上服务
         </p>
-        <button
-          type="button"
-          data-glass-host=""
-          disabled={p.trying}
-          onClick={p.again}
-          className={cn("relative h-12 min-w-32 rounded-full px-7 font-medium", floats)}
-        >
-          <Glass />
-          <span className="relative">{p.trying ? "正在连接" : "重试"}</span>
-        </button>
+        <GlassButton size="lg" disabled={p.trying} onClick={p.again} className="min-w-32">
+          {p.trying ? "正在连接" : "重试"}
+        </GlassButton>
       </main>
       <div className="bar">
-        <LiquidBar
-          label="主导航"
-          at={at}
-          go={(to) => location.assign(to)}
-          items={NAV.map(([to, text, Icon]) => ({
-            to,
-            text,
-            icon: <Icon strokeWidth={1.9} className="size-[1.375rem]" />,
-          }))}
-        />
+        <NavBar at={at} go={(to) => location.assign(to)} />
       </div>
     </>
   );

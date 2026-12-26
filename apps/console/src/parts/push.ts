@@ -2,7 +2,7 @@
 import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { ApiError, post, queries } from "@/api";
 
 // Without a service worker: https://webkit.org/blog/16535/meet-declarative-web-push/

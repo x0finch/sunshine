@@ -44,17 +44,17 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   };
   const sheet = d.owner.page.getByRole("dialog");
   await whole(sheet.getByText("只读密钥", { exact: true }));
-  const button = sheet.getByRole("button", { name: /^只读密钥：/ });
+  const button = d.owner.picked("只读密钥");
   await whole(button);
   const [outer, name] = [await button.boundingBox(), await button.getByText(/很长/).boundingBox()];
   expect(name!.x + name!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
-  await d.owner.press(/^只读密钥：/);
-  await whole(d.owner.page.getByRole("menu"));
+  await button.click();
+  await whole(d.owner.page.getByRole("listbox"));
   await d.shot(d.owner, "phone-pick-key");
   // Where nothing under the menu scrolls, the sheet would take the press for a pull of its own.
   const content = "[role=dialog] * { overflow-y: visible !important }";
   await d.owner.page.addStyleTag({ content });
-  await d.owner.page.getByRole("menuitemradio", { name: "备用查询" }).click();
+  await d.owner.page.getByRole("option", { name: "备用查询" }).click();
   await d.owner.press("更换");
   await d.owner.sees("已更换密钥");
   await d.owner.go(`/orders/${id}`);

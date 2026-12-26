@@ -1,5 +1,5 @@
-import { Input } from "@sunshine/kit/input";
-import { cn } from "@sunshine/kit/utils";
+import { Input } from "@/parts/controls";
+import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { venueName } from "@sunshine/venues/request";
@@ -7,11 +7,10 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
+import { toast } from "@/parts/toast";
 import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
-import { Glass, floats } from "@/parts/glass";
 import { accountOf } from "@/parts/keys";
 import { Aside, Do, Sheet, Sheets } from "@/parts/sheet";
 import { AddKey } from "@/sign/add-key";
@@ -54,17 +53,14 @@ function Keys() {
   // There before the keys are, so that the bar beside it keeps its width.
   const plus = (
     <Beside>
-      <button
-        type="button"
+      <GlassButton
         aria-label="添加密钥"
-        data-glass-host=""
         disabled={!data}
         onClick={() => adding("read")}
-        className={cn(beside, floats, "disabled:text-dim!")}
+        className={beside}
       >
-        <Glass />
         <Plus />
-      </button>
+      </GlassButton>
     </Beside>
   );
   if (!data)

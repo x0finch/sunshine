@@ -1,20 +1,14 @@
-// What every page is made of, after Linear's app on a phone: a title over the page, a bar over
-// the page, and the page running to every edge beneath them.
+// What every page is made of: a title over the page, a bar over the page, and the page running to
+// every edge beneath them.
 import { cn } from "@sunshine/kit/utils";
 import type { Board } from "@sunshine/shared/views";
 import { MenuRadioItem } from "@ui-sdk/react/menu";
 import { Link, useRouter } from "@tanstack/react-router";
-import {
-  Check,
-  ChevronsUpDown,
-  ChevronLeft,
-  Ellipsis,
-  Fingerprint,
-  type LucideIcon,
-} from "lucide-react";
+import { Check, ChevronLeft, Ellipsis, Fingerprint, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { GlassLayer } from "@/glass/glass-layer";
+import { GlassButton } from "@/glass/glass-button";
+import { GlassTabs } from "@/glass/glass-tabs";
 import {
   GlassMenu,
   GlassMenuContent,
@@ -24,27 +18,26 @@ import {
 } from "@/glass/glass-menu";
 import { goBack, moves } from "@/moves";
 import { ago } from "@/words";
-import { floats, Glass, round } from "./glass";
+import { Button } from "./controls";
 import { GrayRows } from "./opening";
 
 /** Back to the page one came from. The address is the one above, for when there was none. */
 function Back({ to }: { to: string }) {
   const router = useRouter();
   return (
-    <Link
-      to={to}
-      aria-label="返回"
-      data-glass-host=""
-      className={round}
-      onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
-        e.preventDefault();
-        goBack(router, to);
-      }}
-    >
-      <Glass />
-      <ChevronLeft className="-ml-0.5 size-6" />
-    </Link>
+    <GlassButton asChild className="size-11! px-0! [&_svg]:size-6!">
+      <Link
+        to={to}
+        aria-label="返回"
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+          e.preventDefault();
+          goBack(router, to);
+        }}
+      >
+        <ChevronLeft className="-ml-0.5" />
+      </Link>
+    </GlassButton>
   );
 }
 
@@ -66,7 +59,6 @@ export function More(p: {
         className={cn(
           "px-0!",
           p.small ? "size-9! [&_svg]:size-4!" : "size-11! [&_svg]:size-5!",
-          floats,
           p.on && "text-new! data-[glass-tone=dark]:text-new! data-[glass-tone=light]:text-new!",
         )}
       >
@@ -104,62 +96,32 @@ export function Item(p: {
     </GlassMenuItem>
   );
 }
-type Values<T> = {
-  value: T | null;
+/** The one of several, ticked, among the others. */
+export const Choices = <T extends string>(p: {
+  value: T;
   items: readonly (readonly [value: T, text: string])[];
   set: (value: T) => void;
-};
-/** The one of several, ticked, among the others. */
-export const Choices = <T extends string | number>({ value, items, set }: Values<T>) => (
+}) => (
   <GlassMenuRadioGroup
-    value={value === null ? "" : String(value)}
-    onValueChange={(v: string) => set(items.find(([x]) => String(x) === v)![0])}
+    value={p.value}
+    onValueChange={(v: string) => p.set(v as T)}
     // The words scroll and not the menu, whose glass would go with them.
     className="max-h-[min(22rem,60svh)] overflow-y-auto overscroll-contain rounded-2xl"
   >
-    {items.map(([v, t]) => (
+    {p.items.map(([v, t]) => (
       <MenuRadioItem
         key={v}
-        value={String(v)}
+        value={v}
         closeOnSelect
         data-glass-item=""
         className="flex min-h-11 shrink-0 cursor-pointer items-center gap-3 rounded-[1.375rem] px-3.5 py-2 text-[0.9375rem] leading-snug outline-none select-none data-[highlighted]:bg-current/10"
       >
-        <Check className={cn("size-[1.0625rem] shrink-0", v !== value && "invisible")} />
+        <Check className={cn("size-[1.0625rem] shrink-0", v !== p.value && "invisible")} />
         <span className="min-w-0 wrap-anywhere">{t}</span>
       </MenuRadioItem>
     ))}
   </GlassMenuRadioGroup>
 );
-
-/** One value of several, at the right of what it is: its glass grows into the list. */
-export function Pick<T extends string | number>(p: Values<T> & { label: string; shown?: string }) {
-  const now = p.shown ?? p.items.find(([v]) => v === p.value)?.[1] ?? "选择";
-  return (
-    <GlassMenu>
-      <GlassMenuTrigger
-        aria-label={`${p.label}：${now}`}
-        className={cn(
-          "h-9! max-w-full min-w-0 shrink! [&>span:last-child]:min-w-0 gap-1.5! pr-3! pl-4! text-[0.9375rem]! font-normal! tabular-nums [&_svg]:size-3.5!",
-          floats,
-        )}
-      >
-        <span className="truncate">{now}</span>
-        <ChevronsUpDown className="text-dim" />
-      </GlassMenuTrigger>
-      <GlassMenuContent
-        // A press in here is never the start of pulling down the sheet around it.
-        data-base-ui-swipe-ignore=""
-        align="end"
-        side="bottom"
-        sideOffset={-36}
-        className="w-max max-w-[calc(100vw-1rem)] min-w-44 rounded-3xl! p-2!"
-      >
-        <Choices value={p.value} items={p.items} set={(v) => v !== p.value && p.set(v)} />
-      </GlassMenuContent>
-    </GlassMenu>
-  );
-}
 
 const column = "mx-auto w-full md:max-w-2xl";
 const over = "fixed inset-x-0";
@@ -274,8 +236,6 @@ export function Thing(p: {
   );
 }
 
-const act =
-  "flex h-12 w-full items-center justify-center gap-2 rounded-full bg-primary text-[0.9375rem] font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:bg-secondary disabled:text-dim";
 /** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs.
  * What is to be done for the `whole` of it gives way to a page's own. */
 export const Act = ({
@@ -290,48 +250,55 @@ export const Act = ({
 }) => (
   <div className={cn(over, "act pointer-events-none z-20", p.whole ? "states" : "acts")}>
     <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>
-      <button
-        type="button"
-        data-glass-host=""
+      <Button
+        size="lg"
         disabled={p.disabled}
         onClick={p.onClick}
-        className={act}
+        icon={<Icon />}
+        iconPosition="start"
+        className="w-full"
       >
-        {!p.disabled && <GlassLayer material="tinted" />}
-        <span className="flex items-center gap-2">
-          <Icon className="size-[1.125rem]" />
-          {p.children}
-        </span>
-      </button>
+        {p.children}
+      </Button>
     </div>
   </div>
 );
 /** What is wrong with the whole of it, said where a page has its one thing to do; a page that has
  * one keeps its own. */
-export const State = (p: {
+export function State(p: {
   icon: LucideIcon;
   bad?: boolean;
   children: ReactNode;
   onClick?: () => void;
-}) => (
-  <div role="status" className={cn(over, "act states pointer-events-none z-20")}>
-    <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>
-      <button
-        type="button"
-        data-glass-host=""
-        disabled={!p.onClick}
-        onClick={p.onClick}
-        className={cn(act, floats, p.bad ? "text-loss!" : "text-warning!")}
-      >
-        <Glass />
-        <span className="flex items-center gap-2">
-          <p.icon className="size-[1.125rem]" />
-          {p.children}
-        </span>
-      </button>
+}) {
+  const tone = p.bad ? "text-loss!" : "text-warning!";
+  const said = (
+    <span className="flex items-center gap-2">
+      <p.icon />
+      {p.children}
+    </span>
+  );
+  return (
+    <div role="status" className={cn(over, "act states pointer-events-none z-20")}>
+      <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>
+        {p.onClick ? (
+          <GlassButton size="lg" onClick={p.onClick} className={cn("w-full", tone)}>
+            {said}
+          </GlassButton>
+        ) : (
+          <GlassButton
+            size="lg"
+            asChild
+            pull={false}
+            className={cn("w-full cursor-default!", tone)}
+          >
+            <p>{said}</p>
+          </GlassButton>
+        )}
+      </div>
     </div>
-  </div>
-);
+  );
+}
 /** A thing to do that stands beside the bar, level with it. */
 export function Beside({ children }: { children: ReactNode }) {
   // The bar is there already when one page gives way to another, so nothing beside it blinks.
@@ -340,8 +307,7 @@ export function Beside({ children }: { children: ReactNode }) {
   useEffect(() => setAt(document.querySelector("#beside")), []);
   return at && createPortal(children, at);
 }
-export const beside =
-  "size-[3.875rem]! shrink-0 px-0! rounded-full inline-flex items-center justify-center [&_svg]:size-6!";
+export const beside = "size-[3.875rem]! px-0! [&_svg]:size-6!";
 /** What kind of thing it is, said the same way in every list and on its own page. */
 const TAGS = {
   order: ["订单", "text-title"],
@@ -369,24 +335,14 @@ export function Tabs(p: {
   items: readonly (readonly [string, string])[];
 }) {
   return (
-    <div
-      role="tablist"
-      className="mx-4 mb-3 grid auto-cols-fr grid-flow-col rounded-full bg-title/7 p-0.5"
-    >
-      {p.items.map(([v, t]) => (
-        <button
-          key={v}
-          type="button"
-          role="tab"
-          aria-selected={v === p.value}
-          onClick={() => p.set(v)}
-          // Larger to a finger than to the eye.
-          className="relative h-9 rounded-full text-sm font-medium text-muted-foreground outline-none after:absolute after:inset-x-0 after:-inset-y-1 focus-visible:ring-2 focus-visible:ring-ring active:bg-title/8 aria-selected:bg-title/16 aria-selected:text-title"
-        >
-          {t}
-        </button>
-      ))}
-    </div>
+    <GlassTabs
+      aria-label="分类"
+      value={p.value}
+      onValueChange={p.set}
+      size="lg"
+      options={p.items.map(([value, label]) => ({ value, label }))}
+      className="mx-4 mb-3 flex! [&>[data-slot=segmented-control-item]]:flex-1"
+    />
   );
 }
 
@@ -551,14 +507,9 @@ export const Long = ({ children }: { children: ReactNode }) => (
 );
 /** A word to press at the end of a row, quieter than the row. */
 export const Quiet = (p: { label: string; onClick: () => void; children: ReactNode }) => (
-  <button
-    type="button"
-    aria-label={p.label}
-    onClick={p.onClick}
-    className="-my-1.5 h-9 shrink-0 rounded-full px-3 text-[0.8125rem] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:bg-accent active:text-foreground"
-  >
+  <GlassButton size="sm" aria-label={p.label} onClick={p.onClick} className="font-normal!">
     {p.children}
-  </button>
+  </GlassButton>
 );
 export const Empty = ({ children }: { children: ReactNode }) => (
   <div className="pointer-events-none fixed inset-0 flex flex-col items-center justify-center gap-6 px-6 py-6 text-center text-sm text-dim">
@@ -629,9 +580,6 @@ export const Warn = (p: {
     {p.right}
   </div>
 );
-export const warnButton =
-  "flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-current/15 px-3.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
-
 export const SIGNABLE = ["waiting", "resign"];
 /** What waits for the owner: orders to sign and versions to review. */
 export const toDo = (b?: Board): number =>

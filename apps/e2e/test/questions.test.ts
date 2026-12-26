@@ -69,7 +69,7 @@ it("an answer that never came is said, after the question was left, in words tha
   /** How far the advice stands off its ground, as WCAG counts it: 4.5 is what small text needs. */
   const contrast = () =>
     page.evaluate(() => {
-      const toast = document.querySelector("[data-sonner-toast]")!;
+      const toast = document.querySelector("[data-slot=toast]")!;
       const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
       const light = (...colors: string[]) => {
         for (const c of colors) {
@@ -83,7 +83,7 @@ it("an answer that never came is said, after the question was left, in words tha
         return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
       };
       const ground = getComputedStyle(toast).backgroundColor;
-      const words = getComputedStyle(toast.querySelector("[data-description]")!).color;
+      const words = getComputedStyle(toast.querySelector("[data-slot=toast-description]")!).color;
       const [a, b] = [light(ground), light(ground, words)];
       return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     });
