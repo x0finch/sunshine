@@ -56,6 +56,8 @@ column in the middle.
   that is late.
 - **On or off** is the library's `Switch` at the right, and it stands where the thing itself does: what failed to
   change moves back.
+- **A field** has no frame, focused or wrong. A button is one piece: the library's that sets its sign
+  apart (`GlassActionButton`) is not used.
 - **One of several** is always `Pick`: the present value at the right in glass, and the list
   comes out of it. Two or three parts of a page are `GlassTabs`. A strategy's setting asks for its signature at once, on what it was and will be.
 
@@ -84,8 +86,7 @@ column in the middle.
 - **Components** come from liquid-glass (https://github.com/bilalgursen/liquid-glass), copied into
   `src/glass` as they are and never changed there; its newer files replace them whole. A control it has
   is never written here, also one no page uses yet, such as its `Checkbox`: copy its file.
-  `parts/controls.tsx` gives them the theme's colours and says what is the same everywhere. A button
-  that waits for an answer is `Waits`. What it does not have, the sheet from below, is shadcn/ui's
+  `parts/controls.tsx` gives them the theme's colours and says what is the same everywhere. What it does not have, the sheet from below, is shadcn/ui's
   `base-vega` on Base UI in `packages/kit/src/ui`. Icons are Lucide. Candles and heat maps are ECharts.
 - **Radius**: fully round wherever the shape allows; else from `--radius`.
 - **Sizes**: a page's title 24px, a thing's 23px, rows 15px over 13px and 68px high, labels 13px.

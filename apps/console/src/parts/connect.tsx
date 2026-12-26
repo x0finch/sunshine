@@ -3,7 +3,6 @@ import { Check, KeyRound, Server, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { queries, useOwner } from "@/api";
 import { Secret } from "./copy";
-import { Waits } from "./controls";
 import { Do, Sheet } from "./sheet";
 
 /** The key is on its way from the phone to the engine until the engine knows it. */
@@ -39,39 +38,30 @@ export function ConnectEngine(p: { open: boolean; onClose: () => void; first?: b
   const { data: people } = useQuery({ ...queries.people, enabled: useOwner() && p.open });
   const board = useQuery(queries.board);
   const known = board.data?.knows_owner === true && board.data.link.state === "online";
-  const [said, say] = useState("");
+  const [said, say] = useState("测试连接");
   const test = async () => {
+    say("正在测试");
     const { data, error } = await board.refetch();
-    const why =
-      !data || error
-        ? "连不上服务，再试一次"
-        : data.link.state !== "online"
-          ? "引擎没连上，再试一次"
-          : data.knows_owner
-            ? ""
-            : "引擎还没认出你，再试一次";
-    say(why);
-    if (why) throw new Error(why);
+    if (!data || error) say("连不上服务，再试一次");
+    else if (data.link.state !== "online") say("引擎没连上，再试一次");
+    else say(data.knows_owner ? "引擎已经认出你" : "引擎还没认出你，再试一次");
   };
   const keys = people?.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki }));
   return (
     <Sheet
       open={p.open}
-      onClose={p.onClose}
+      onClose={() => {
+        say("测试连接");
+        p.onClose();
+      }}
       art={<Art known={known} />}
       title="让引擎认出你"
       foot={
         <>
           {!(p.first && known) && (
-            <Waits
-              pendingLabel="正在测试"
-              successLabel="引擎已经认出你"
-              errorLabel={said}
-              resetAfter={3000}
-              onAction={test}
-            >
-              测试连接
-            </Waits>
+            <Do onClick={() => void test()}>
+              <span aria-live="polite">{said}</span>
+            </Do>
           )}
           {p.first && (
             <Do second={!known} onClick={p.onClose}>

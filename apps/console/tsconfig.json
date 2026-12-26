@@ -6,8 +6,6 @@
     "lib": ["es2024", "dom", "dom.iterable"],
     "types": ["node", "vite-plus/client"],
     "paths": { "@/*": ["./src/*"] },
-    // The glass is others' code, kept as it comes, and Vite builds it: nothing runs it as it is.
-    "erasableSyntaxOnly": false,
     "noUncheckedIndexedAccess": false
   }
 }

@@ -18,7 +18,7 @@ it("a wrong setup code or a wrong finger makes no owner, and nobody sets it up t
 it("the owner is led to give the engine his public key, and sees when it knows him", async () => {
   const connect = d.owner.page.getByRole("button", { name: "连接引擎" });
   const test = (says: string) =>
-    d.owner.page.getByRole("dialog").getByRole("button", { name: says });
+    d.owner.page.getByRole("dialog").getByRole("button", { name: says, exact: true });
   await d.s.kill("engine");
   d.s.startEngine({ OWNER_KEYS: "[]" });
   await d.owner.go("/orders");

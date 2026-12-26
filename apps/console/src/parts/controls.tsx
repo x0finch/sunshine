@@ -1,7 +1,5 @@
 import { cn } from "@sunshine/kit/utils";
-import { Fingerprint } from "lucide-react";
 import type { ComponentProps, KeyboardEvent } from "react";
-import { GlassActionButton } from "@/glass/glass-action-button";
 import { GlassButton } from "@/glass/glass-button";
 import { GlassInput } from "@/glass/glass-input";
 import { GlassSelect } from "@/glass/glass-select";
@@ -32,22 +30,6 @@ export const Button = ({
   </GlassButton>
 );
 
-/** A button that waits for an answer: it says so itself, and draws a tick once it came. `onAction`
- * throws where nothing came of it, and the button can be pressed again. */
-export const Waits = ({
-  signs,
-  className,
-  ...p
-}: { signs?: boolean } & ComponentProps<typeof GlassActionButton>) => (
-  <GlassActionButton
-    size="lg"
-    material="tinted"
-    {...(signs && { icon: <Fingerprint /> })}
-    {...p}
-    className={cn("w-full justify-between", LOOK.default, className)}
-  />
-);
-
 /** From a field whose key on a phone's keyboard says 下一步 to the one after it, not to the form's
  * button. While a word is still being put together the key belongs to that word. */
 function next(e: KeyboardEvent<HTMLInputElement>) {
@@ -64,11 +46,9 @@ export const Input = ({ className, ...p }: Omit<ComponentProps<typeof GlassInput
     {...p}
     size="lg"
     clearLabel="清空"
-    className={cn(
-      // The library lets no host have a shadow, a ring included.
-      "w-full outline-offset-2 focus-within:outline-2 focus-within:outline-ring has-[input[aria-invalid=true]]:outline-2 has-[input[aria-invalid=true]]:outline-destructive",
-      className,
-    )}
+    className={cn("w-full", className)}
+    // What is wrong stands beneath in words; the field itself is only coloured, never framed.
+    inputClassName="aria-invalid:text-destructive"
   />
 );
 
@@ -82,11 +62,19 @@ export function Pick<T extends string | number>(p: {
   return (
     // A press in the list is never the start of pulling down the sheet around it.
     <div
-      className="contents"
+      className="flex w-fit max-w-56 min-w-0 shrink-0 flex-col"
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
     >
+      {/* The list is as wide as the button, so the button has room for the longest value. */}
+      {p.items.map(([v, text]) => (
+        <i
+          key={v}
+          data-text={text}
+          className="h-0 overflow-hidden pr-9 pl-4 text-[0.9375rem] whitespace-nowrap not-italic before:content-[attr(data-text)]"
+        />
+      ))}
       <GlassSelect
         label={p.label}
         placeholder="选择"
@@ -96,7 +84,7 @@ export function Pick<T extends string | number>(p: {
           const to = p.items.find(([x]) => String(x) === v)?.[0];
           if (to !== undefined && to !== p.value) p.set(to);
         }}
-        className="w-48! min-w-0 gap-0! [&_[data-slot=select-label]]:sr-only [&_[data-slot=select-trigger]]:h-10! [&_[data-slot=select-trigger]]:font-normal! [&_[data-slot=select-value]]:truncate"
+        className="w-full! gap-0! [&_[data-slot=select-label]]:sr-only [&_[data-slot=select-trigger]]:h-10! [&_[data-slot=select-trigger]]:gap-1.5! [&_[data-slot=select-trigger]]:pr-3! [&_[data-slot=select-trigger]]:pl-4! [&_[data-slot=select-trigger]]:font-normal! [&_[data-slot=select-value]]:truncate"
       />
     </div>
   );

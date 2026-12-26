@@ -12,8 +12,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
-import { Waits } from "@/parts/controls";
-import { Sheet } from "@/parts/sheet";
+import { Do, Sheet } from "@/parts/sheet";
 import { open as unlock, timed, touch, whyUnsigned } from "./vault";
 
 /** Uses a trade key for one signed question that trades nothing: the exchange stops one that is
@@ -67,8 +66,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       if (r.state === "applied") {
         toast.success(`交易密钥“${of.name}” 可以继续用了`);
         await client.invalidateQueries();
-        onClose();
-        return true;
+        return onClose();
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
       toast.error(r.state === "expired" ? "引擎没有回复，等它恢复后再试一次" : r.answer);
@@ -87,16 +85,9 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       onClose={onClose}
       title={`用一次“${of.name}”`}
       foot={
-        <Waits
-          signs
-          pendingLabel={label("confirm_dialog", state)}
-          successLabel="已用过"
-          onAction={async () => {
-            if (!(await use())) throw new Error("not used");
-          }}
-        >
-          用一次
-        </Waits>
+        <Do signs disabled={state !== "asking"} onClick={() => void use()}>
+          {state === "asking" ? "用一次" : label("confirm_dialog", state)}
+        </Do>
       }
     >
       <p className="text-muted-foreground">
