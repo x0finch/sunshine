@@ -1,11 +1,12 @@
 import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, Info, KeyRound, LogOut, Palette, Users } from "lucide-react";
+import { BellRing, ChevronRight, Info, KeyRound, LogOut, Palette, Users } from "lucide-react";
 import { useState } from "react";
 import { post, queries, useOwner } from "@/api";
 import { About } from "@/parts/about";
 import { Emblem, Item, Page, Pick, Row } from "@/parts/frame";
+import { tryPush } from "@/parts/push";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
 
@@ -77,6 +78,12 @@ function Settings() {
                     : `${keys.length} 把`
             }
             right={next}
+          />
+          <Row
+            onClick={() => void tryPush()}
+            face={<Emblem icon={BellRing} />}
+            title="推送试验"
+            under="发一条通知到这台手机"
           />
         </>
       )}
