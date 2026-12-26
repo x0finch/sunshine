@@ -208,6 +208,30 @@ export class Person {
     await this.gone();
     await this.sees(name);
   }
+  /** Gives the page a longer past than a drill has: what each strategy had in the last hours, or at
+   * the end of the last days. The last figure is always its own. */
+  async past(hours: Record<string, number[]>, days: Record<string, number[]> = {}): Promise<void> {
+    const back = (n: number, unit: number) => new Date(Date.now() - n * unit).toISOString();
+    await this.page.unrouteAll({ behavior: "wait" });
+    await this.page.route("**/api/strategies/*/metrics?*", async (route) => {
+      const value = hours[new URL(route.request().url()).pathname.split("/")[3]!];
+      const at = value?.map((_, i) => back(value.length - 1 - i, 3_600_000));
+      await route.fulfill({ json: value ? { funds: { at, value } } : {} });
+    });
+    await this.page.route("**/api/funds?*", (route) =>
+      route.fulfill({
+        json: Object.fromEntries(
+          Object.entries(days).map(([id, list]) => [
+            id,
+            list.map((value, i) => ({
+              day: back(list.length - 1 - i, 86_400_000).slice(0, 10),
+              value,
+            })),
+          ]),
+        ),
+      }),
+    );
+  }
   /** Slides a finger over what signs, all the way or a share of it, and lets go. */
   async slide(share = 1): Promise<void> {
     const thumb = this.dialog().getByRole("button", { name: "签名并发送", exact: true });

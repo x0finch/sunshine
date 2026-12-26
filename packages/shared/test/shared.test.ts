@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { amount, daily, decimals, decimalsOf, together } from "../src/funds.ts";
+import { amount, daily, decimals, decimalsOf, hourly, hoursOf, together } from "../src/funds.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
 import { keysOf, readPackage } from "../src/package.ts";
 import { watcher } from "./samples.ts";
@@ -174,6 +174,20 @@ describe("what a strategy has, day by day", () => {
   it("adds strategies up by the day, the younger from its first", () => {
     expect(together([[1, 2, 3], [10]])).toEqual([1, 2, 13]);
     expect(together([])).toEqual([]);
+  });
+  it("is a figure an hour too, a silent hour as the one before, each from its first", () => {
+    const at = (time: string) => `2026-12-25T${time}:00.000Z`;
+    const old = { at: [at("09:00"), at("10:00"), at("12:00")], value: [1, 2, 3] };
+    const young = { at: [at("12:00")], value: [10] };
+    const hours = hoursOf([old, young, undefined], Date.parse(at("13:40")));
+    expect(hours.map((t) => new Date(t).getUTCHours())).toEqual([9, 10, 11, 12, 13]);
+    expect(hourly(old, 5, hours)).toEqual([1, 2, 2, 3, 5]);
+    expect(hourly(young, null, hours)).toEqual([10, 10]);
+    expect(hourly(undefined, 7, hours)).toEqual([7]);
+    expect(hourly(undefined, null, hours)).toEqual([]);
+    expect(together([hourly(old, 5, hours), hourly(young, null, hours)])).toEqual([
+      1, 2, 2, 13, 15,
+    ]);
   });
   it("is written with as many figures as it takes to tell", () => {
     expect(amount(0.02048, decimals(0.02048))).toBe("0.02048");
