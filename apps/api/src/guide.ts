@@ -1,3 +1,4 @@
+import { COLOURS, PARTS, SERIES } from "@sunshine/shared/chart";
 import { COMPONENTS, HOLDS_CHILDREN, PLATFORM_COMMANDS } from "@sunshine/shared/package";
 import { VENUES } from "@sunshine/venues/request";
 import { z } from "zod";
@@ -98,9 +99,15 @@ ui.json is a json-render page: {"root": id, "elements": {id: {"type", "props", "
 A value may be {"$state": "/report/name"}, "/params/name", "/own" or "/opens"; \`visible\` takes a
 condition on them: {"$state": "/report/name"} for a text that is not empty, a number but 0 or a true (a list always counts), with "eq", "neq", "gt",
 "gte", "lt" or "lte" to compare and "not": true to turn it round; a list of them, or {"$and": [...]},
-for all, {"$or": [...]} for any. Show nothing rather than a word for nothing. There are no colours and
-no code. ${[...HOLDS_CHILDREN].join(", ")} take children, no other does. Components and their props:
+for all, {"$or": [...]} for any. Show nothing rather than a word for nothing. There is no code, and
+no colour but by its name in a Chart. ${[...HOLDS_CHILDREN].join(", ")} take children, no other does. Components and their props:
 ${components}
+Chart takes the option of an ECharts chart as data, so a chart the platform has no component for needs
+nothing of the platform: ${PARTS.join(", ")}, with series of the types ${SERIES.join(", ")}. Write how it
+looks in ui.json and let {"$state": "/report/..."} stand for the figures. A colour is a name, which
+follows the look the reader chose: ${COLOURS.join(", ")}. Axes have no lines unless you ask for them.
+A formatter is a template such as "{b}", never a function; give a point a \`name\` and "{b}" says it when
+a finger is held on the chart. No HTML, pictures or links.
 Funds is the one component the platform reads too: {"metric": "funds", "coin": "BTC"} says which
 metric is all the strategy has now, and in which coin. A strategy that trades has exactly one, at
 the top, and calls ctx.metric("funds", ...) at every tick; the overview, the lists and the charts

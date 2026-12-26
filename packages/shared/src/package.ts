@@ -2,6 +2,7 @@
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
 import { VENUES, type VenueId } from "@sunshine/venues/request";
+import { chartProblem } from "./chart.ts";
 
 const slug = z
   .string()
@@ -123,6 +124,9 @@ export const COMPONENTS = {
   Heatmap: z
     .strictObject({ title: text, x: value, y: value, data: value })
     .describe("a grid of figures; x and y are names, data is [[xIndex, yIndex, value], ...]"),
+  Chart: z
+    .strictObject({ title: text, option: value, height: z.int().min(80).max(480).optional() })
+    .describe("any other chart, as an ECharts option; see below"),
   Table: z
     .strictObject({
       columns: z.array(text).min(1).max(12),
@@ -198,6 +202,10 @@ export function pageProblems(page: PageSpec, m: StrategyManifest): string[] {
     const p = e.props as Record<string, string>;
     if (e.type === "Button" && !(p.command! in m.commands) && !(p.command! in PLATFORM_COMMANDS))
       out.push(`ui.json ${id}: command ${p.command} is not declared`);
+    if (e.type === "Chart" && props.success) {
+      const wrong = chartProblem(e.props.option);
+      if (wrong !== null) out.push(`ui.json ${id}: ${wrong}`);
+    }
     if (e.type === "Setting" && !(p.param! in m.params))
       out.push(`ui.json ${id}: parameter ${p.param} is not declared`);
   }
