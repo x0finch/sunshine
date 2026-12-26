@@ -3,17 +3,17 @@
   "id": "trend-options",
   "name": "趋势期权提示",
   "kind": "monitor",
-  "keys": ["read"],
-  "venue": "okx",
+  "keys": [],
+  "venue": "public",
+  "urls": [
+    "https://www.deribit.com/api/v2/public/get_volatility_index_data",
+    "https://www.deribit.com/api/v2/public/get_tradingview_chart_data",
+    "https://www.deribit.com/api/v2/public/get_instruments",
+    "https://www.deribit.com/api/v2/public/get_book_summary_by_currency",
+    "https://www.deribit.com/api/v2/public/ticker"
+  ],
   "every": 60,
-  "params": {
-    "budget": {
-      "label": "每次花账户的",
-      "unit": "%",
-      "default": 2.5,
-      "options": [1, 2, 2.5, 3, 5]
-    }
-  },
+  "params": {},
   "commands": {},
   "states": {
     "initial": "loading",

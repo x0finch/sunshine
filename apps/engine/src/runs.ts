@@ -24,7 +24,7 @@ import {
   Tasks,
   unless,
 } from "./util.ts";
-import type { Venues } from "./venue.ts";
+import type { PublicVenue, Venues } from "./venue.ts";
 import type { Versions } from "./versions.ts";
 
 const log = logger("engine.runs");
@@ -60,6 +60,7 @@ export class Runs {
   readonly #notices: Notices;
   readonly #keys: Keys;
   readonly #venues: Venues;
+  readonly #public: PublicVenue;
   readonly #tasks = new Tasks("engine.runs");
   readonly #live = new Map<string, Live>();
   /** Rings when a command came to something. */
@@ -73,6 +74,7 @@ export class Runs {
     notices: Notices,
     keys: Keys,
     venues: Venues,
+    open: PublicVenue,
   ) {
     this.#store = store;
     this.#config = config;
@@ -81,6 +83,7 @@ export class Runs {
     this.#notices = notices;
     this.#keys = keys;
     this.#venues = venues;
+    this.#public = open;
   }
 
   #get(id: string): Run | null {
@@ -395,6 +398,7 @@ export class Runs {
     const read = async (path: unknown, query: unknown): Promise<unknown> => {
       if (typeof path !== "string" || !object(query))
         throw new Refused("ctx.read takes a path and an object of its query");
+      if (manifest.venue === "public") return this.#public.read(manifest.urls, path, query);
       const venue = this.#venues[manifest.venue];
       const own = venue.isPrivate(path);
       // The platform's own key for it to look orders up with is not the strategy's to use.

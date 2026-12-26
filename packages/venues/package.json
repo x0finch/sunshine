@@ -4,7 +4,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./public": "./src/public.ts",
     "./request": "./src/request.ts",
     "./trading": "./src/trading.ts"
   },

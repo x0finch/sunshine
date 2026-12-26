@@ -8,7 +8,6 @@ import Decimal from "decimal.js";
 import type { Context } from "sunshine";
 
 const COIN = "BTC";
-const FAMILY = "BTC-USD";
 const FAST_DAYS = 6;
 const SLOW_DAYS = 60;
 /** By then the slow average has forgotten where it started. */
@@ -28,14 +27,11 @@ const RETRY = 5 * MINUTE;
 const GIVE_UP = 45 * MINUTE;
 /** Later than this the price has moved on from the one the rule was tested with. */
 const TOO_LATE = 6 * HOUR;
-// Past prices and volatility come from Deribit, which goes years back in both; the option to buy
-// from OKX, where the owner's account is.
-const DERIBIT = "/api/v2/public";
+const DERIBIT = "https://www.deribit.com/api/v2/public";
 /** Deribit gives no more hours than this at once. */
 const PRICE_HOURS = 5000;
 const DVOL_HOURS = 1000;
 
-type Row = Record<string, any>;
 type Right = "C" | "P";
 interface Signal {
   verdict: "stayed" | "turned" | "turned_dear";
@@ -51,11 +47,21 @@ export interface Quote {
   right: Right;
   strike: number;
   days: number;
-  delta: number;
+  /** In coin, for one coin. */
   ask: Decimal;
+  /** Coins in one contract, and the fewest contracts it sells. */
   unit: Decimal;
-  lot: Decimal;
   least: Decimal;
+}
+interface Instrument {
+  instrument_name: string;
+  option_type: "call" | "put";
+  settlement_currency: string;
+  is_active: boolean;
+  strike: number;
+  expiration_timestamp: number;
+  contract_size: number;
+  min_trade_amount: number;
 }
 
 const dayOf = (at: number): string => new Date(at).toISOString().slice(0, 10);
@@ -63,9 +69,6 @@ const back = (day: string, days: number): string => dayOf(Date.parse(day) - days
 const whole = (value: number): string => Math.round(value).toLocaleString("en-US");
 const percent = (share: number, digits = 0): string => `${(share * 100).toFixed(digits)}%`;
 const spoken = (day: string): string => `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日`;
-/** The day in an option's name. */
-const expiryOf = (instrument: string): string =>
-  `20${instrument.split("-")[2]!.replace(/(..)(..)(..)/, "$1-$2-$3")}`;
 
 function averages(values: number[], days: number): [before: number, now: number] {
   const alpha = 2 / (days + 1);
@@ -88,16 +91,24 @@ export function judge(prices: number[], past: number[], volatility: number): Sig
 }
 
 /** The offered option nearest the wanted expiry, then the wanted delta. */
-export function choose(quotes: Quote[], right: Right): Quote | null {
+export function choose(
+  quotes: Quote[],
+  right: Right,
+  deltaOf: (instrument: string) => number | null,
+): (Quote & { delta: number }) | null {
   const off = (q: Quote): number => Math.abs(q.days - TARGET_DAYS);
-  const far = (q: Quote): Decimal => new Decimal(q.delta).abs().minus(TARGET_DELTA).abs();
-  const usable = quotes.filter(
-    (q) => q.right === right && q.ask.gt(0) && q.days >= MIN_DAYS && q.days <= MAX_DAYS,
-  );
+  const usable = quotes
+    .filter((q) => q.right === right && q.days >= MIN_DAYS && q.days <= MAX_DAYS)
+    .sort((a, b) => off(a) - off(b) || a.days - b.days || a.strike - b.strike);
+  const far = (delta: number): Decimal => new Decimal(delta).abs().minus(TARGET_DELTA).abs();
   return (
-    usable.sort(
-      (a, b) => off(a) - off(b) || a.days - b.days || far(a).cmp(far(b)) || a.strike - b.strike,
-    )[0] ?? null
+    usable
+      .filter((q) => q.days === usable[0]!.days)
+      .flatMap((q) => {
+        const delta = deltaOf(q.instrument);
+        return delta === null ? [] : { ...q, delta };
+      })
+      .sort((a, b) => far(a.delta).cmp(far(b.delta)) || a.strike - b.strike)[0] ?? null
   );
 }
 
@@ -166,7 +177,12 @@ export class Strategy {
       return {};
     }
     const kind = call ? "看涨" : "看跌";
-    const quote = choose(this.quotes(ctx, day), right);
+    const quote = choose(
+      this.quotes(ctx, day),
+      right,
+      (instrument) =>
+        this.ask(ctx, "ticker", { instrument_name: instrument }).greeks?.delta ?? null,
+    );
     if (quote === null) {
       tell(
         `想买${kind}期权，但没有合适的合约`,
@@ -176,30 +192,20 @@ export class Strategy {
     }
     const each = quote.ask.mul(quote.unit);
     const dollars = each.mul(price);
-    const equity = this.equity(ctx);
-    const budget = equity?.mul(ctx.params.budget).div(100);
-    const lots = budget?.div(each).div(quote.lot).floor().mul(quote.lot);
-    const count = lots?.gte(quote.least) ? lots : new Decimal(0);
-    const size =
-      equity === null
-        ? "没取到账户权益"
-        : `${count.toFixed()} 张，约 ${count.mul(each).toFixed()} ${COIN}`;
-    const thousand = new Decimal(1000).div(dollars).floor().toFixed();
+    const count = new Decimal(1000).div(dollars).div(quote.least).floor().mul(quote.least);
+    const least = quote.least.toFixed();
     const shown = {
       contract: quote.instrument,
       delta: Math.abs(quote.delta).toFixed(2),
       ask: `${quote.ask.toFixed()} ${COIN}`,
       cost: `${each.toFixed()} ${COIN}，约 ${dollars.toFixed(2)} U`,
-      size,
+      size: count.gt(0) ? `${count.toFixed()} 张` : `不够最少的 ${least} 张`,
     };
     tell(
       `建议买入${kind}期权`,
-      `合约 ${shown.contract}，Delta ${shown.delta}，${quote.days} 天后到期。\n` +
-        `卖一价 ${shown.ask}，每张 ${shown.cost}。\n` +
-        (equity === null
-          ? ""
-          : `按账户 ${equity.toFixed(4)} ${COIN} 的 ${ctx.params.budget}%：${size}。\n`) +
-        `每 1,000 U 预算约 ${thousand} 张。\n` +
+      `Deribit 合约 ${shown.contract}，Delta ${shown.delta}，${quote.days} 天后到期。\n` +
+        `卖一价 ${shown.ask}，每张 ${shown.cost}，最少买 ${least} 张。\n` +
+        `每 1,000 U 能买：${shown.size}。\n` +
         "买入后一直拿到到期，中途不加仓、不止损。亏损最多是付出的权利金。",
     );
     return shown;
@@ -207,10 +213,11 @@ export class Strategy {
 
   // What it reads.
 
-  get(ctx: Context, path: string, query: Record<string, unknown>): Row[] {
-    const answer = ctx.read(path, query);
-    if (String(answer.code) !== "0") throw new Error(`${path}: OKX ${answer.code} ${answer.msg}`);
-    return answer.data;
+  ask(ctx: Context, what: string, query: Record<string, unknown>): any {
+    const answer = ctx.read(`${DERIBIT}/${what}`, query);
+    if (answer.result === undefined)
+      throw new Error(`${what}: Deribit ${answer.error?.code} ${answer.error?.message}`);
+    return answer.result;
   }
 
   /** The price at 09:00 UTC of each day up to this one, the oldest first. */
@@ -219,11 +226,11 @@ export class Strategy {
     const oldest = Date.parse(days[0]!) + PRICE_AT;
     const found = new Map<string, number>();
     for (let end = Date.parse(day) + PRICE_AT; end >= oldest; end -= PRICE_HOURS * HOUR) {
-      const { ticks, open } = ctx.read(`${DERIBIT}/get_tradingview_chart_data`, {
+      const { ticks, open } = this.ask(ctx, "get_tradingview_chart_data", {
         ...{ instrument_name: `${COIN}-PERPETUAL`, resolution: "60" },
         start_timestamp: `${Math.max(oldest, end - (PRICE_HOURS - 1) * HOUR)}`,
         end_timestamp: `${end}`,
-      }).result as { ticks: number[]; open: number[] };
+      }) as { ticks: number[]; open: number[] };
       for (const [i, at] of ticks.entries())
         if (at % DAY === PRICE_AT) found.set(dayOf(at), open[i]!);
     }
@@ -244,11 +251,11 @@ export class Strategy {
       if (next === undefined) break;
       const end = Date.parse(next) + PRICE_AT;
       const start = end - (DVOL_HOURS - 1) * HOUR;
-      const answer = ctx.read(`${DERIBIT}/get_volatility_index_data`, {
+      const answer = this.ask(ctx, "get_volatility_index_data", {
         ...{ currency: COIN, resolution: "3600" },
         ...{ start_timestamp: `${start}`, end_timestamp: `${end}` },
       });
-      for (const [at, open] of answer.result.data as number[][])
+      for (const [at, open] of answer.data as number[][])
         if (at! % DAY === PRICE_AT) have[dayOf(at!)] = open! / 100;
       if (!(day in have)) throw new Error(`no volatility of ${day}`);
       // A day it does not have is not asked for again.
@@ -257,35 +264,25 @@ export class Strategy {
     return (ctx.memory.volatilities = have);
   }
 
+  /** Every option on offer. */
   quotes(ctx: Context, day: string): Quote[] {
-    const family = { instFamily: FAMILY };
-    const options = { instType: "OPTION", ...family };
-    const by = (rows: Row[]): Map<string, Row> => new Map(rows.map((r) => [r.instId, r]));
-    const tickers = by(this.get(ctx, "/api/v5/market/tickers", options));
-    const greeks = by(this.get(ctx, "/api/v5/public/opt-summary", family));
-    return this.get(ctx, "/api/v5/public/instruments", options).flatMap((r) => {
-      const ask = tickers.get(r.instId)?.askPx;
-      const delta = greeks.get(r.instId)?.deltaBS;
-      if (r.state !== "live" || r.settleCcy !== COIN || !ask || !delta) return [];
+    const options = { currency: COIN, kind: "option" };
+    const books: { instrument_name: string; ask_price: number | null }[] = this.ask(
+      ctx,
+      "get_book_summary_by_currency",
+      options,
+    );
+    const asks = new Map(books.map((b) => [b.instrument_name, b.ask_price]));
+    const listed: Instrument[] = this.ask(ctx, "get_instruments", { ...options, expired: false });
+    return listed.flatMap((i) => {
+      const ask = asks.get(i.instrument_name);
+      if (!i.is_active || i.settlement_currency !== COIN || !ask) return [];
       return {
-        ...{ instrument: r.instId, right: r.optType, strike: Number(r.stk), delta: Number(delta) },
-        days: (Date.parse(expiryOf(r.instId)) - Date.parse(day)) / DAY,
-        ask: new Decimal(ask),
-        unit: new Decimal(r.ctVal).mul(r.ctMult),
-        ...{ lot: new Decimal(r.lotSz), least: new Decimal(r.minSz) },
+        ...{ instrument: i.instrument_name, right: i.option_type === "call" ? "C" : "P" },
+        ...{ strike: i.strike, ask: new Decimal(ask) },
+        days: (Date.parse(dayOf(i.expiration_timestamp)) - Date.parse(day)) / DAY,
+        ...{ unit: new Decimal(i.contract_size), least: new Decimal(i.min_trade_amount) },
       };
     });
-  }
-
-  /** Null when it cannot be read: the advice stands without it. */
-  equity(ctx: Context): Decimal | null {
-    try {
-      const rows = this.get(ctx, "/api/v5/account/balance", { ccy: COIN });
-      const own = rows[0]?.details.find((d: Row) => d.ccy === COIN);
-      return own?.eq ? new Decimal(own.eq) : null;
-    } catch (e) {
-      ctx.log(`equity: ${e instanceof Error ? e.message : String(e)}`);
-      return null;
-    }
   }
 }

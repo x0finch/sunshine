@@ -132,7 +132,7 @@ export class Orders {
   ): Promise<OrderData> {
     const store = this.#store;
     const { manifest, keys: chosen, version } = store.the("strategy_run", strategy).data;
-    if (!trades(manifest)) throw new Refused("这个策略没有下单权限");
+    if (!trades(manifest) || manifest.venue === "public") throw new Refused("这个策略没有下单权限");
     if (kind !== "open" && kind !== "close") throw new Refused('kind is "open" or "close"');
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused("上一张单还没有结束，一次只能有一张");

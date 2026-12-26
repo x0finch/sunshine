@@ -8,7 +8,6 @@ import Decimal from "decimal.js";
 import type { Context } from "sunshine";
 
 const COIN = "BTC";
-const FAMILY = "BTC-USD";
 const HIGH_DAYS = 1460;
 const RISE_DAYS = 30;
 const NEAR_HIGH = 0.03;
@@ -28,12 +27,10 @@ const CHECK_AT = 9 * HOUR + 7 * MINUTE;
 const RETRY = 5 * MINUTE;
 const GIVE_UP = 45 * MINUTE;
 const TOO_LATE = 6 * HOUR;
-// Past prices come from Deribit, which goes years back; the options from OKX, where the owner's
-// account is.
-const CHART = "/api/v2/public/get_tradingview_chart_data";
+const DERIBIT = "https://www.deribit.com/api/v2/public";
 /** Deribit gives no more hours than this at once. */
 const HOURS = 5000;
-const MOOD = "/fng/";
+const MOOD = "https://api.alternative.me/fng/";
 const MOODS: Record<string, string> = {
   "Extreme Fear": "极度恐惧",
   Fear: "恐惧",
@@ -42,8 +39,16 @@ const MOODS: Record<string, string> = {
   "Extreme Greed": "极度贪婪",
 };
 
-type Row = Record<string, any>;
 export type Closes = Record<string, number | null>;
+interface Instrument {
+  instrument_name: string;
+  option_type: "call" | "put";
+  settlement_currency: string;
+  is_active: boolean;
+  strike: number;
+  expiration_timestamp: number;
+  contract_size: number;
+}
 interface Reading {
   high: number;
   /** Negative: how far the price is below the high. */
@@ -81,9 +86,6 @@ const whole = (value: number): string => Math.round(value).toLocaleString("en-US
 const signed = (share: number, digits: number): string =>
   `${share < 0 ? "" : "+"}${(share * 100).toFixed(digits)}%`;
 const spoken = (day: string): string => `${Number(day.slice(5, 7))} 月 ${Number(day.slice(8))} 日`;
-/** The day in an option's name. */
-const expiryOf = (instrument: string): string =>
-  `20${instrument.split("-")[2]!.replace(/(..)(..)(..)/, "$1-$2-$3")}`;
 
 /** Where the price stands against its high and its own recent rise. */
 export function read(closes: Closes, price: number, today: string): Reading {
@@ -219,17 +221,18 @@ export class Strategy {
 
   // What it reads.
 
-  get(ctx: Context, path: string, query: Record<string, unknown>): Row[] {
-    const answer = ctx.read(path, query);
-    if (String(answer.code) !== "0") throw new Error(`${path}: OKX ${answer.code} ${answer.msg}`);
-    return answer.data;
+  ask(ctx: Context, what: string, query: Record<string, unknown>): any {
+    const answer = ctx.read(`${DERIBIT}/${what}`, query);
+    if (answer.result === undefined)
+      throw new Error(`${what}: Deribit ${answer.error?.code} ${answer.error?.message}`);
+    return answer.result;
   }
 
   hours(ctx: Context, start: number, end: number): { at: number; close: number }[] {
-    const { ticks, close } = ctx.read(CHART, {
+    const { ticks, close } = this.ask(ctx, "get_tradingview_chart_data", {
       ...{ instrument_name: `${COIN}-PERPETUAL`, resolution: "60" },
       ...{ start_timestamp: `${start}`, end_timestamp: `${end}` },
-    }).result as { ticks: number[]; close: number[] };
+    }) as { ticks: number[]; close: number[] };
     return ticks.map((at, i) => ({ at, close: close[i]! }));
   }
 
@@ -255,20 +258,24 @@ export class Strategy {
   }
 
   quotes(ctx: Context): Quote[] {
-    const options = { instType: "OPTION", instFamily: FAMILY };
-    const tickers = new Map(
-      this.get(ctx, "/api/v5/market/tickers", options).map((r) => [r.instId, r]),
+    const options = { currency: COIN, kind: "option" };
+    const summaries: { instrument_name: string; bid_price: number; ask_price: number }[] = this.ask(
+      ctx,
+      "get_book_summary_by_currency",
+      options,
     );
-    const price = (text: string | undefined): Decimal | null =>
-      Number(text) > 0 ? new Decimal(text!) : null;
-    return this.get(ctx, "/api/v5/public/instruments", options)
-      .filter((r) => r.state === "live" && r.settleCcy === COIN)
-      .map((r) => ({
-        ...{ instrument: r.instId, right: r.optType, strike: Number(r.stk) },
-        expiry: expiryOf(r.instId),
-        bid: price(tickers.get(r.instId)?.bidPx),
-        ask: price(tickers.get(r.instId)?.askPx),
-        unit: new Decimal(r.ctVal).mul(r.ctMult),
+    const books = new Map(summaries.map((b) => [b.instrument_name, b]));
+    const listed: Instrument[] = this.ask(ctx, "get_instruments", { ...options, expired: false });
+    const price = (given: number | null | undefined): Decimal | null =>
+      given ? new Decimal(given) : null;
+    return listed
+      .filter((i) => i.is_active && i.settlement_currency === COIN)
+      .map((i) => ({
+        ...{ instrument: i.instrument_name, right: i.option_type === "call" ? "C" : "P" },
+        ...{ strike: i.strike, expiry: dayOf(i.expiration_timestamp) },
+        bid: price(books.get(i.instrument_name)?.bid_price),
+        ask: price(books.get(i.instrument_name)?.ask_price),
+        unit: new Decimal(i.contract_size),
       }));
   }
 

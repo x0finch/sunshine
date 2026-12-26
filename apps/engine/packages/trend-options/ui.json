@@ -3,16 +3,7 @@
   "elements": {
     "page": {
       "type": "Stack",
-      "children": [
-        "failed",
-        "what",
-        "verdict",
-        "advice",
-        "average",
-        "volatility",
-        "settings",
-        "about"
-      ]
+      "children": ["failed", "what", "verdict", "advice", "average", "volatility", "about"]
     },
     "failed": {
       "type": "Alert",
@@ -110,7 +101,7 @@
     "size": {
       "type": "Status",
       "props": {
-        "label": "张数",
+        "label": "每 1,000 U 能买",
         "value": {
           "$state": "/report/size"
         }
@@ -198,23 +189,10 @@
         }
       }
     },
-    "settings": {
-      "type": "Section",
-      "props": {
-        "title": "参数"
-      },
-      "children": ["budget"]
-    },
-    "budget": {
-      "type": "Setting",
-      "props": {
-        "param": "budget"
-      }
-    },
     "about": {
       "type": "Text",
       "props": {
-        "text": "每天 09:05 UTC 检查一次。6 日均线穿过 60 日均线，就算趋势掉头。波动率低于过去一年里 62% 的日子，才算期权便宜，才建议买。价格和波动率来自 Deribit，合约和报价来自 OKX。只提示，不下单。"
+        "text": "每天 09:05 UTC 检查一次。6 日均线穿过 60 日均线，就算趋势掉头。波动率低于过去一年里 62% 的日子，才算期权便宜，才建议买。价格、波动率和期权报价都来自 Deribit。只提示，不下单。"
       }
     },
     "what": {

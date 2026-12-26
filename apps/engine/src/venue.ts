@@ -1,5 +1,4 @@
 // The one door to a venue: it reads what may be read and sends what the phone signed.
-import { SOURCES, type PublicSource } from "@sunshine/venues/public";
 import {
   urlOf,
   VENUE_IDS,
@@ -26,6 +25,59 @@ const under = (path: string, places: readonly string[]): boolean =>
   !path.includes("//") &&
   places.some((p) => path === p || path.startsWith(`${p}/`));
 
+interface Asked {
+  /** Whom it asks, as an error says it. */
+  of: string;
+  url: string;
+  headers?: Record<string, string>;
+  how?: BunFetchRequestInit;
+}
+/** Asks once. Raises NoAnswer when nothing readable came back, whatever became of the request. */
+async function exchange(
+  http: Http,
+  stop: AbortSignal,
+  { of, url, headers = {}, how = {} }: Asked,
+): Promise<unknown> {
+  try {
+    const r = await http(url, {
+      ...how,
+      headers: { ...AGENT, ...headers },
+      redirect: "manual",
+      signal: AbortSignal.any([stop, AbortSignal.timeout(SECONDS * 1000)]),
+    });
+    if (r.status >= 500) throw new NoAnswer(`${r.status} from ${of}`);
+    return await r.json();
+  } catch (e) {
+    if (e instanceof NoAnswer) throw e;
+    throw new NoAnswer(`${nameOf(e)} from ${of}`);
+  }
+}
+
+/** The venue `public`: it knows no site, has no key and trades nothing. It reads the addresses a
+ * strategy's manifest lists, which the owner approved with that version. */
+export class PublicVenue {
+  readonly #config: Config;
+  readonly #http: Http;
+  readonly #stop: AbortSignal;
+
+  constructor(config: Config, http: Http, stop: AbortSignal) {
+    this.#config = config;
+    this.#http = http;
+    this.#stop = stop;
+  }
+
+  async read(urls: readonly string[], url: string, query: Query["query"]): Promise<unknown> {
+    if (!urls.includes(url)) throw new Refused(`它的 manifest 没有写要读这个网址：${url}`);
+    const { host, origin } = new URL(url);
+    const words = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]));
+    const where = (this.#config.venueUrls[host] ?? origin) + url.slice(origin.length);
+    return exchange(this.#http, this.#stop, {
+      of: host,
+      url: words.size ? `${where}?${words.toString()}` : where,
+    });
+  }
+}
+
 export class Venue {
   readonly id: VenueId;
   readonly trading: Trading;
@@ -51,14 +103,10 @@ export class Venue {
   /** A GET of what may be read; what is private with this read-only key. */
   async fetchQuery(query: Query, key: VenueKey | null): Promise<unknown> {
     const { path } = query;
-    if (!this.isPrivate(path)) {
-      const from = Object.entries<PublicSource>({ [this.id]: this.trading, ...SOURCES }).find(
-        ([, { publicPaths }]) => under(path, publicPaths),
-      );
-      if (from === undefined) throw new Refused(`reading ${path} is not allowed`);
-      const [id, { hosts }] = from;
-      return this.#exchange({ url: urlOf(hosts, query), headers: {} }, {}, id, hosts);
-    }
+    const { hosts, publicPaths } = this.trading;
+    const own = this.isPrivate(path);
+    if (!own && !under(path, publicPaths)) throw new Refused(`reading ${path} is not allowed`);
+    if (!own) return this.#exchange({ url: urlOf(hosts, query), headers: {} });
     if (key === null) throw new Refused(`no read-only key to read ${path} with`);
     return this.fetchSigned(await this.trading.signQuery(query, key, iso(this.#now())));
   }
@@ -78,37 +126,20 @@ export class Venue {
     );
   }
 
-  /** Nothing goes anywhere but to the hosts listed; a rehearsal has a stand-in for them. */
-  #where(url: string, id: string, hosts: Record<string, string>): string {
+  /** Nothing goes anywhere but to the venue's own hosts; a rehearsal has a stand-in for them. */
+  #where(url: string): string {
     const { origin } = new URL(url);
-    if (!Object.values(hosts).includes(origin)) throw new Refused(`${origin} is not ${id}`);
-    return (this.#config.venueUrls[id] ?? origin) + url.slice(origin.length);
+    if (!Object.values(this.trading.hosts).includes(origin))
+      throw new Refused(`${origin} is not ${this.id}`);
+    return (this.#config.venueUrls[this.id] ?? origin) + url.slice(origin.length);
   }
 
-  async #exchange(
-    { url, headers }: Signed,
-    how: BunFetchRequestInit = {},
-    id: string = this.id,
-    hosts: Record<string, string> = this.trading.hosts,
-  ): Promise<unknown> {
-    const where = this.#where(url, id, hosts);
-    try {
-      const r = await this.#http(where, {
-        ...how,
-        headers: {
-          ...AGENT,
-          ...headers,
-          ...(this.#config.demo && id === this.id ? this.trading.demoHeaders : {}),
-        },
-        redirect: "manual",
-        signal: AbortSignal.any([this.#stop, AbortSignal.timeout(SECONDS * 1000)]),
-      });
-      if (r.status >= 500) throw new NoAnswer(`${r.status} from ${id}`);
-      return await r.json();
-    } catch (e) {
-      if (e instanceof NoAnswer) throw e;
-      throw new NoAnswer(`${nameOf(e)} from ${id}`);
-    }
+  async #exchange({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
+    const demo = this.#config.demo ? this.trading.demoHeaders : {};
+    return exchange(this.#http, this.#stop, {
+      ...{ of: this.id, url: this.#where(url), how },
+      headers: { ...headers, ...demo },
+    });
   }
 }
 export type Venues = Record<VenueId, Venue>;

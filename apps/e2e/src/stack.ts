@@ -155,8 +155,8 @@ export class Stack {
       TRADING_ENABLED: "true",
       VENUE_URLS: JSON.stringify({
         okx: OKX,
-        deribit: OKX,
-        alternative: OKX,
+        "www.deribit.com": OKX,
+        "api.alternative.me": OKX,
       }),
       ...env,
     });
