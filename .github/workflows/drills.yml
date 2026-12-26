@@ -25,6 +25,7 @@ jobs:
           - offline
           - orders
           - people
+          - pushed
           - questions
           - rekeyed
           - restarts

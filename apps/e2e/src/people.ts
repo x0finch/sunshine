@@ -36,6 +36,8 @@ export class Person {
   readonly page: Page;
   /** What the browser complained about; a drill ends with none it did not expect. */
   readonly errors: string[] = [];
+  /** What the page told in passing, which is gone again by the time a drill fails. */
+  readonly toasts: string[] = [];
   /** Kept for good: when one of its kind is let go, the page loses its passkey. */
   private readonly cdp: CDPSession;
   private constructor(page: Page, cdp: CDPSession) {
@@ -47,7 +49,20 @@ export class Person {
     const cdp = await page.context().newCDPSession(page);
     const p = new Person(page, cdp);
     page.on("pageerror", (e) => p.errors.push(e.message));
-    page.on("console", (m) => m.type() === "error" && p.errors.push(m.text()));
+    page.on("console", (m) => {
+      if (m.type() === "error") p.errors.push(m.text());
+      if (m.text().startsWith("toast ")) p.toasts.push(m.text());
+    });
+    await page.addInitScript(() => {
+      const seen = new WeakSet<Element>();
+      new MutationObserver(() => {
+        for (const it of document.querySelectorAll("[data-sonner-toast]"))
+          if (!seen.has(it)) {
+            seen.add(it);
+            console.debug(`toast ${new Date().toISOString()} ${it.textContent}`);
+          }
+      }).observe(document, { subtree: true, childList: true });
+    });
     await cdp.send("WebAuthn.enable");
     const options = {
       protocol: "ctap2",

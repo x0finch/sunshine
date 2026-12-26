@@ -116,7 +116,7 @@ it("a viewer sees the same and can do nothing", async () => {
 it("an agent removed is out at once", async () => {
   await d.owner.go("/people");
   await d.owner.confirm("移除 claude", "移除");
-  await d.owner.sees("已移除");
+  await d.owner.sees("claude 已移除");
   expect(await d.agent.call("list_strategies")).toContain("401");
 });
 

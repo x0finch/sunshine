@@ -45,6 +45,12 @@ async function until(what: () => Promise<boolean>, name: string, log: () => stri
   throw new Error(`${name} did not come up:\n${log().slice(-3000)}`);
 }
 
+interface Told {
+  sent: number;
+  telegram: string[];
+  pushed: { authorization: string; body: string }[];
+}
+
 export class Stack {
   readonly dir = mkdtempSync(join(tmpdir(), "sunshine-"));
   readonly setupCode = randomBytes(32).toString("hex");
@@ -110,6 +116,7 @@ export class Stack {
       TELEGRAM_URL: OKX,
       TELEGRAM_TOKEN: "bot",
       TELEGRAM_CHAT: "1",
+      PUSH_URL: OKX,
     });
     this.run(
       "api",
@@ -152,9 +159,9 @@ export class Stack {
   }
 
   /** Sets how the stand-in for OKX behaves, and says what reached it. */
-  async okx(change: Record<string, unknown> = {}): Promise<{ sent: number; telegram: string[] }> {
+  async okx(change: Record<string, unknown> = {}): Promise<Told> {
     const r = await fetch(`${OKX}/control`, { method: "POST", body: JSON.stringify(change) });
-    return (await r.json()) as { sent: number; telegram: string[] };
+    return (await r.json()) as Told;
   }
 
   private tls(): void {

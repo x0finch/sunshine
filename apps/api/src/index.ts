@@ -6,7 +6,7 @@ import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
-import { push } from "./push.ts";
+import * as phones from "./push.ts";
 import * as reads from "./reads.ts";
 import { readRequest, take } from "./requests.ts";
 import { move, prune, sweep } from "./state.ts";
@@ -268,10 +268,23 @@ export const ROUTES: Route[] = (
       },
     },
     {
+      method: "get",
+      path: "/api/phones",
+      run: async (c) => c.json(await phones.list(c.env)),
+    },
+    {
       method: "post",
-      path: "/api/push",
+      path: "/api/phones",
       run: async (c) => {
-        await push(c.env, await body(c));
+        await phones.turnOn(c.env, await body(c));
+        return c.json({ ok: true });
+      },
+    },
+    {
+      method: "post",
+      path: "/api/phones/off",
+      run: async (c) => {
+        await phones.turnOff(c.env, (await body(c)).phone);
         return c.json({ ok: true });
       },
     },

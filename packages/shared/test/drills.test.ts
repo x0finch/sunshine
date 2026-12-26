@@ -26,8 +26,17 @@ it("every drill named by a rule is there", () => {
       true,
     );
   expect(ALL).toEqual([
-    ...["agents", "app", "keys", "looks", "offline", "orders", "people", "questions", "rekeyed"],
-    ...["restarts", "signing", "stops", "strategies", "unanswered", "undelivered", "versions"],
+    ...["agents", "app", "keys", "looks", "offline", "orders", "people", "pushed", "questions"],
+    ...[
+      "rekeyed",
+      "restarts",
+      "signing",
+      "stops",
+      "strategies",
+      "unanswered",
+      "undelivered",
+      "versions",
+    ],
   ]);
 });
 it("a release runs every drill there is", () => {

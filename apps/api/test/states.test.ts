@@ -57,6 +57,14 @@ const PUT = {
         "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', 0, ?1, ?2, ?3, ?3)",
       )
       .bind(id, state, PAST),
+  phone: (id: string, state: string) =>
+    db()
+      .prepare("INSERT INTO phones VALUES (?1, ?1, '', '', '', '', '', ?2, ?3)")
+      .bind(id, state, PAST),
+  push: (id: string, state: string) =>
+    db()
+      .prepare("INSERT INTO pushes (id, notice, phone, state, due) VALUES (?1, '', '', ?2, ?3)")
+      .bind(id, state, PAST),
 };
 const TABLE = {
   viewer: "users",
@@ -64,6 +72,8 @@ const TABLE = {
   request: "requests",
   engine_link: "engine_link",
   notice: "notices",
+  phone: "phones",
+  push: "pushes",
 } as const;
 
 describe("every event in every state moves as defined or leaves no trace", () => {
@@ -179,8 +189,8 @@ it("in use, each of them takes every turn it has", async () => {
       )
     ).map((t) => `${t.machine} ${t.from_state} ${t.event}`),
   );
-  // A message takes its turns in tell.test.ts.
-  const used = Object.keys(PUT).filter((name) => name !== "notice");
+  // A message takes its turns in tell.test.ts, a phone and what is pushed to it in push.test.ts.
+  const used = Object.keys(PUT).filter((name) => !["notice", "phone", "push"].includes(name));
   const defined = used.flatMap((name) =>
     MACHINES[name as MachineName].transitions.flatMap((t) =>
       t.from.map((from) => `${name} ${from} ${t.on}`),

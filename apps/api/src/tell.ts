@@ -1,28 +1,15 @@
 import type { Message } from "@sunshine/shared/records";
 import { iso, type Env } from "./env.ts";
+import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
+import { push } from "./push.ts";
 import { move } from "./state.ts";
 
 const TRIES = 6;
 /** Longer than a message can take; one still on its way then was lost with the call that sent it. */
 const LEASE_MS = 60_000;
-const DUE = "state IN ('pending', 'retrying', 'sending') AND due <= ?";
-
-/** How a message is stored. */
-export interface Said {
-  text: string;
-  message: string | null;
-}
-/** From before messages had parts, one is a text with an address at its end. */
-export function messageOf({ text, message }: Said): Message {
-  if (message !== null) return JSON.parse(message) as Message;
-  const [, what = text, path] = /^(.*?)\s*https?:\/\/[^/\s]+(\/\S*)$/s.exec(text) ?? [];
-  const open = path === undefined ? null : { label: "去看", path };
-  return { tone: "note", what, of: "", lines: [], quote: null, open };
-}
+const DUE = "state IN ('pending', 'retrying', 'sending') AND due <= ?1";
 
 const MARK = { sign: "✍️", review: "📝", good: "✅", bad: "⚠️", says: "💬", note: "ℹ️" };
-/** What nobody has to act on comes without a sound. */
-const QUIET: Message["tone"][] = ["good", "note"];
 /** Telegram folds a longer quotation until it is pressed. */
 const LONG = 160;
 const safe = (text: string): string =>
@@ -30,8 +17,7 @@ const safe = (text: string): string =>
 
 /** A message as Telegram takes it: https://core.telegram.org/bots/api#sendmessage */
 export function formatted(m: Message, count: number, origin: string): object {
-  const title = [m.of, m.what].filter(Boolean).join(" ") + (count > 1 ? `（${count} 次）` : "");
-  const text = [`${MARK[m.tone]} <b>${safe(title)}</b>`, ...m.lines.map(safe)];
+  const text = [`${MARK[m.tone]} <b>${safe(titleOf(m, count))}</b>`, ...m.lines.map(safe)];
   if (m.quote) {
     const { from, text: words } = m.quote;
     const open = words.length > LONG ? "<blockquote expandable>" : "<blockquote>";
@@ -42,7 +28,7 @@ export function formatted(m: Message, count: number, origin: string): object {
   return {
     text: text.join("\n"),
     parse_mode: "HTML",
-    disable_notification: QUIET.includes(m.tone),
+    disable_notification: isQuiet(m),
     link_preview_options: { is_disabled: true },
     ...(m.open && {
       reply_markup: { inline_keyboard: [[{ text: m.open.label, url: origin + m.open.path }]] },
@@ -62,11 +48,16 @@ interface Due extends Said {
 
 /** Asks whether `tell` has anything to do. */
 export const anyDue = (db: D1Database): D1PreparedStatement =>
-  db.prepare(`SELECT 1 FROM notices WHERE ${DUE} LIMIT 1`).bind(iso());
+  db
+    .prepare(
+      `SELECT 1 FROM notices WHERE ${DUE} UNION ALL SELECT 1 FROM pushes WHERE state IN ('waiting', 'sending') AND due <= ?1 LIMIT 1`,
+    )
+    .bind(iso());
 
 /**
  * Sends the owner the oldest message that is due. One at a time: Telegram takes about one a second
  * for a chat, and a call may ask D1 fifty things on the free plan. The rest wait for the next call.
+ * With it goes one push, first: it is what brings the owner here.
  */
 export async function tell(env: Env): Promise<void> {
   const db = env.DB;
@@ -81,7 +72,7 @@ export async function tell(env: Env): Promise<void> {
       )
       .bind(iso())
       .first<Due>();
-    if (n === null) return;
+    if (n === null) return push(env);
     const failed = () => {
       const tries = n.tries + 1;
       const wait = Math.min(600, 5 * 4 ** n.tries) * 1000;
@@ -109,6 +100,7 @@ export async function tell(env: Env): Promise<void> {
           .bind(iso(Date.now() + LEASE_MS), n.seq),
       });
       if (mine === null) return;
+      await push(env);
       if (await send(env, formatted(messageOf(n), n.count, env.ORIGIN)))
         await move(db, "notice", n.id, "ACCEPTED");
       else await failed();

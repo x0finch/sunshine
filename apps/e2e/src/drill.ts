@@ -90,8 +90,11 @@ export function drill(prepare: (d: Drill) => Promise<void> = async () => {}): Dr
       page.slice(0, 6000),
       d.owner.page.url(),
       d.owner.errors.slice(-5),
+      d.owner.toasts.slice(-5),
       d.s.log("engine").slice(-3000),
     );
+    // What it held back would hold up every drill after it.
+    await d.owner.page.unrouteAll({ behavior: "ignoreErrors" });
   });
   afterAll(async () => {
     const unexpected = d.people

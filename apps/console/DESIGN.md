@@ -43,6 +43,8 @@ column in the middle.
 - **A strategy's page** goes from what is so to what is set: its state, its funds, its own sections,
   its orders, and last the settings, which are changed rarely. When it last worked is said only once
   that is late, and the first day has figures but no chart.
+- **On or off** is a `Switch` at the right, and it stands where the thing itself does: what failed to
+  change moves back.
 - **One of several** is always `Pick`: the present value at the right in glass, which grows into
   the list. A strategy's setting asks for its signature at once, on what it was and will be.
 
