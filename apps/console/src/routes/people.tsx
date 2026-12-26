@@ -124,7 +124,7 @@ function People() {
       {data.viewers.length > 0 && <Label>只读用户</Label>}
       {data.viewers.map((v) => line("remove_viewer", v))}
       <Beside>
-        <GlassMenu>
+        <GlassMenu tempo="quick">
           <GlassMenuTrigger aria-label="添加" className={beside}>
             <Plus />
           </GlassMenuTrigger>

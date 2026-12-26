@@ -59,7 +59,7 @@ column in the middle.
 - **A field** has no frame, focused or wrong. A button is one piece: the library's that sets its sign
   apart (`GlassActionButton`) is not used.
 - **One of several** is always `Pick`: the present value at the right in glass, and the list
-  comes out of it. Two or three parts of a page are `GlassTabs`. A strategy's setting asks for its signature at once, on what it was and will be.
+  comes out of it. Lists and menus open at the library's `quick` tempo. Two or three parts of a page are `GlassTabs`. A strategy's setting asks for its signature at once, on what it was and will be.
 
 ## Words
 
