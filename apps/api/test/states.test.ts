@@ -2,6 +2,8 @@
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import type { Env } from "../src/env.ts";
+import { finish } from "../src/requests.ts";
 import { move, sweep } from "../src/state.ts";
 import {
   add,
@@ -197,4 +199,32 @@ it("in use, each of them takes every turn it has", async () => {
     ),
   );
   expect(defined.filter((t) => !made.has(t))).toEqual([]);
+});
+
+it("a request is never read as refused without the reason", async () => {
+  await PUT.request("half", "waiting").run();
+  // Whoever reads it next does so before anything more is stored.
+  let moved = false;
+  const cut = new Proxy(db(), {
+    get(it, name) {
+      if (moved) throw new Error("cut off");
+      if (name === "batch")
+        return async (all: D1PreparedStatement[]) => {
+          const r = await it.batch(all);
+          moved = true;
+          return r;
+        };
+      const value = Reflect.get(it, name) as unknown;
+      return typeof value === "function" ? value.bind(it) : value;
+    },
+  });
+  await finish({ DB: cut } as Env, "half", false, "还在用它").catch(() => {});
+  expect(
+    await db().prepare("SELECT state, answer FROM requests WHERE id = 'half'").first(),
+  ).toEqual({ state: "failed", answer: "还在用它" });
+  // One that is over keeps the answer it had.
+  await finish({ DB: db() } as Env, "half", true, "");
+  expect(await db().prepare("SELECT answer FROM requests WHERE id = 'half'").first("answer")).toBe(
+    "还在用它",
+  );
 });
