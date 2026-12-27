@@ -1,5 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "@sunshine/venues/request";
+import type { OrderRequest } from "@sunshine/exchanges/request";
 import type { Manifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
@@ -7,7 +7,7 @@ import type { Keys } from "./requests.ts";
  * nothing here but the request: the phone reads it out of that itself (summaryOf). */
 export interface ShownOrder {
   id: string;
-  venue: string;
+  capability: string;
   /** The trade key it is to be signed with. */
   key: string;
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
@@ -31,10 +31,10 @@ export interface OrderRecord {
   shown: ShownOrder;
   hash: string;
   created_at: string;
-  /** Why the engine did not take the last signature, or what the venue said. */
+  /** Why the engine did not take the last signature, or what the exchange said. */
   note: string;
   fill: string;
-  /** When the last signed request stops being valid at the venue. */
+  /** When the last signed request stops being valid at the exchange. */
   window_ends: string | null;
 }
 export interface StrategyRecord {
@@ -89,15 +89,15 @@ export interface KeyRecord {
   state: string;
   name: string;
   role: "trade" | "read";
-  venue: string;
-  /** The account's own number at the venue, and what the administrator calls it. */
+  capability: string;
+  /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
   account_name: string;
   main: boolean;
-  /** The key's name at the venue. */
+  /** The key's name at the exchange. */
   label: string;
   reason: string;
-  /** The state of `key_use`; null for a key the venue does not stop for lying unused. */
+  /** The state of `key_use`; null for a key the exchange does not stop for lying unused. */
   use: string | null;
 }
 /** What a message says, in its parts; how they look is up to who shows them. */

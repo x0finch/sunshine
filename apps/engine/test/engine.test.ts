@@ -1,5 +1,5 @@
 // Strategies, versions, the link and what a restart recovers.
-import { titleOfOrder } from "@sunshine/venues/request";
+import { titleOfOrder } from "@sunshine/exchanges/request";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
@@ -288,8 +288,8 @@ play("the example strategy buys and sells with two signatures", async (s) => {
 test("live trading takes no shortcuts", () => {
   const given = { data: "/d", url: "x", token: "", owner: [], rpId: "", origin: "" };
   expect(() => new Config({ ...given, demo: false, unconfined: true })).toThrow("unconfined");
-  const venueUrls = { okx: "http://x" };
-  expect(() => new Config({ ...given, demo: false, venueUrls })).toThrow("stand-in");
+  const standIns = { okx: "http://x" };
+  expect(() => new Config({ ...given, demo: false, standIns })).toThrow("stand-in");
   const env = {
     ...{ DATA_DIR: "/d", CONSOLE_URL: "https://c", ENGINE_TOKEN: "s3cret" },
     ...{ RP_ID: "c", CONSOLE_ORIGIN: "https://c" },
@@ -336,7 +336,7 @@ play("a fault of the engine's own restarts the strategy and is said", async (s) 
   expect((await s.buy()).state).toBe("waiting");
 });
 
-play("a key the venue dropped is noticed when a strategy trips over it", async (s) => {
+play("a key the exchange dropped is noticed when a strategy trips over it", async (s) => {
   await s.trading();
   s.okx.gone.push(READ.key!);
   await s.press("buy", { size: 1 });
@@ -381,8 +381,8 @@ play("a command cut off by a restart is not run twice", async (s) => {
 
 play("a package for an exchange, as they were before, can no longer be used", async (s) => {
   await s.up();
-  const manifest = { type: "venue", id: "okx", name: "OKX" };
-  const old = { "venue.ts": "export {};", "manifest.json": JSON.stringify(manifest) };
+  const manifest = { type: "exchange", id: "okx", name: "OKX" };
+  const old = { "exchange.ts": "export {};", "manifest.json": JSON.stringify(manifest) };
   const id = await s.submit(old);
   await s.until(() => s.front.find("version", id)?.state === "rejected");
   expect(s.front.record("version", id).blocked).toBe("它没有 strategy.ts");

@@ -1,6 +1,6 @@
 import type {
-  VenueRequests,
-  VenueKey,
+  Signer,
+  ExchangeKey,
   OrderRequest,
   SignedOrderRequest,
   SignedQuery,
@@ -123,7 +123,7 @@ async function hmac(secret: string, message: string): Promise<string> {
 }
 
 const signed = async (
-  key: VenueKey,
+  key: ExchangeKey,
   at: string,
   method: string,
   url: string,
@@ -140,7 +140,7 @@ const HOSTS = { "/api/v5/": HOST };
 const deadline = (at: string): string => String(Date.parse(at) + SECONDS * 1000);
 const HEADERS = ["OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-TIMESTAMP", "OK-ACCESS-PASSPHRASE"];
 
-export const okx: VenueRequests = {
+export const okx: Signer = {
   name: "OKX",
   keyFields: [
     { name: "key", label: "API Key", wrong: KEY_WRONG.key },

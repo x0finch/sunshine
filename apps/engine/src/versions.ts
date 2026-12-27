@@ -260,7 +260,7 @@ export class Versions {
     const problem = this.#keys.problem(this.manifest(id), chosen);
     if (problem) return problem;
     const keys = (d?: RunData): string => JSON.stringify([d?.keys.trade, d?.keys.read]);
-    // On other keys it is another strategy to the venue, and starts anew.
+    // On other keys it is another strategy to the exchange, and starts anew.
     const display = this.#display(t) && keys(had) === JSON.stringify([chosen.trade, chosen.read]);
     // Asked before any code of it runs: only a version that may still become current is tried out.
     const may = store.step("package_version", t.state, event);

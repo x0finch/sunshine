@@ -2,7 +2,7 @@
 // A passkey kept in iCloud Keychain or Google Password Manager gives the same secret on each of
 // the person's devices, so a new phone opens the key and the server that stores it never can.
 import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
-import type { VenueKey } from "@sunshine/venues/request";
+import type { ExchangeKey } from "@sunshine/exchanges/request";
 import { REQUEST_SECONDS, type Assertion, type Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { ApiError } from "@/api";
@@ -87,7 +87,7 @@ const purpose = (id: string) => `sunshine trade key ${id}`;
 
 export async function lock(
   id: string,
-  key: VenueKey,
+  key: ExchangeKey,
   secret: ArrayBuffer | null,
   credential: string,
 ): Promise<Locked> {
@@ -104,7 +104,11 @@ export async function lock(
   return { credential, iv: toBase64Url(iv), data: toBase64Url(new Uint8Array(data)) };
 }
 
-export async function open(id: string, k: Locked, secret: ArrayBuffer | null): Promise<VenueKey> {
+export async function open(
+  id: string,
+  k: Locked,
+  secret: ArrayBuffer | null,
+): Promise<ExchangeKey> {
   // Once more at the last moment, whatever asked for it.
   const free = alone();
   try {
@@ -115,7 +119,7 @@ export async function open(id: string, k: Locked, secret: ArrayBuffer | null): P
       fromBase64Url(k.data),
     );
     try {
-      return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+      return JSON.parse(new TextDecoder().decode(plain)) as ExchangeKey;
     } finally {
       wipe(plain);
     }

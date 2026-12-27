@@ -14,11 +14,11 @@
     },
     "sent": {
       "label": "已发出",
-      "meaning": "The request left the engine; the venue has not given a final answer."
+      "meaning": "The request left the engine; the exchange has not given a final answer."
     },
     "checking": {
       "label": "查询中",
-      "meaning": "It is not known whether the venue has the order. The engine only asks; it never sends."
+      "meaning": "It is not known whether the exchange has the order. The engine only asks; it never sends."
     },
     "resign": {
       "label": "需要重签",
@@ -26,12 +26,12 @@
     },
     "filled": {
       "label": "已成交",
-      "meaning": "The venue reports a fill, in part or in full.",
+      "meaning": "The exchange reports a fill, in part or in full.",
       "final": true
     },
     "unfilled": {
       "label": "未成交",
-      "meaning": "The venue ended or refused the order without a fill.",
+      "meaning": "The exchange ended or refused the order without a fill.",
       "final": true
     },
     "rejected": {
@@ -53,12 +53,12 @@
     "SEND_DONE": "The request was handed to the network.",
     "RESTARTED": "The engine started and found the order in this state.",
     "STOPPED": "The emergency stop was pressed.",
-    "NO_ANSWER": "The venue did not answer in time.",
-    "FILL_FOUND": "The venue reports a fill.",
-    "CANCEL_FOUND": "The venue reports the order ended without a fill.",
-    "REFUSED": "The venue refused the request.",
-    "NOT_FOUND": "The venue does not know the order.",
-    "QUERY_FAILED": "The venue could not be asked."
+    "NO_ANSWER": "The exchange did not answer in time.",
+    "FILL_FOUND": "The exchange reports a fill.",
+    "CANCEL_FOUND": "The exchange reports the order ended without a fill.",
+    "REFUSED": "The exchange refused the request.",
+    "NOT_FOUND": "The exchange does not know the order.",
+    "QUERY_FAILED": "The exchange could not be asked."
   },
   "transitions": [
     {
@@ -100,19 +100,19 @@
       "from": ["recorded"],
       "on": "STOPPED",
       "to": "checking",
-      "do": ["query_venue"]
+      "do": ["query_exchange"]
     },
     {
       "from": ["recorded", "sent", "checking"],
       "on": "RESTARTED",
       "to": "checking",
-      "do": ["query_venue"]
+      "do": ["query_exchange"]
     },
     {
       "from": ["sent"],
       "on": "NO_ANSWER",
       "to": "checking",
-      "do": ["query_venue"]
+      "do": ["query_exchange"]
     },
     {
       "from": ["sent", "checking"],

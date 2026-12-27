@@ -11,10 +11,10 @@
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.0.0",
+    "@sunshine/exchanges": "workspace:*",
     "@sunshine/kit": "workspace:*",
     "@sunshine/page": "workspace:*",
     "@sunshine/shared": "workspace:*",
-    "@sunshine/venues": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.171.0",

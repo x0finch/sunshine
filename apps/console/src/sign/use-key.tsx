@@ -7,7 +7,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
-import { isVenue, venueName, VENUES } from "@sunshine/venues/request";
+import { exchangeName, signerOf } from "@sunshine/exchanges/request";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
@@ -35,8 +35,8 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
   useLayoutEffect(alone, []);
 
   const use = async () => {
-    if (!me || !isVenue(of.venue) || !move("CONFIRM")) return;
-    const venue = VENUES[of.venue];
+    const exchange = signerOf(of.capability);
+    if (!me || exchange === null || !move("CONFIRM")) return;
     let envelope: Envelope;
     try {
       const locked = await lockedKey(of.id);
@@ -52,9 +52,11 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
         locked.credential,
       );
       const signed = await unlock(of.id, locked, secret)
-        .then((opened) => venue.signQuery(venue.buildKeyInfoQuery(), opened, request.signed_at))
+        .then((opened) =>
+          exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signed_at),
+        )
         .finally(() => wipe(secret));
-      const bound = await keyBinding({ target: of.id, role: of.role, venue: of.venue });
+      const bound = await keyBinding({ target: of.id, role: of.role, capability: of.capability });
       envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
     } catch (e) {
       move("SIGN_FAILED");
@@ -92,7 +94,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       }
     >
       <p className="text-muted-foreground">
-        太久没用的交易密钥会被 {venueName(of.venue)} 停用。用一次只是查询账户，不下单。
+        太久没用的交易密钥会被 {exchangeName(of.capability)} 停用。用一次只是查询账户，不下单。
       </p>
     </Sheet>
   );

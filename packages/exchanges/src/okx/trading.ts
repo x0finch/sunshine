@@ -5,7 +5,7 @@
 // rounded: what does not fit is refused.
 import { Decimal, plain } from "../number.ts";
 import { Refused } from "../refused.ts";
-import type { Intent, OrderRequest, PreTradeData, VenueTrading } from "../types.ts";
+import type { Intent, OrderRequest, PreTradeData, Trader } from "../types.ts";
 import { KEY_WRONG, ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
 
 type Row = Record<string, any>;
@@ -145,7 +145,7 @@ function settings(
   return { tdMode, ...(reduces && { reduceOnly: true }) };
 }
 
-export const okx: VenueTrading = {
+export const okx: Trader = {
   idleDays: 14,
 
   buildPreTradeQueries(intent) {

@@ -1,5 +1,5 @@
-import { venueName } from "@sunshine/venues/request";
-import { keysOf, reads, venueOf, type Manifest } from "@sunshine/shared/package";
+import { exchangeName } from "@sunshine/exchanges/request";
+import { keysOf, reads, keyedBy, type Manifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { Skeleton } from "@sunshine/kit/skeleton";
@@ -40,7 +40,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
   const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<Role | null>(null);
-  const venue = venueOf(p.manifest);
+  const capability = keyedBy(p.manifest);
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
   const usable = (role: Role, account?: string, keys = library.keys) =>
@@ -48,7 +48,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
       (k) =>
         k.state === "usable" &&
         k.role === role &&
-        k.venue === venue &&
+        k.capability === capability &&
         (account === undefined || k.account === account),
     );
   const chosen = library.keys.find(
@@ -103,7 +103,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
       {(chosen || (!read && (p.value.trade ?? p.value.read))) && (
         <p className="pt-1 text-[0.8125rem] text-dim">
-          {venueName(venue ?? "")} {chosen && accountOf(chosen)}
+          {exchangeName(capability ?? "")} {chosen && accountOf(chosen)}
         </p>
       )}
       {trades && field("trade", usable("trade"))}

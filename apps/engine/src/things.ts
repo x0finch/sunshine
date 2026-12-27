@@ -5,7 +5,7 @@ import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 export type Role = "trade" | "read";
-/** An order as a strategy writes it: the venue it is for says what is in it. */
+/** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
   id: string;
@@ -29,8 +29,8 @@ export interface OrderData {
   note: string;
   fill: string;
   window_ends: string | null;
-  /** Its id at the venue. */
-  at_venue: string;
+  /** Its id at the exchange. */
+  at_exchange: string;
   signed_by?: string;
 }
 
@@ -68,7 +68,7 @@ export interface VersionData {
 export interface KeyData {
   name: string;
   role: Role;
-  venue: string;
+  capability: string;
   account: string;
   account_name: string;
   main: boolean;

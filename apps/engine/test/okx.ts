@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buffer, text } from "node:stream/consumers";
-import type { VenueKey } from "@sunshine/venues/request";
+import type { ExchangeKey } from "@sunshine/exchanges/request";
 
 type Row = Record<string, string>;
 type Headers = IncomingMessage["headers"];
@@ -13,7 +13,7 @@ interface Answer {
   msg: string;
   data: Row[];
 }
-export const typed = (key: string, secret: string, passphrase: string): VenueKey => ({
+export const typed = (key: string, secret: string, passphrase: string): ExchangeKey => ({
   key,
   secret,
   passphrase,
@@ -74,7 +74,7 @@ export class Okx {
   broken = false;
   /** What OKX answers to any question about the account instead, such as that it is busy. */
   account_code = "0";
-  /** Keys deleted at the venue. */
+  /** Keys deleted at the exchange. */
   gone: string[] = [];
   known = [TRADE, READ];
   telegram: string[] = [];
@@ -94,7 +94,7 @@ export class Okx {
     this.#server.close();
     this.#server.closeAllConnections();
   }
-  add(key: VenueKey, like: Row): void {
+  add(key: ExchangeKey, like: Row): void {
     this.known.push(key);
     this.keys[key.key!] = { ...like };
   }
@@ -133,7 +133,7 @@ export class Okx {
     return Date.now() + this.ahead;
   }
 
-  /** Who signed this, or the venue's code for why not. */
+  /** Who signed this, or the exchange's code for why not. */
   #who(h: Headers, method: string, path: string, body: string): [key: string, code: string] {
     const known = this.known.find((k) => k.key === h["ok-access-key"]);
     if (!known || this.gone.includes(known.key!)) return ["", "50111"];

@@ -2,8 +2,8 @@
 
 A finding is a way this change breaks one of these, with the file and line that shows it:
 
-- An order reaches the venue that the owner did not sign exactly, or is sent twice.
-- No answer from the venue is taken for a no, or an order is asked to be signed again while the
+- An order reaches the exchange that the owner did not sign exactly, or is sent twice.
+- No answer from the exchange is taken for a no, or an order is asked to be signed again while the
   old request could still arrive.
 - A trade key leaves the phone in any form but locked under the passkey, or the page it is opened on
   is deployed without a human's approval.
@@ -17,7 +17,7 @@ A finding is a way this change breaks one of these, with the file and line that 
   there when a trade key is typed or opened.
 - A strategy reads what its permissions do not name, or one that sees the account fills in a part of
   an outside address.
-- A strategy, agent or page changes a limit, or a close trades more than the venue's position.
+- A strategy, agent or page changes a limit, or a close trades more than the exchange's position.
 - A failure of the frontend or Telegram blocks, repeats or breaks an order.
 - An applied migration, `packages/kit/src/ui`, a lockfile or `routeTree.gen.ts` is edited by hand.
 - A test is skipped, deleted or loosened, or asserts a mock's wiring instead of what an outsider

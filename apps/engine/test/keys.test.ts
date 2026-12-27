@@ -35,7 +35,7 @@ const use = (s: Stage, id: string): string => s.front.record("key", id).use;
 const DAY = 86_400;
 const reminded = (s: Stage): string[] => s.front.said.filter((t) => t.includes("天没用了"));
 
-play("a trade key without an IP is told of before the venue stops it, once", async (s) => {
+play("a trade key without an IP is told of before the exchange stops it, once", async (s) => {
   const id = await unbound(s, () => s.open());
   expect(use(s, id)).toBe("recent");
   expect(s.front.record("key", s.keys.read!).use).toBeNull();
@@ -82,7 +82,7 @@ play("a key bound to an IP is never told of", async (s) => {
   expect(use(s, s.keys.trade!)).toBeNull();
 });
 
-play("only this trade key renews itself, and one the venue stopped is dead", async (s) => {
+play("only this trade key renews itself, and one the exchange stopped is dead", async (s) => {
   const id = await unbound(s, () => s.open());
   expect((await s.useKey(id, READ)).text).toBe("签名用的不是这把密钥");
   expect((await s.useKey(s.keys.read!)).text).toBe("这把交易密钥不能用了");
@@ -96,7 +96,7 @@ play("only this trade key renews itself, and one the venue stopped is dead", asy
   await s.told("交易密钥“trade” 不能用了");
 });
 
-play("a key the venue does not know or already here stays out", async (s) => {
+play("a key the exchange does not know or already here stays out", async (s) => {
   await s.up();
   const wrong = { ...READ, secret: "another-secret" };
   expect((await s.addKey("read", wrong))[1].text).toContain("Secret");
@@ -215,7 +215,7 @@ play("a key in use stays and one that is not goes for good", async (s) => {
   expect(await s.command("start")).toMatchObject({ ok: false });
 });
 
-play("a key without a name gets the venue's or a number", async (s) => {
+play("a key without a name gets the exchange's or a number", async (s) => {
   await s.up();
   const [first] = await s.addKey("read", READ, "");
   expect(s.front.record("key", first).name).toBe("engine");
@@ -244,7 +244,7 @@ play("an account goes with all its keys or with none", async (s) => {
   expect((await s.ask("remove_key", `account:okx:${ACCOUNT}`)).text).toContain("已经不在了");
 });
 
-play("a key deleted at the venue is seen, said and replaced", async (s) => {
+play("a key deleted at the exchange is seen, said and replaced", async (s) => {
   await s.trading();
   const old = s.keys.read!;
   s.okx.gone.push(READ.key!);
@@ -268,7 +268,12 @@ play("a key deleted at the venue is seen, said and replaced", async (s) => {
 
 play("a key typed on another site is refused", async (s) => {
   await s.up();
-  const more = { name: "x", role: "read", venue: "okx", signed_at: "2026-01-01T00:00:00.000Z" };
+  const more = {
+    name: "x",
+    role: "read",
+    capability: "okx",
+    signed_at: "2026-01-01T00:00:00.000Z",
+  };
   const r = s.request("add_key", crypto.randomUUID(), more);
   const sealed = await s.seal(READ, new Uint8Array());
   // A site under the same domain, for which the owner's passkey would answer too.
@@ -278,7 +283,7 @@ play("a key typed on another site is refused", async (s) => {
 });
 
 for (const code of ["50001", "50011", "50102"])
-  play(`a venue that is busy says nothing of a key: ${code}`, async (s) => {
+  play(`an exchange that is busy says nothing of a key: ${code}`, async (s) => {
     await s.trading();
     s.okx.account_code = code;
     await s.engine.keys.recheck();

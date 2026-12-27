@@ -1,11 +1,11 @@
-// An order from proposal to the venue's last word. The first nine are the protections of the model
+// An order from proposal to the exchange's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import { VENUES, summaryOf } from "@sunshine/venues/request";
+import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/request";
+import { okx } from "@sunshine/exchanges/trading";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { priceOf, titleOf } from "@sunshine/venues/request";
 import { Config } from "../src/config.ts";
-import { Venue } from "../src/venue.ts";
+import { Client } from "../src/client.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
@@ -94,9 +94,9 @@ for (const arrived of [true, false])
     await s.trading();
     const o = await s.buy();
     const reached = Promise.withResolvers<void>();
-    const venue = s.engine.venues.okx;
-    const real = venue.submitOrder.bind(venue);
-    venue.submitOrder = async (...args) => {
+    const okx = s.engine.capabilities.get("okx")!.approved!;
+    const real = okx.send.bind(okx);
+    okx.send = async (...args) => {
       if (arrived) await real(...args);
       reached.resolve();
       return new Promise(() => {});
@@ -167,7 +167,7 @@ play("an old signature, an expiring order and a stopped engine send nothing", as
   expect(s.okx.sent).toEqual([]);
 });
 
-play("a close never exceeds the position at the venue", async (s) => {
+play("a close never exceeds the position at the exchange", async (s) => {
   await s.trading();
   await s.press("sell", { size: 1 });
   await s.logged("超过了现在的持仓");
@@ -189,7 +189,7 @@ for (const [mode, end, note] of [
   ["no_fill", "unfilled", "没有人成交"],
   ["expired", "resign", "50102"],
 ] as const)
-  play(`the venue says no: ${mode}`, async (s) => {
+  play(`the exchange says no: ${mode}`, async (s) => {
     await s.trading();
     s.okx.mode = mode;
     expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
@@ -248,13 +248,13 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
-  const venue = new Venue("okx", config, http, () => at, stop);
+  const exchange = new Client("okx", okx, config, http, () => at, stop);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
-  const signed = await VENUES.okx.signOrder(order, TRADE, at.toISOString());
-  await venue.submitOrder(signed);
+  const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());
+  await exchange.submitOrder(signed);
   const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
-  await expect(venue.submitOrder(elsewhere)).rejects.toThrow("is not okx");
+  await expect(exchange.submitOrder(elsewhere)).rejects.toThrow("is not okx");
   expect(seen).toHaveLength(1);
   const headers = seen[0]![1].headers as Record<string, string>;
   expect(seen[0]![0]).toBe("https://www.okx.com/api/v5/trade/order");

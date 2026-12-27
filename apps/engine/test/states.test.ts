@@ -1,5 +1,5 @@
 // The turns a state seldom takes: each is played as it would come about, and what the owner, the
-// strategy and the venue see of it is what counts.
+// strategy and the exchange see of it is what counts.
 import type { Message } from "@sunshine/shared/records";
 import { expect } from "bun:test";
 import { play, trader, type Stage } from "./stage.ts";
@@ -73,10 +73,10 @@ play("no answer and a canceled order asks for nothing", async (s) => {
 play("the emergency stop during sending looks up what may have arrived", async (s) => {
   await s.trading();
   const o = await s.buy();
-  const venue = s.engine.venues.okx;
-  const real = venue.submitOrder.bind(venue);
+  const okx = s.engine.capabilities.get("okx")!.approved!;
+  const real = okx.send.bind(okx);
   const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  venue.submitOrder = async (...args) => {
+  okx.send = async (...args) => {
     reached.resolve();
     await go.promise;
     return real(...args);

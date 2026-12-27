@@ -397,7 +397,7 @@ export class Runs {
     const effects = store.move(store.the("strategy_health", id), "FAILED") ?? [];
     if (effects.length) {
       this.report(run);
-      // Often it is the venue that takes the key no more, which is said as what it is.
+      // Often it is the exchange that takes the key no more, which is said as what it is.
       if (!this.#tasks.has("recheck")) void this.#tasks.run("recheck", () => this.#keys.recheck());
     }
     const now = store.now();
@@ -531,7 +531,14 @@ export class Runs {
           }
           if (prepared !== null) throw new Refused("one live order at a time");
           const [kind, order, why, minutes] = input;
-          prepared = await this.#orders.prepare(id, kind, order, String(why), Number(minutes));
+          prepared = await this.#orders.prepare(
+            id,
+            method.path[0]!,
+            kind,
+            order,
+            String(why),
+            Number(minutes),
+          );
           return prepared.id;
         }
         if (what === "history") {

@@ -1,5 +1,5 @@
 // An order in words. What an order is comes from the request that is signed (see request.ts); how
-// that is said is here, the same for every venue, for the phone and for the engine's messages.
+// that is said is here, the same for every exchange, for the phone and for the engine's messages.
 
 export type Product =
   | {
@@ -59,8 +59,10 @@ const endOf = (p: Product): string[] => ("expires" in p ? [day(p.expires)] : [])
 export const sizeOf = ({ product, size }: Pick<OrderSummary, "product" | "size">): string =>
   `${grouped(size)} ${product.kind === "spot" ? product.coin : "张"}`;
 
-export const titleOf = (s: OrderSummary): string =>
-  `${SIDE[s.side]} ${[...nameOf(s.product), ...endOf(s.product), sizeOf(s)].join("，")}`;
+export const titleOf = (s: OrderSummary | null): string =>
+  s === null
+    ? "看不懂的订单"
+    : `${SIDE[s.side]} ${[...nameOf(s.product), ...endOf(s.product), sizeOf(s)].join("，")}`;
 
 export const priceOf = (s: OrderSummary): string =>
   `每 ${s.product.coin} ${s.side === "buy" ? "不高于" : "不低于"} ${grouped(s.price)} ${s.priceCoin}`;

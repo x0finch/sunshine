@@ -1,8 +1,7 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
-import { VENUE_IDS, type VenueId } from "@sunshine/venues/request";
-import { methodsOf, Permissions } from "./capabilities.ts";
+import { granted, methodsOf, Permissions } from "./capabilities.ts";
 import {
   few,
   field,
@@ -98,9 +97,10 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
 }
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
-/** The one exchange it reads and trades on, or null. */
-export const venueOf = (m: Manifest): VenueId | null =>
-  VENUE_IDS.find((id) => m.permissions[id] !== undefined) ?? null;
+const keyed = (m: Manifest): string[] =>
+  granted(m.permissions, (of, _, id) => (of.keyed ? [id] : []));
+/** The one capability it has that opens with the owner's keys, or null. */
+export const keyedBy = (m: Manifest): string | null => keyed(m)[0] ?? null;
 /** Whether it asks the owner to sign anything. */
 export const trades = (m: Manifest): boolean =>
   methodsOf(m.permissions).some((x) => x.needsApproval);
@@ -157,7 +157,7 @@ function manifestProblems(m: Manifest): string[] {
     if (taken.includes(name)) out.push(`manifest.json actions.${name}: the name is taken`);
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)
     out.push(`manifest.json state: at most ${MOST_ON_OVERVIEW} fields stand on the overview`);
-  if (VENUE_IDS.filter((id) => m.permissions[id] !== undefined).length > 1)
+  if (keyed(m).length > 1)
     out.push("manifest.json permissions: a strategy has one exchange at most");
   for (const { path, fills } of methodsOf(m.permissions))
     if (fills.length && personal(m))

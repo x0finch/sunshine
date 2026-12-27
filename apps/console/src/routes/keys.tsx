@@ -2,7 +2,7 @@ import { Input } from "@/parts/controls";
 import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { venueName } from "@sunshine/venues/request";
+import { exchangeName } from "@sunshine/exchanges/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -69,7 +69,7 @@ function Keys() {
         {plus}
       </Loading>
     );
-  const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
+  const accounts = Map.groupBy(data.keys, (k) => `account:${k.capability}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
     if (!name.trim()) return void toast.error("先写名字");
@@ -92,7 +92,7 @@ function Keys() {
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${venueName(first!.venue)} ${accountOf(first!)}`;
+        const title = `${exchangeName(first!.capability)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label
@@ -214,7 +214,7 @@ function Keys() {
                   ? [
                       [
                         "提醒",
-                        `太久没用，${venueName(shown.venue)} 快要停用它，点“用一次”就能继续用`,
+                        `太久没用，${exchangeName(shown.capability)} 快要停用它，点“用一次”就能继续用`,
                       ] as [string, string],
                     ]
                   : []),

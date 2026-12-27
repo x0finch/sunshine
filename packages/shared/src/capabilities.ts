@@ -2,8 +2,8 @@
 // permissions and is there under the same name on `ctx`. How the engine does it is in its own
 // capabilities.ts; what is here the back end and the console read too.
 import { z } from "zod";
-import { VENUES, type VenueId } from "@sunshine/venues/request";
-import { address, few, field, MOMENT, text } from "./fields.ts";
+import { SIGNERS } from "@sunshine/exchanges/request";
+import { address, few, field, MOMENT, SECONDS_IN, text } from "./fields.ts";
 
 export interface Permission {
   says: string;
@@ -25,13 +25,18 @@ export interface Method {
   fills: string[];
 }
 export interface Capability<Scope> {
+  /** Whether it opens with the owner's keys. */
+  keyed: boolean;
   /** What manifest.json says of it. */
   scope: z.ZodType<Scope>;
   /** That in the owner's words. */
   describe(scope: Scope): Permission[];
   methods(scope: Scope): Method[];
-  /** What it is on `ctx`, in the words of sunshine.d.ts. */
+  /** What it is on `ctx`, in the words of sunshine.d.ts, and which of its names that takes. */
   types(scope: Scope): string;
+  typeNames: string[];
+  /** How an agent is told to ask for it. */
+  guide: string;
 }
 
 const Query = z
@@ -59,9 +64,9 @@ const Exchange = z.strictObject({
 });
 export type Exchange = z.infer<typeof Exchange>;
 
-/** Every venue is one, the same way. */
-function exchange(id: VenueId): Capability<Exchange> {
-  const { name } = VENUES[id];
+/** Every exchange is one, the same way. */
+function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
+  const { name, publicPaths, privatePaths } = SIGNERS[id];
   const says = {
     market: `读 ${name} 行情`,
     account: `能看到你在 ${name} 的账户`,
@@ -69,6 +74,7 @@ function exchange(id: VenueId): Capability<Exchange> {
   };
   const type = id[0]!.toUpperCase() + id.slice(1);
   return {
+    keyed: true,
     scope: Exchange,
     describe: ({ access, why }) => access.map((a) => ({ says: says[a], more: [], why })),
     methods: ({ access }) => [
@@ -82,6 +88,11 @@ function exchange(id: VenueId): Capability<Exchange> {
         : []),
     ],
     types: ({ access }) => `${type}Reads${access.includes("trade") ? ` & ${type}Trades` : ""}`,
+    typeNames: [`${type}Reads`, `${type}Trades`],
+    guide: `permissions.${id} {access, why}: access is a list of
+  "market"   ${name}'s public data: any path under ${publicPaths.join(" or ")}
+  "account"  the owner's account, read only: ${privatePaths.join(", ")}
+  "trade"    proposing orders`,
   };
 }
 
@@ -108,6 +119,7 @@ export type Site = z.infer<typeof Site>;
 export type Sites = Record<string, Site>;
 
 const web: Capability<Sites> = {
+  keyed: false,
   scope: few(20, z.record(field, Site)),
   describe: (sites) =>
     Object.values(sites).map((s) => ({
@@ -131,17 +143,20 @@ const web: Capability<Sites> = {
         return `${name}: WebSource${vary && `<${vary}>`}`;
       })
       .join("; ")} }`,
+  typeNames: ["WebSource"],
+  guide: `permissions.web {name: {url, query, vary, why}}: one outside address each, https, answering JSON
+  url        whole, without a query; no patterns
+  query      its parameters, fixed. "{now}" and "{now-30d}" (${Object.keys(SECONDS_IN).join(", ")}) are times the engine fills in, in milliseconds
+  vary       names of parameters your code fills in. Never for a strategy that sees the account or trades, nor
+             for one that ever did: its state would leave with them. Write one entry for each address then`,
 };
 
+/** Everything there is. A new one is added here and nowhere else in this package. */
+export const CAPABILITIES = { okx: exchange("okx"), web };
+export type CapabilityId = keyof typeof CAPABILITIES;
 /** What each may be granted. */
-export type Scopes = Record<VenueId, Exchange> & { web: Sites };
-export type CapabilityId = keyof Scopes;
-export const CAPABILITIES: { [K in CapabilityId]: Capability<Scopes[K]> } = {
-  ...(Object.fromEntries(Object.keys(VENUES).map((id) => [id, exchange(id as VenueId)])) as Record<
-    VenueId,
-    Capability<Exchange>
-  >),
-  web,
+export type Scopes = {
+  [K in CapabilityId]: (typeof CAPABILITIES)[K] extends Capability<infer S> ? S : never;
 };
 const IDS = Object.keys(CAPABILITIES) as CapabilityId[];
 

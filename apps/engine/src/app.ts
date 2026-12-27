@@ -13,8 +13,8 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { capabilitiesFor } from "./capabilities.ts";
-import { resolve, Venue, venuesFor, Web, type Http, type Resolve, type Venues } from "./venue.ts";
+import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
+import { Client, resolve, Web, type Http, type Resolve } from "./client.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -26,7 +26,7 @@ export class Engine {
   readonly config: Config;
   readonly store: Store;
   readonly notices: Notices;
-  readonly venues: Venues;
+  readonly capabilities: Capabilities;
   readonly keys: Keys;
   readonly versions: Versions;
   readonly orders: Orders;
@@ -51,22 +51,16 @@ export class Engine {
     this.#http = http;
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
-    this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
-    const { store, venues } = this;
-    const web = new Web(config, http, now, this.#tasks.signal, find);
-    const capabilities = capabilitiesFor(venues, web);
-    this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, venues);
-    this.versions = new Versions(store, config, this.keys);
-    this.orders = new Orders(
-      store,
-      config,
-      this.#seal,
-      this.notices,
-      this.keys,
-      venues,
-      capabilities,
+    const { signal } = this.#tasks;
+    this.capabilities = capabilitiesFor(
+      (id, trading) => new Client(id, trading, config, http, now, signal),
+      new Web(config, http, now, signal, find),
     );
+    const { store, capabilities } = this;
+    this.notices = new Notices(store);
+    this.keys = new Keys(store, this.#seal, this.notices, capabilities);
+    this.versions = new Versions(store, config, this.keys);
+    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, capabilities);
     this.runs = new Runs(
       store,
       config,

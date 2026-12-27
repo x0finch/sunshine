@@ -1,20 +1,11 @@
-import { SECONDS_IN } from "@sunshine/shared/package";
-import { VENUES } from "@sunshine/venues/request";
+import { CAPABILITIES } from "@sunshine/shared/capabilities";
 import { example, types } from "./example.ts";
 
 const files = Object.entries(example)
   .map(([name, text]) => `--- ${name}\n${text}`)
   .join("\n");
-const exchanges = Object.entries(VENUES)
-  .map(
-    ([
-      id,
-      { name, publicPaths, privatePaths },
-    ]) => `permissions.${id} {access, why}: access is a list of
-  "market"   ${name}'s public data: any path under ${publicPaths.join(" or ")}
-  "account"  the owner's account, read only: ${privatePaths.join(", ")}
-  "trade"    proposing orders`,
-  )
+const permissions = Object.values(CAPABILITIES)
+  .map((c) => c.guide)
   .join("\n");
 
 export const GUIDE = `# Writing a package for Sunshine
@@ -29,12 +20,7 @@ The platform gives permissions, sends actions and stores the state. All else is 
 
 ### manifest.json: what it may do, and what the engine does for it
 
-${exchanges}
-permissions.web {name: {url, query, vary, why}}: one outside address each, https, answering JSON
-  url        whole, without a query; no patterns
-  query      its parameters, fixed. "{now}" and "{now-30d}" (${Object.keys(SECONDS_IN).join(", ")}) are times the engine fills in, in milliseconds
-  vary       names of parameters your code fills in. Never for a strategy that sees the account or trades, nor
-             for one that ever did: its state would leave with them. Write one entry for each address then
+${permissions}
 why is for the owner, who sees it beside the permission. Declare no more than you use.
 
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry

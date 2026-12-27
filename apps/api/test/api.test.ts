@@ -133,7 +133,7 @@ describe("what the owner asks", () => {
       request("add_key", crypto.randomUUID(), {
         name: "主账户",
         role,
-        venue: "okx",
+        capability: "okx",
         signed_at: new Date().toISOString(),
       });
     const [trade, read] = [add("trade"), add("read")];
@@ -147,7 +147,14 @@ describe("what the owner asks", () => {
     const said = (rev: number, state: string) => ({
       rev,
       kind: "key",
-      data: { id: trade.target, state, name: "主账户", role: "trade", venue: "okx", account: "1" },
+      data: {
+        id: trade.target,
+        state,
+        name: "主账户",
+        role: "trade",
+        capability: "okx",
+        account: "1",
+      },
     });
     await sync(w, [said(900, "usable")]);
     const page = (await json(w.call("/api/keys", { as: owner }))) as { keys: { id: string }[] };

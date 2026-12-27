@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { VENUES, type VenueKey } from "@sunshine/venues/request";
+import { SIGNERS, type ExchangeKey } from "@sunshine/exchanges/request";
 import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
@@ -17,7 +17,7 @@ import { Engine } from "../src/app.ts";
 import { Config, PACE } from "../src/config.ts";
 import type { Package } from "../src/store.ts";
 import { iso } from "../src/util.ts";
-import type { Http, Resolve } from "../src/venue.ts";
+import type { Http, Resolve } from "../src/client.ts";
 import { scene as counted } from "./made.ts";
 import { expiries, Okx, READ, TRADE } from "./okx.ts";
 
@@ -26,7 +26,7 @@ export const RP = "sunshine.test";
 export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
-const OKX = VENUES.okx;
+const OKX = SIGNERS.okx;
 
 /** A trader that does what its buttons say, so a test decides when it proposes. */
 const TRADER = `
@@ -296,7 +296,7 @@ export class Stage {
       rpId: RP,
       origin: ORIGIN,
       trading: true,
-      venueUrls: { okx: this.okx.url, "example.com": this.okx.url },
+      standIns: { okx: this.okx.url, "example.com": this.okx.url },
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
       // Confining takes root; the test of the confinement itself always has it.
       unconfined: process.getuid!() !== 0,
@@ -425,24 +425,24 @@ export class Stage {
    * trade key only one signed question. Returns its entry and the answer. */
   async addKey(
     role: "trade" | "read",
-    key: VenueKey = role === "trade" ? TRADE : READ,
+    key: ExchangeKey = role === "trade" ? TRADE : READ,
     name: string = role,
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, role, venue: "okx", signed_at: at });
+    const r = this.request("add_key", id, { name, role, capability: "okx", signed_at: at });
     const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
-    const bound = await keyBinding({ target: id, role, venue: "okx" });
+    const bound = await keyBinding({ target: id, role, capability: "okx" });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
 
   /** What the console does to use a trade key once: one signed question, sealed to the engine. */
-  async useKey(id: string, key: VenueKey = TRADE): Promise<Json> {
+  async useKey(id: string, key: ExchangeKey = TRADE): Promise<Json> {
     const at = iso(this.now());
     const r = this.request("use_key", id, { signed_at: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
-    const bound = await keyBinding({ target: id, role: "trade", venue: "okx" });
+    const bound = await keyBinding({ target: id, role: "trade", capability: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
   }
 
@@ -454,7 +454,7 @@ export class Stage {
   /** What the phone makes of an order: it signs exactly what it shows. */
   async signature(
     order: Json,
-    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: VenueKey } = {},
+    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: ExchangeKey } = {},
   ): Promise<[request: Json, assertion: Assertion, sealed: Sealed]> {
     const shown = structuredClone(order.shown) as Json;
     tamper(shown);

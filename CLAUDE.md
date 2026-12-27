@@ -7,7 +7,7 @@ other. The old app (`sunshine-live`, its built-in seller and the validation app)
 branch and deploys from there.
 
 ```
-data, orders, commands:  human <-> frontend <-> engine <-> venue
+data, orders, commands:  human <-> frontend <-> engine <-> exchange
 notifications:           engine -> frontend -> Telegram -> human
 ```
 
@@ -28,14 +28,14 @@ The plan and what is still open are in issue #108.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
    the exact request, and what it shows of the order it reads out of that request itself: with a
    field in it that it does not know, it does not sign. The engine checks that it equals the proposal, records it, then sends it
-   once. No answer from the venue never causes a resend: the engine looks the
+   once. No answer from the exchange never causes a resend: the engine looks the
    order up, and asks for a new signature only once the old request can no longer be accepted
    and the order is not there. A strategy never calls a trading client; it proposes.
 4. **Risk is between the strategy and the owner.** The platform shows exactly what will be sent and
    works out no maximum loss; what an order risks is said by the strategy in its reason, which the
    pages mark as not checked by the platform.
-   A close never trades more than the position the venue holds. The platform sets no limit of its
-   own, by the owner's decision: he signs every order and keeps little money at the venue.
+   A close never trades more than the position the exchange holds. The platform sets no limit of its
+   own, by the owner's decision: he signs every order and keeps little money at the exchange.
    Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
    and the platform converts none. It defines no strategy settings and hard-codes no strategy type:
    agents add strategies over MCP, as packages. OKX is built into the engine, by the owner's
@@ -61,7 +61,7 @@ The plan and what is still open are in issue #108.
 7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
 8. **Stop and ask when unsure.** List every assumption in the pull request description.
 9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
-   the venue's instrument definition.
+   the exchange's instrument definition.
 10. **Reuse before you build.** Before writing any component, check what already exists,
     in this order: Bun and the web platform, then a mature, maintained library. Build your own only when
     nothing fits, and say in the pull request what you checked and why it did not fit.
@@ -108,13 +108,13 @@ apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
-  src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
+  src/           app.ts puts it together; orders.ts and client.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
-packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:
+packages/exchanges/ the exchanges, one folder each (OKX so far) behind two entries:
   request.ts     reads a request out and signs it, for the phone and the engine
   trading.ts     writes requests and reads answers, for the engine alone
 packages/kit/    shadcn/ui components and the theme
@@ -140,18 +140,19 @@ are submitted and approved like any other.
 - Test behaviour, not units for their own sake. A test drives the code from the outside
   the way production does and asserts what an outsider can observe (an order, a receipt,
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
-  only for the outside world: venue, network, clock. Do not write a test that only
+  only for the outside world: exchange, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
-  holds and earns is shown as its own report; what a close may trade comes from the venue.
+  holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - What a strategy may be permitted is a capability, and all have the same fields. `capabilities.ts` in
   `packages/shared` says what its manifest may ask for, how the owner reads that and which methods it gives,
-  each with whether it needs his approval; `capabilities.ts` in the engine does them. No other code names
-  one to decide what is allowed. Every venue is a capability by being in `VENUES`.
-- A venue's folder in `packages/venues` alone knows how that exchange writes things, and the
-  engine's `venue.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
+  each with whether it needs his approval; `capabilities.ts` in the engine does them, and an exchange's client
+  is behind it. No other code of the engine names a capability or knows that an exchange is there. The page
+  that signs finds who reads and signs a request in `SIGNERS`, by the capability's name.
+- An exchange's folder in `packages/exchanges` alone knows how that exchange writes things, and the
+  engine's `client.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
   of another library, since it opens the trade key there; a test holds it to that. Nothing outside
-  the package imports a venue's folder. They say what a request or an answer means; `orders.ts` decides what follows, the same for
+  the package imports an exchange's folder. They say what a request or an answer means; `orders.ts` decides what follows, the same for
   every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.

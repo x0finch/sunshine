@@ -1,4 +1,4 @@
-// Orders: from a strategy's proposal to the venue's last word.
+// Orders: from a strategy's proposal to the exchange's last word.
 //
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
 // request is sent once; no answer is never taken for a no; a close never trades more than is held. How
@@ -6,24 +6,20 @@
 import { randomBytes } from "node:crypto";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
-import { trades, venueOf } from "@sunshine/shared/package";
 import type { Message, ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
 import {
-  isVenue,
   linesOf,
   sizeOf,
-  summaryOf,
-  titleOfOrder,
-  type Intent,
-  type OrderRequest,
+  titleOf,
   type OrderStatus,
+  type OrderSummary,
   type SignedOrderRequest,
   type SubmitResult,
-  type VenueKey,
-} from "@sunshine/venues/request";
-import { Decimal, plain } from "@sunshine/venues/trading";
-import type { Capabilities } from "./capabilities.ts";
+  type ExchangeKey,
+} from "@sunshine/exchanges/request";
+import { Decimal } from "@sunshine/exchanges/trading";
+import type { Approved, Capabilities, Written } from "./capabilities.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
@@ -42,14 +38,13 @@ import {
   sleep,
   Tasks,
 } from "./util.ts";
-import type { Venue, Venues } from "./venue.ts";
 
 const log = logger("engine.orders");
 /** Has not ended yet. */
 export const OPEN = ["waiting", "recorded", "sent", "checking", "resign"];
-const AT_VENUE = ["recorded", "sent", "checking"];
+const AT_EXCHANGE = ["recorded", "sent", "checking"];
 const UNSIGNED = ["waiting", "resign"];
-/** The venue's clock and ours may differ a little, and a request takes time to arrive. */
+/** The exchange's clock and ours may differ a little, and a request takes time to arrive. */
 const MARGIN = 5;
 const LONGEST_MINUTES = 24 * 60;
 const KIND = { open: "开仓", close: "平仓" };
@@ -59,8 +54,8 @@ type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-function fillOf(o: Stored, { price, size }: { price: string; size: string }): string {
-  const { product, priceCoin, size: wanted } = summaryOf(o.data.shown)!;
+function fillOf(of: OrderSummary, { price, size }: { price: string; size: string }): string {
+  const { product, priceCoin, size: wanted } = of;
   const part = new Decimal(size).lt(wanted) ? `（只成交了 ${sizeOf({ product, size })}）` : "";
   return `均价 ${price} ${priceCoin}${part}`;
 }
@@ -71,7 +66,6 @@ export class Orders {
   readonly #seal: Seal;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #venues: Venues;
   readonly #capabilities: Capabilities;
   readonly #tasks = new Tasks("engine.orders");
   /** Told when an order of a strategy ended. */
@@ -84,7 +78,6 @@ export class Orders {
     seal: Seal,
     notices: Notices,
     keys: Keys,
-    venues: Venues,
     capabilities: Capabilities,
   ) {
     this.#store = store;
@@ -92,18 +85,22 @@ export class Orders {
     this.#seal = seal;
     this.#notices = notices;
     this.#keys = keys;
-    this.#venues = venues;
     this.#capabilities = capabilities;
   }
 
-  #venueOf(o: Stored): Venue {
-    const { venue } = o.data.shown;
-    if (!isVenue(venue)) throw new Error(`no venue ${venue}`);
-    return this.#venues[venue];
+  /** What it was proposed with. */
+  #by(o: Stored): Approved {
+    const approved = this.#capabilities.get(o.data.shown.capability)?.approved;
+    if (!approved) throw new Error(`nothing here sends an order of ${o.data.shown.capability}`);
+    return approved;
+  }
+  #summary(o: Stored): OrderSummary | null {
+    const { capability, request } = o.data.shown;
+    return this.#capabilities.get(capability)?.approved?.summary(request) ?? null;
   }
 
   /** The key it was proposed with, or another of that account once that one is gone. */
-  async #reader(o: Stored): Promise<VenueKey | null> {
+  async #reader(o: Stored): Promise<ExchangeKey | null> {
     const id = o.data.reader;
     const besides = new Set(id === null ? [] : [id]);
     return (
@@ -130,16 +127,16 @@ export class Orders {
   /** Everything of an order but storing it. Raises Refused with why, for the strategy. */
   async prepare(
     strategy: string,
+    capability: string,
     kind: unknown,
     order: unknown,
     why: string,
     minutes: number,
   ): Promise<OrderData> {
     const store = this.#store;
-    const { manifest: written, keys: chosen, version } = store.the("strategy_run", strategy).data;
-    const manifest = written;
-    const at = venueOf(manifest);
-    if (!trades(manifest) || at === null) throw new Refused("这个策略没有下单权限");
+    const { manifest, keys: chosen, version } = store.the("strategy_run", strategy).data;
+    const approved = this.#capabilities.get(capability)?.approved;
+    if (!approved) throw new Refused("这个策略没有下单权限");
     if (kind !== "open" && kind !== "close") throw new Refused('kind is "open" or "close"');
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused("上一张单还没有结束，一次只能有一张");
@@ -149,19 +146,10 @@ export class Orders {
       throw new Refused("这个策略的密钥不能用了，先给它换一把");
     const reader = await this.#keys.readKey(chosen.read);
     const trade = chosen.trade!;
-    const at_venue = `sun${randomBytes(10).toString("hex")}`;
-    const venue = this.#venues[at];
-    const { trading } = venue;
-    let request: OrderRequest, estimate: ShownOrder["estimate"];
-    let position = "开仓";
+    const at_exchange = `sun${randomBytes(10).toString("hex")}`;
+    let written: Written;
     try {
-      const intent: Intent = { kind, order };
-      const data: Record<string, unknown> = {};
-      for (const [name, query] of Object.entries(trading.buildPreTradeQueries(intent)))
-        data[name] = await venue.fetchQuery(query, reader);
-      request = trading.buildOrderRequest(intent, at_venue, data);
-      estimate = trading.estimateOrder(request, data);
-      if (kind === "close") position = await this.#closes(venue, request, reader);
+      written = await approved.write(kind, order, at_exchange, reader);
     } catch (e) {
       if (e instanceof Refused) throw e;
       if (e instanceof NoAnswer) throw new Refused(`交易所没有回应：${messageOf(e)}`);
@@ -169,13 +157,14 @@ export class Orders {
       throw new Refused("交易所的回答看不懂，没有提单");
     }
     // The phone would refuse to sign what it cannot read.
-    if (trading.summarizeOrder(request) === null) throw new Refused("这张单写不成能看懂的请求");
+    const { request, estimate, position } = written;
+    if (approved.summary(request) === null) throw new Refused("这张单写不成能看懂的请求");
     const now = store.now();
     const keep = Math.min(Math.max(minutes || 0, 2), LONGEST_MINUTES);
     const id = String(store.next("order"));
     const shown: ShownOrder = {
       id,
-      venue: venue.id,
+      capability: capability,
       key: trade,
       account: this.#keys.accountName(trade),
       strategy: manifest.name,
@@ -199,25 +188,8 @@ export class Orders {
       note: "",
       fill: "",
       window_ends: null,
-      at_venue,
+      at_exchange,
     };
-  }
-
-  /** What the position becomes. Raises when the order would do more than close it. */
-  async #closes(venue: Venue, request: OrderRequest, reader: VenueKey | null): Promise<string> {
-    const { trading } = venue;
-    const change = trading.calculatePositionChange(request);
-    const answer = await venue.fetchQuery(trading.buildPositionQuery(request), reader);
-    const held = trading.parsePosition(request, answer);
-    if (held === null) throw new Refused("读不到现在的持仓");
-    if (
-      held.isZero() ||
-      change.isZero() ||
-      held.gt(0) === change.gt(0) ||
-      change.abs().gt(held.abs())
-    )
-      throw new Refused(`平仓数量超过了现在的持仓（${plain(held)}）`);
-    return `${plain(held)} → ${plain(held.plus(change))}`;
   }
 
   commit(prepared: OrderData): void {
@@ -227,7 +199,7 @@ export class Orders {
       const { shown } = prepared;
       this.#notices.say("order", {
         ...{ tone: "sign", what: `${KIND[prepared.kind]}待签名`, of: this.#name(o) },
-        lines: [...linesOf(summaryOf(shown)!), ...shown.estimate.map((line) => line.join(" "))],
+        lines: [...linesOf(this.#summary(o)!), ...shown.estimate.map((line) => line.join(" "))],
         quote: { from: "策略的说明，平台没有核对", text: prepared.why },
         open: { label: "去签名", path: `/orders/${o.id}?sign=true` },
       });
@@ -263,13 +235,13 @@ export class Orders {
     });
     if (effects === null) return [];
     if (before !== o.state) log.info(`order ${o.id}: ${before} -> ${o.state}`);
-    if (effects.includes("query_venue") || effects.includes("query_later")) this.#watch(o.id);
+    if (effects.includes("query_exchange") || effects.includes("query_later")) this.#watch(o.id);
     this.changed();
     return effects;
   }
 
   #say(o: Stored, event: string, before: string, effects: string[]): void {
-    const title = titleOfOrder(o.data.shown);
+    const title = titleOf(this.#summary(o));
     const kind = KIND[o.data.kind];
     const tell = (tone: Message["tone"], what: string, lines: string[] = []): void => {
       const path = `/orders/${o.id}`;
@@ -309,8 +281,7 @@ export class Orders {
     if (o.data.signed_by === request.id) return "";
     if (!UNSIGNED.includes(o.state)) return `这张单现在是“${label("order", o.state)}”，不能签名`;
     if (request.hash !== o.data.hash) return "签名的内容和引擎的建议单不一样，没有发送";
-    const venue = this.#venueOf(o);
-    const { trading } = venue;
+    const approved = this.#by(o);
     const { request: proposed } = o.data.shown;
     let signed: SignedOrderRequest;
     try {
@@ -319,13 +290,13 @@ export class Orders {
     } catch {
       return "签名的内容打不开，没有发送";
     }
-    const signer = trading.readSigner(proposed, signed, request.signed_at);
+    const signer = approved.signer(proposed, signed, request.signed_at);
     if (signer === null) return "签名的格式不对，没有发送";
     if (!this.#keys.signs(o.data.shown.key, signer))
       return "签名用的不是这个策略的交易密钥，没有发送";
     if (o.data.kind === "close")
       try {
-        await this.#closes(venue, proposed, await this.#reader(o));
+        await approved.closes(proposed, await this.#reader(o));
       } catch (e) {
         log.warn(`order ${o.id}: ${messageOf(e)}`);
         return "现在的持仓和这张平仓单对不上，没有发送";
@@ -333,7 +304,7 @@ export class Orders {
     // Reading the position took a while; it is judged as it is now, and nothing below waits.
     o = store.the("order", o.id);
     const signedAt = new Date(request.signed_at);
-    const why = this.#refusal(o, signedAt, trading.signatureSeconds);
+    const why = this.#refusal(o, signedAt, approved.seconds);
     if (why) {
       this.#move(o, "SIGNED", { acceptable: false }, { note: why });
       return why;
@@ -344,7 +315,7 @@ export class Orders {
       { acceptable: true },
       {
         ...{ note: "", signed_by: request.id },
-        window_ends: iso(plus(signedAt, trading.signatureSeconds)),
+        window_ends: iso(plus(signedAt, approved.seconds)),
       },
     );
     if (!effects.includes("send_request")) return "这张单已经不能签名";
@@ -369,7 +340,7 @@ export class Orders {
   async #send(o: Stored, signed: SignedOrderRequest): Promise<void> {
     let result: SubmitResult = { kind: "unknown", reason: "" };
     try {
-      result = await this.#capabilities[this.#venueOf(o).id].propose(signed);
+      result = await this.#by(o).send(signed);
     } catch (e) {
       // Whatever failed here, the request may have arrived.
       const what = e instanceof NoAnswer ? messageOf(e) : nameOf(e);
@@ -401,24 +372,22 @@ export class Orders {
 
   // Looking an order up, never sending it again.
 
-  /** Asks the venue once what became of the order. */
+  /** Asks the exchange once what became of the order. */
   async #look(o: Stored): Promise<void> {
     // Read before asking: "not there" counts only when asked after the window had closed.
     const ends = Date.parse(o.data.window_ends!) + MARGIN * 1000;
     const closed = this.#store.now().getTime() > ends;
     let status: OrderStatus = { kind: "unknown" };
     try {
-      const venue = this.#venueOf(o);
-      const query = venue.trading.buildOrderStatusQuery(o.data.shown.request);
-      status = venue.trading.parseOrderStatus(await venue.fetchQuery(query, await this.#reader(o)));
+      status = await this.#by(o).lookup(o.data.shown.request, await this.#reader(o));
     } catch (e) {
       log.warn(`order ${o.id}: looking it up failed: ${nameOf(e)}`);
     }
-    // It may have moved while the venue was asked, as at an emergency stop.
+    // It may have moved while the exchange was asked, as at an emergency stop.
     o.state = this.#store.the("order", o.id).state;
     switch (status.kind) {
       case "filled":
-        this.#move(o, "FILL_FOUND", {}, { fill: fillOf(o, status), note: "" });
+        this.#move(o, "FILL_FOUND", {}, { fill: fillOf(this.#summary(o)!, status), note: "" });
         return;
       case "canceled":
         this.#move(o, "CANCEL_FOUND", {}, { note: "这个价格没有人成交" });
@@ -500,9 +469,9 @@ export class Orders {
       }
   }
 
-  /** After a restart nothing is sent again: what may be at the venue is looked up. */
+  /** After a restart nothing is sent again: what may be at the exchange is looked up. */
   restarted(): void {
-    for (const o of this.#store.all("order", ...AT_VENUE)) this.#move(o, "RESTARTED");
+    for (const o of this.#store.all("order", ...AT_EXCHANGE)) this.#move(o, "RESTARTED");
   }
 
   expire(): void {

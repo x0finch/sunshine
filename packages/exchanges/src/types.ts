@@ -2,19 +2,19 @@ import type { Decimal } from "./number.ts";
 import type { OrderSummary } from "./summary.ts";
 
 /** A key as it was typed: what `keyFields` names. */
-export type VenueKey = Record<string, string>;
+export type ExchangeKey = Record<string, string>;
 /** Something to ask by GET. */
 export interface Query {
   path: string;
   query: Record<string, unknown>;
 }
-/** An order as the venue is to get it, not signed yet. */
+/** An order as the exchange is to get it, not signed yet. */
 export interface OrderRequest {
   method: "POST";
   url: string;
   body: string;
 }
-/** A request with its signature, wherever this venue wants that. */
+/** A request with its signature, wherever this exchange wants that. */
 export interface Signed {
   url: string;
   headers: Record<string, string>;
@@ -27,8 +27,8 @@ export interface SignedOrderRequest extends Signed {
   body: string;
 }
 
-/** A venue as request.ts lists it. */
-export interface VenueRequests {
+/** An exchange as request.ts lists it. */
+export interface Signer {
   name: string;
   /** What the owner types in once. `wrong` is the reason `parseKeyInfo` gives when it is this part
    * that the exchange does not accept, so the form can mark it. */
@@ -49,14 +49,14 @@ export interface VenueRequests {
   /** What a request says, read from nothing but the request. Null when any of it is not understood:
    * then it is not signed. */
   summarizeOrder(request: OrderRequest): OrderSummary | null;
-  signOrder(request: OrderRequest, key: VenueKey, at: string): Promise<SignedOrderRequest>;
-  signQuery(query: Query, key: VenueKey, at: string): Promise<SignedQuery>;
+  signOrder(request: OrderRequest, key: ExchangeKey, at: string): Promise<SignedOrderRequest>;
+  signQuery(query: Query, key: ExchangeKey, at: string): Promise<SignedQuery>;
   /** The id of the key that signed; null unless it is exactly this request, signed for this moment.
-   * Whether the signature itself is right only the venue can tell. */
+   * Whether the signature itself is right only the exchange can tell. */
   readSigner(what: OrderRequest | Query, signed: unknown, at: string): string | null;
 }
 
-/** What a strategy wants. What an order holds is the venue's own to say. */
+/** What a strategy wants. What an order holds is the exchange's own to say. */
 export interface Intent {
   kind: "open" | "close";
   /** As the strategy wrote it. */
@@ -87,14 +87,14 @@ export type KeyInfo =
   | { kind: "refused"; reason: string }
   | { kind: "unknown"; reason: string };
 
-/** The rest of a venue, as trading.ts lists it. build… writes what is to be sent, parse… reads what
+/** The rest of an exchange, as trading.ts lists it. build… writes what is to be sent, parse… reads what
  * came back. */
-export interface VenueTrading {
+export interface Trader {
   /** Days without use after which it stops a trade key that is bound to no IP. */
   idleDays: number;
 
   buildPreTradeQueries(intent: Intent): Record<string, Query>;
-  /** Throws Refused when the venue would not take it exactly as it is meant; nothing is rounded. */
+  /** Throws Refused when the exchange would not take it exactly as it is meant; nothing is rounded. */
   buildOrderRequest(intent: Intent, orderId: string, data: PreTradeData): OrderRequest;
   /** What the order comes to by the size of a contract, which the request does not say. */
   estimateOrder(request: OrderRequest, data: PreTradeData): [label: string, words: string][];

@@ -1,19 +1,17 @@
-// The one door to a venue: it reads what may be read and sends what the phone signed.
+// The one door to the outside: it reads what may be read and sends what the phone signed.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
 import type { Site } from "@sunshine/shared/capabilities";
 import { MOMENT, SECONDS_IN } from "@sunshine/shared/fields";
 import {
   urlOf,
-  VENUE_IDS,
   type Query,
   type Signed,
   type SignedOrderRequest,
   type SignedQuery,
-  type VenueId,
-  type VenueKey,
-} from "@sunshine/venues/request";
-import { TRADING, type Trading } from "@sunshine/venues/trading";
+  type ExchangeKey,
+} from "@sunshine/exchanges/request";
+import type { Trading } from "@sunshine/exchanges/trading";
 import type { Config } from "./config.ts";
 import { iso, nameOf, NoAnswer, Refused } from "./util.ts";
 
@@ -97,7 +95,7 @@ interface Asked {
   how?: BunFetchRequestInit;
 }
 /** Asks once. Raises NoAnswer when nothing readable came back, whatever became of the request. */
-async function exchange(
+async function ask(
   http: Http,
   stop: AbortSignal,
   { of, url, headers = {}, how = {} }: Asked,
@@ -153,9 +151,9 @@ export class Web {
       ...Object.entries(given).map(([k, v]) => [k, String(v)]),
     ]);
     const rest = url.slice(origin.length) + (words.size ? `?${words.toString()}` : "");
-    const standIn = this.#config.venueUrls[host];
+    const standIn = this.#config.standIns[host];
     if (standIn !== undefined)
-      return exchange(this.#http, this.#stop, { of: host, url: standIn + rest });
+      return ask(this.#http, this.#stop, { of: host, url: standIn + rest });
     let found: string[];
     try {
       found = await this.#resolve(hostname);
@@ -167,7 +165,7 @@ export class Web {
       throw new Refused(`${host} 指向内部地址，不能读`);
     // Asked at the address that was looked at: by its name it could be found elsewhere a moment later.
     // On a connection of its own, since two sites may share an address.
-    return exchange(this.#http, this.#stop, {
+    return ask(this.#http, this.#stop, {
       of: host,
       url: `https://${isIPv6(address) ? `[${address}]` : address}${rest}`,
       headers: { host },
@@ -176,17 +174,25 @@ export class Web {
   }
 }
 
-export class Venue {
-  readonly id: VenueId;
+/** To one exchange. */
+export class Client {
+  readonly id: string;
   readonly trading: Trading;
   readonly #config: Config;
   readonly #http: Http;
   readonly #now: () => Date;
   readonly #stop: AbortSignal;
 
-  constructor(id: VenueId, config: Config, http: Http, now: () => Date, stop: AbortSignal) {
+  constructor(
+    id: string,
+    trading: Trading,
+    config: Config,
+    http: Http,
+    now: () => Date,
+    stop: AbortSignal,
+  ) {
     this.id = id;
-    this.trading = TRADING[id];
+    this.trading = trading;
     this.#config = config;
     this.#http = http;
     this.#now = now;
@@ -199,48 +205,41 @@ export class Venue {
   }
 
   /** A GET of what may be read; what is private with this read-only key. */
-  async fetchQuery(query: Query, key: VenueKey | null): Promise<unknown> {
+  async fetchQuery(query: Query, key: ExchangeKey | null): Promise<unknown> {
     const { path } = query;
     const { hosts, publicPaths } = this.trading;
     const own = this.isPrivate(path);
     if (!own && !under(path, publicPaths)) throw new Refused(`reading ${path} is not allowed`);
-    if (!own) return this.#exchange({ url: urlOf(hosts, query), headers: {} });
+    if (!own) return this.#ask({ url: urlOf(hosts, query), headers: {} });
     if (key === null) throw new Refused(`no read-only key to read ${path} with`);
     return this.fetchSigned(await this.trading.signQuery(query, key, iso(this.#now())));
   }
 
   fetchSigned({ url, headers }: SignedQuery): Promise<unknown> {
-    return this.#exchange({ url, headers });
+    return this.#ask({ url, headers });
   }
 
   /** Sends what the phone signed, once. Raises NoAnswer when it may have arrived. */
   submitOrder({ method, url, headers, body }: SignedOrderRequest): Promise<unknown> {
-    // A connection of its own: on a used one that the venue just closed, a client may send again
+    // A connection of its own: on a used one that the exchange just closed, a client may send again
     // by itself.
     const how = { method, body, keepalive: false };
-    return this.#exchange(
-      { url, headers: { "content-type": "application/json", ...headers } },
-      how,
-    );
+    return this.#ask({ url, headers: { "content-type": "application/json", ...headers } }, how);
   }
 
-  /** Nothing goes anywhere but to the venue's own hosts; a rehearsal has a stand-in for them. */
+  /** Nothing goes anywhere but to the exchange's own hosts; a rehearsal has a stand-in for them. */
   #where(url: string): string {
     const { origin } = new URL(url);
     if (!Object.values(this.trading.hosts).includes(origin))
       throw new Refused(`${origin} is not ${this.id}`);
-    return (this.#config.venueUrls[this.id] ?? origin) + url.slice(origin.length);
+    return (this.#config.standIns[this.id] ?? origin) + url.slice(origin.length);
   }
 
-  async #exchange({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
+  async #ask({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
     const demo = this.#config.demo ? this.trading.demoHeaders : {};
-    return exchange(this.#http, this.#stop, {
+    return ask(this.#http, this.#stop, {
       ...{ of: this.id, url: this.#where(url), how },
       headers: { ...headers, ...demo },
     });
   }
 }
-export type Venues = Record<VenueId, Venue>;
-/** Every venue built in. */
-export const venuesFor = (make: (id: VenueId) => Venue): Venues =>
-  Object.fromEntries(VENUE_IDS.map((id) => [id, make(id)])) as Venues;

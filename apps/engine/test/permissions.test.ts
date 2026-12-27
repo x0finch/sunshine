@@ -1,9 +1,13 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
-import { methodsOf } from "@sunshine/shared/capabilities";
-import { VENUE_IDS } from "@sunshine/venues/request";
+import {
+  CAPABILITIES,
+  methodsOf,
+  type Exchange,
+  type Permissions,
+} from "@sunshine/shared/capabilities";
 import { capabilitiesFor } from "../src/capabilities.ts";
-import { isPublic, MAX_ANSWER, type Venues, type Web } from "../src/venue.ts";
+import { isPublic, MAX_ANSWER, type Client, type Web } from "../src/client.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
 
@@ -43,14 +47,20 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
 });
 
 test("whatever a manifest may be granted, the engine does", () => {
-  const web = { site: { url: SITE, query: {}, vary: [], why: "试" } };
-  const exchange = { access: ["market", "account", "trade"] as ("market" | "account" | "trade")[] };
-  const all = Object.fromEntries(VENUE_IDS.map((id) => [id, { ...exchange, why: "试" }]));
-  const done = capabilitiesFor({ okx: {} } as Venues, {} as Web) as Json;
-  const methods = methodsOf({ ...all, web });
+  const site = { url: SITE, query: {}, vary: [], why: "试" };
+  const access: Exchange["access"] = ["market", "account", "trade"];
+  const all: Required<Permissions> = { okx: { access, why: "试" }, web: { site } };
+  const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
+  expect([...engine.keys()]).toEqual(Object.keys(CAPABILITIES));
+  const methods = methodsOf(all);
   expect(methods.map((m) => m.path.join("."))).toEqual(["okx.get", "okx.propose", "web.site.get"]);
-  for (const { path } of methods)
-    expect([path, typeof done[path[0]!][path.at(-1)!]]).toEqual([path, "function"]);
+  for (const { path, needsApproval } of methods) {
+    const { direct, approved } = engine.get(path[0]!)!;
+    expect([path, needsApproval ? approved !== null : path.at(-1)! in direct]).toEqual([
+      path,
+      true,
+    ]);
+  }
 });
 
 play("code that goes around ctx is refused what its manifest does not say", async (s) => {

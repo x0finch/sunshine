@@ -1,6 +1,5 @@
 // What a package may do, in the owner's words, and what an agent's editor is told of it.
-import { granted, type Permission } from "./capabilities.ts";
-import { VENUE_IDS } from "@sunshine/venues/request";
+import { CAPABILITIES, granted, type Permission } from "./capabilities.ts";
 import type { Param } from "./fields.ts";
 import { kindOf, trades, type Manifest } from "./package.ts";
 
@@ -31,11 +30,9 @@ const fields = (of: Record<string, Param>): string =>
 
 const NAMED = [
   "EndedOrder",
-  ...VENUE_IDS.flatMap((id) =>
-    ["Reads", "Trades"].map((of) => id[0]!.toUpperCase() + id.slice(1) + of),
-  ),
-  ...["Told", "WebSource"],
-];
+  "Told",
+  ...Object.values(CAPABILITIES).flatMap((c) => c.typeNames),
+].sort((a, b) => a.localeCompare(b));
 /** The types of one package, to stand beside its strategy.ts: what `sunshine` holds follows from the
  * manifest, so a name that is not in it does not compile. They help to write it and guard nothing. */
 export function typesOf(m: Manifest): string {
