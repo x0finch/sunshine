@@ -9,7 +9,7 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import type { Capabilities } from "./capabilities.ts";
+import { keysTo, type Capabilities } from "./capabilities.ts";
 import type { Notices } from "./notify.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
@@ -107,7 +107,7 @@ export class Keys {
   }
 
   #checks(k: Key): KeyCheck | null {
-    return this.#capabilities.get(k.data.capability)?.keys ?? null;
+    return keysTo(this.#capabilities, k.data.capability);
   }
 
   /** Whose key it is, or that the exchange refuses it for good. Anything else is no answer. */

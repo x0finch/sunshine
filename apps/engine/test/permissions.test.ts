@@ -6,7 +6,7 @@ import {
   type Exchange,
   type Permissions,
 } from "@sunshine/shared/capabilities";
-import { capabilitiesFor } from "../src/capabilities.ts";
+import { capabilitiesFor, type Capabilities } from "../src/capabilities.ts";
 import { isPublic, MAX_ANSWER, type Exchange as Client, type Web } from "../src/client.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
@@ -51,11 +51,11 @@ test("whatever a manifest may be granted, the engine does", () => {
   const access: Exchange["access"] = ["market", "account", "trade"];
   const all: Required<Permissions> = { okx: { access, why: "试" }, web: { site } };
   const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
-  for (const [id, of] of engine) {
+  for (const [id, of] of Object.entries(engine)) {
     expect(Object.keys(of)).toEqual(["scope", "keys", "methods"]);
-    expect(of.keys !== null).toBe(CAPABILITIES[id as keyof typeof CAPABILITIES].keyed);
+    expect(of.keys !== null).toBe(CAPABILITIES[id as keyof typeof CAPABILITIES].spec.keyed);
   }
-  expect([...engine.keys()]).toEqual(Object.keys(CAPABILITIES));
+  expect(Object.keys(engine)).toEqual(Object.keys(CAPABILITIES));
   const methods = methodsOf(all);
   expect(methods.map((m) => m.path.join("."))).toEqual([
     "okx.get",
@@ -63,10 +63,30 @@ test("whatever a manifest may be granted, the engine does", () => {
     "okx.follow",
     "web.site.get",
   ]);
-  for (const { path } of methods) {
-    const method = engine.get(path[0]!)!.methods[path.at(-1)!]!;
-    expect([path, ...Object.keys(method)]).toEqual([path, "input", "execute"]);
+  for (const { of, name, path } of methods) {
+    const method = Object.entries(engine[of].methods).find(([n]) => n === name)![1];
+    expect([path, ...Object.keys(method)]).toEqual([path, "input", "output", "execute"]);
   }
+});
+
+// Held by the compiler: `vp check` fails where one of these would compile.
+test("a capability that is not whole does not compile", () => {
+  const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
+  const { okx, web } = engine;
+  // @ts-expect-error one is missing
+  ({ okx }) satisfies Capabilities;
+  // @ts-expect-error a method is missing
+  ({ okx: { ...okx, methods: { get: okx.methods.get } }, web }) satisfies Capabilities;
+  // @ts-expect-error it opens with the owner's keys and says nothing of them
+  ({ okx: { ...okx, keys: null }, web }) satisfies Capabilities;
+  const { propose } = okx.methods;
+  // @ts-expect-error what it is called with is something else
+  propose.execute satisfies (input: [number], use: never) => unknown;
+  // @ts-expect-error it gives back the order's id
+  propose.execute satisfies (...given: never) => Promise<number>;
+  // @ts-expect-error no such permission
+  ({ okx: { access: ["withdraw"], why: "试" } }) satisfies Permissions;
+  expect(Object.keys(engine)).toHaveLength(2);
 });
 
 play("code that goes around ctx is refused what its manifest does not say", async (s) => {

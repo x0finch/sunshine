@@ -98,7 +98,7 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
 const keyed = (m: Manifest): string[] =>
-  granted(m.permissions, (of, _, id) => (of.keyed ? [id] : []));
+  granted(m.permissions, (of, _, id) => (of.spec.keyed ? [id] : []));
 /** The one capability it has that opens with the owner's keys, or null. */
 export const keyedBy = (m: Manifest): string | null => keyed(m)[0] ?? null;
 /** Whether it asks the owner to sign anything. */

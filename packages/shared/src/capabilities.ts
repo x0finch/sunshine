@@ -12,28 +12,40 @@ export interface Permission {
   /** The strategy's own words for why. */
   why: string;
 }
-export interface Method {
+/** What a capability is held to here and in the engine: the types of both come from it. */
+export interface Spec {
+  /** Whether it opens with the owner's keys. */
+  keyed: boolean;
+  /** What manifest.json says of it. */
+  scope: z.ZodType;
+  /** What each is called with, one after the other, and what it gives back. */
+  methods: Record<string, { input: z.ZodType<unknown[]>; output: z.ZodType }>;
+}
+export type ScopeOf<S extends Spec> = z.output<S["scope"]>;
+export type InputOf<S extends Spec, M extends keyof S["methods"]> = z.output<
+  S["methods"][M]["input"]
+>;
+export type OutputOf<S extends Spec, M extends keyof S["methods"]> = z.output<
+  S["methods"][M]["output"]
+>;
+interface Granted<Name> {
+  name: Name;
   /** Where it is under the capability: `get`, or `dvol.get`. */
   path: string[];
-  /** What it is called with, one after the other. */
-  input: z.ZodType<unknown[]>;
   /** What the strategy's own code fills in and a stranger reads. */
   fills: string[];
 }
-export interface Capability<Scope> {
-  /** Whether it opens with the owner's keys. */
-  keyed: boolean;
+export interface Capability<S extends Spec> {
+  spec: S;
   /** Whether it reads what the owner has. */
-  reads(scope: Scope): boolean;
+  reads(scope: ScopeOf<S>): boolean;
   /** Whether it asks the owner to sign orders. */
-  trades(scope: Scope): boolean;
-  /** What manifest.json says of it. */
-  scope: z.ZodType<Scope>;
-  /** That in the owner's words. */
-  describe(scope: Scope): Permission[];
-  methods(scope: Scope): Method[];
+  trades(scope: ScopeOf<S>): boolean;
+  /** What it may do, in the owner's words. */
+  describe(scope: ScopeOf<S>): Permission[];
+  methods(scope: ScopeOf<S>): Granted<keyof S["methods"] & string>[];
   /** What it is on `ctx`, in the words of sunshine.d.ts, and which of its names that takes. */
-  types(scope: Scope): string;
+  types(scope: ScopeOf<S>): string;
   typeNames: string[];
   /** How an agent is told to ask for it. */
   guide: string;
@@ -43,10 +55,10 @@ const Query = z
   .record(z.string(), z.unknown())
   .nullish()
   .transform((q) => Object.fromEntries(Object.entries(q ?? {}).map(([k, v]) => [k, String(v)])));
-/** The rest is for whoever proposes to say: the engine tells the strategy why not in its own words. */
+/** What an order holds is for the exchange to say. */
 const Proposal = z.tuple([
-  z.unknown(),
-  z.unknown(),
+  z.enum(["open", "close"], 'kind is "open" or "close"'),
+  z.record(z.string(), z.unknown(), "an order is an object"),
   z.unknown().transform(String),
   z.unknown().transform((minutes) => Number(minutes ?? 30)),
 ]);
@@ -64,18 +76,18 @@ const Exchange = z.strictObject({
 });
 export type Exchange = z.infer<typeof Exchange>;
 
-/** What the engine's capabilities.ts puts an `execute` to. */
 export const EXCHANGE = {
+  keyed: true,
   scope: Exchange,
   methods: {
-    get: { input: z.tuple([z.string(), Query]) },
-    propose: { input: Proposal },
-    follow: { input: z.tuple([z.unknown().transform(String)]) },
+    get: { input: z.tuple([z.string(), Query]), output: z.array(z.unknown()) },
+    propose: { input: Proposal, output: z.string() },
+    follow: { input: z.tuple([z.unknown().transform(String)]), output: z.void() },
   },
-} as const;
+} as const satisfies Spec;
 
 /** Every exchange is one, the same way. */
-function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
+function exchange(id: keyof typeof SIGNERS): Capability<typeof EXCHANGE> {
   const { name, publicPaths, privatePaths } = SIGNERS[id];
   const says = {
     market: `读 ${name} 行情`,
@@ -84,14 +96,13 @@ function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
   };
   const type = id[0]!.toUpperCase() + id.slice(1);
   return {
-    keyed: true,
-    scope: EXCHANGE.scope,
+    spec: EXCHANGE,
     describe: ({ access, why }) => access.map((a) => ({ says: says[a], more: [], why })),
     reads: ({ access }) => access.includes("account"),
     trades: ({ access }) => access.includes("trade"),
     methods: ({ access }) =>
       (access.includes("trade") ? (["get", "propose", "follow"] as const) : (["get"] as const)).map(
-        (name) => ({ path: [name], ...EXCHANGE.methods[name], fills: [] }),
+        (name) => ({ name, path: [name], fills: [] }),
       ),
     types: ({ access }) => `${type}Reads${access.includes("trade") ? ` & ${type}Trades` : ""}`,
     typeNames: [`${type}Reads`, `${type}Trades`],
@@ -125,15 +136,15 @@ export type Site = z.infer<typeof Site>;
 export type Sites = Record<string, Site>;
 
 export const WEB = {
-  scope: few(20, z.record(field, Site)),
-  methods: { get: { input: z.tuple([Query]) } },
-} as const;
-
-const web: Capability<Sites> = {
   keyed: false,
+  scope: few(20, z.record(field, Site)),
+  methods: { get: { input: z.tuple([Query]), output: z.unknown() } },
+} as const satisfies Spec;
+
+const web: Capability<typeof WEB> = {
+  spec: WEB,
   reads: () => false,
   trades: () => false,
-  scope: WEB.scope,
   describe: (sites) =>
     Object.values(sites).map((s) => ({
       says: `读 ${s.url}`,
@@ -144,8 +155,8 @@ const web: Capability<Sites> = {
       why: s.why,
     })),
   methods: (sites) =>
-    Object.entries(sites).map(([name, { vary }]) => ({
-      ...{ path: [name, "get"], ...WEB.methods.get, fills: vary },
+    Object.entries(sites).map(([site, { vary }]) => ({
+      ...{ name: "get", path: [site, "get"], fills: vary },
     })),
   types: (sites) =>
     `{ ${Object.entries(sites)
@@ -163,33 +174,36 @@ const web: Capability<Sites> = {
 };
 
 /** Everything there is. A new one is added here and nowhere else in this package. */
-export const CAPABILITIES = { okx: exchange("okx"), web };
+export const CAPABILITIES = { okx: exchange("okx"), web } satisfies Record<
+  keyof typeof SIGNERS,
+  Capability<typeof EXCHANGE>
+> & { web: Capability<typeof WEB> };
 export type CapabilityId = keyof typeof CAPABILITIES;
-/** What each may be granted. */
-export type Scopes = {
-  [K in CapabilityId]: (typeof CAPABILITIES)[K] extends Capability<infer S> ? S : never;
-};
+export type Specs = { [K in CapabilityId]: (typeof CAPABILITIES)[K]["spec"] };
 const IDS = Object.keys(CAPABILITIES) as CapabilityId[];
 
 export const Permissions = z.strictObject(
-  Object.fromEntries(IDS.map((id) => [id, CAPABILITIES[id].scope.optional()])),
-) as unknown as z.ZodType<Partial<Scopes>>;
-export type Permissions = Partial<Scopes>;
+  Object.fromEntries(IDS.map((id) => [id, CAPABILITIES[id].spec.scope.optional()])) as {
+    [K in CapabilityId]: z.ZodOptional<Specs[K]["scope"]>;
+  },
+);
+export type Permissions = z.output<typeof Permissions>;
 
-/** Asks each granted capability the same. */
+/** Asks each granted capability the same. Which one it is does not matter here, so its own types are let
+ * go of: the scope beside it was read by its own schema. */
 export function granted<T>(
   permissions: Permissions,
-  ask: (of: Capability<unknown>, scope: unknown, id: CapabilityId) => T[],
+  ask: (of: Capability<Spec>, scope: unknown, id: CapabilityId) => T[],
 ): T[] {
   return IDS.flatMap((id) => {
     const scope = permissions[id];
     return scope === undefined || !Object.keys(scope).length
       ? []
-      : ask(CAPABILITIES[id] as Capability<unknown>, scope, id);
+      : ask(CAPABILITIES[id] as unknown as Capability<Spec>, scope, id);
   });
 }
 /** All that `ctx` has of them, each path with the capability's name in front. */
-export const methodsOf = (permissions: Permissions): Method[] =>
+export const methodsOf = (permissions: Permissions): (Granted<string> & { of: CapabilityId })[] =>
   granted(permissions, (of, scope, id) =>
-    of.methods(scope).map((m) => ({ ...m, path: [id, ...m.path] })),
+    of.methods(scope).map((m) => ({ ...m, of: id, path: [id, ...m.path] })),
   );
