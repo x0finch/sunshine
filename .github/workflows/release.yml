@@ -1,6 +1,6 @@
 name: Release
 
-# Puts v3 live: the Worker with its console, and the engine. The `release`
+# Puts v3 live: the Worker with its console, the shell for strategies' own pages, and the engine. The `release`
 # environment must require a human reviewer and allow the branch `release` alone: whoever gets a run
 # approved there can deploy anything to both, the page the trade key is opened on included.
 #
@@ -16,6 +16,10 @@ name: Release
 #   variables
 #     CONSOLE_HOST              a host of a domain on Cloudflare; the passkeys belong to it, so
 #                               another host later means new passkeys and trade keys added again
+#     PAGE_HOST                 where strategies' own pages run: sunshine-page.<name>.workers.dev, with the
+#                               name Cloudflare shows under Workers, or a host of a domain that is not
+#                               the console's. Theirs is code of others: on the console's own domain it
+#                               would stand beside the page a trade key is opened on
 #     TELEGRAM_CHAT
 #     OWNER_KEYS                empty the first time; then what the console shows at 连接引擎
 on:
@@ -41,6 +45,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONSOLE_HOST: ${{ vars.CONSOLE_HOST }}
+      PAGE_HOST: ${{ vars.PAGE_HOST }}
       OWNER_KEYS: ${{ vars.OWNER_KEYS || '[]' }}
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
     steps:
@@ -63,9 +68,32 @@ jobs:
       - run: bun run --filter @sunshine/console build
         env:
           VITE_BUILD: ${{ github.sha }}
+          VITE_PAGE_ORIGIN: https://${{ vars.PAGE_HOST }}
+      - run: bun run --filter @sunshine/page build
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
         with:
           version: 0.5.18
+      # Before the console, which shows nothing of a strategy without it.
+      - name: Shell for strategies' own pages
+        working-directory: apps/page
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          case "$PAGE_HOST" in
+            *.workers.dev) bunx wrangler deploy ;;
+            *) bunx wrangler deploy --domain "$PAGE_HOST" ;;
+          esac
+          # A new address takes a while to be known. Without its headers it would hold nothing.
+          for _ in $(seq 30); do
+            if curl -sI "https://$PAGE_HOST/" | grep -qi '^content-security-policy:.*sandbox allow-scripts'; then
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "::error::PAGE_HOST 打不开，或不是刚部署的地址。看上面 wrangler 打印的网址"
+          exit 1
       # The Worker before the engine: it understands what an older engine says.
       - name: Database, Worker and console
         working-directory: apps/api
@@ -150,6 +178,6 @@ jobs:
               echo "   交易密钥给读取和交易权限，不给提币权限；只读密钥只给读取权限。"
               echo "4. 在“密钥”页添加这两把。"
             else
-              echo "没有要做的了。"
+              echo "用手机打开 https://$CONSOLE_HOST/settings ，点“检查策略网页的沙盒”。没有通过就先不要批准新策略。"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
