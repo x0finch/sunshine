@@ -2,7 +2,7 @@
 // key never comes here: the phone proves it with one signed question the engine passes on.
 import { createHash } from "node:crypto";
 import { isVenue, type KeyInfo, type SignedQuery, type VenueKey } from "@sunshine/venues/request";
-import { keysOf, type StrategyManifest } from "@sunshine/shared/package";
+import { keysOf, type Manifest } from "@sunshine/shared/package";
 import {
   keyBinding,
   type Keys as Chosen,
@@ -221,7 +221,7 @@ export class Keys {
   }
 
   /** Why a strategy cannot run on these keys, or an empty text. */
-  problem(m: Pick<StrategyManifest, "keys" | "venue">, chosen: Chosen): string {
+  problem(m: Manifest, chosen: Chosen): string {
     const accounts = new Set<string>();
     const wanted = keysOf(m);
     for (const [role, word] of ROLES) {
@@ -234,7 +234,7 @@ export class Keys {
       const k = this.#store.get("exchange_key", id);
       if (k === null || k.state !== "usable" || k.data.role !== role)
         return `${word}密钥不能用，换一把`;
-      if (k.data.venue !== m.venue) return `${word}密钥不是这个交易所的`;
+      if (k.data.venue !== m.permissions.venue) return `${word}密钥不是这个交易所的`;
       accounts.add(k.data.account);
     }
     return accounts.size > 1 ? "两把密钥要来自同一个账户" : "";

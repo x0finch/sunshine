@@ -20,6 +20,7 @@ import sheet from "../../../contracts/machines/sheet.json" with { type: "json" }
 import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
 import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
 import strategy_run from "../../../contracts/machines/strategy_run.json" with { type: "json" };
+import strategy_view from "../../../contracts/machines/strategy_view.json" with { type: "json" };
 import upload from "../../../contracts/machines/upload.json" with { type: "json" };
 import viewer from "../../../contracts/machines/viewer.json" with { type: "json" };
 
@@ -54,6 +55,7 @@ export const MACHINES = {
   signing_page,
   strategy_health,
   strategy_run,
+  strategy_view,
   upload,
   viewer,
 } as Record<MachineName, Machine>;
@@ -81,6 +83,7 @@ export type MachineName =
   | "signing_page"
   | "strategy_health"
   | "strategy_run"
+  | "strategy_view"
   | "upload"
   | "viewer";
 

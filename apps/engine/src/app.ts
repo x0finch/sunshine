@@ -13,7 +13,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { PublicVenue, Venue, venuesFor, type Http, type Venues } from "./venue.ts";
+import { resolve, Venue, venuesFor, Web, type Http, type Resolve, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -39,7 +39,12 @@ export class Engine {
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
 
-  constructor(config: Config, http: Http = fetch, now: () => Date = () => new Date()) {
+  constructor(
+    config: Config,
+    http: Http = fetch,
+    now: () => Date = () => new Date(),
+    find: Resolve = resolve,
+  ) {
     const data = config.prepare();
     this.config = config;
     this.#http = http;
@@ -49,7 +54,7 @@ export class Engine {
     const { store, venues } = this;
     this.notices = new Notices(store);
     this.keys = new Keys(store, this.#seal, this.notices, venues);
-    this.versions = new Versions(store, this.keys);
+    this.versions = new Versions(store, config, this.keys);
     this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
     this.runs = new Runs(
       store,
@@ -59,7 +64,7 @@ export class Engine {
       this.notices,
       this.keys,
       venues,
-      new PublicVenue(config, http, this.#tasks.signal),
+      new Web(config, http, now, this.#tasks.signal, find),
     );
     this.desk = new Desk(
       store,
@@ -72,6 +77,8 @@ export class Engine {
       () => this.report(),
     );
     this.versions.switched = (id) => this.runs.switched(id);
+    this.versions.redrawn = (id) => this.runs.redrawn(id);
+    this.versions.failed = (id, text) => this.runs.write(id, "error", text);
     this.versions.submitted = (id, what, author, note) =>
       this.notices.say("code", {
         ...{ tone: "review", what: "待审核", of: what, lines: [] },

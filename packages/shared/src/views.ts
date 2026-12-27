@@ -1,5 +1,5 @@
 // What the frontend's endpoints answer.
-import type { PageSpec, StrategyManifest } from "./package.ts";
+import type { PageSpec } from "./package.ts";
 import type {
   EngineRecord,
   KeyRecord,
@@ -36,7 +36,8 @@ export type Metrics = Record<string, Series>;
 
 export interface StrategyPage {
   strategy: StrategyRecord | null;
-  manifest: StrategyManifest | null;
+  /** As its file has it: read with `manifestIn`. */
+  manifest: unknown;
   page: PageSpec | null;
   versions: (VersionRecord & { type: string })[];
   steps: Transition[];

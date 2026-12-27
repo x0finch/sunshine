@@ -1,0 +1,29 @@
+{
+  "name": "@sunshine/page",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./words": "./src/words.ts",
+    "./hostile.html": "./src/hostile.html"
+  },
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "test": "bun scripts/build.ts && node test/hostile.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.2",
+    "echarts": "^6.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.0",
+    "@types/node": "catalog:",
+    "playwright": "^1.62.0",
+    "typescript": "catalog:",
+    "wrangler": "^4.176.2"
+  },
+  "engines": {
+    "node": ">=26.14.0"
+  }
+}

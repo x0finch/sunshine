@@ -6,6 +6,7 @@ import type { VenueKey } from "@sunshine/venues/request";
 import { REQUEST_SECONDS, type Assertion, type Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { ApiError } from "@/api";
+import { alone } from "./alone";
 import { startAuthentication } from "@simplewebauthn/browser";
 
 const SALT = utf8("sunshine trade key 1");
@@ -104,15 +105,21 @@ export async function lock(
 }
 
 export async function open(id: string, k: Locked, secret: ArrayBuffer | null): Promise<VenueKey> {
-  if (secret === null) throw new NoPrf();
-  const plain = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: fromBase64Url(k.iv), additionalData: utf8(id) },
-    await stretch(secret, purpose(id), ["decrypt"]),
-    fromBase64Url(k.data),
-  );
+  // Once more at the last moment, whatever asked for it.
+  const free = alone();
   try {
-    return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+    if (secret === null) throw new NoPrf();
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromBase64Url(k.iv), additionalData: utf8(id) },
+      await stretch(secret, purpose(id), ["decrypt"]),
+      fromBase64Url(k.data),
+    );
+    try {
+      return JSON.parse(new TextDecoder().decode(plain)) as VenueKey;
+    } finally {
+      wipe(plain);
+    }
   } finally {
-    wipe(plain);
+    free();
   }
 }

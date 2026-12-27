@@ -30,7 +30,7 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   const close = async () => {
     await d.owner.go("/strategies/call-buyer");
     await d.owner.sees("持仓中");
-    await d.owner.done("立即平仓", "确定");
+    await d.owner.chosen("平仓", "确定");
     return d.next();
   };
   const id = await close();
@@ -74,14 +74,15 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.status("已成交");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   await d.owner.sees(/已提出 #\d+，还要你签名/);
   await d.owner.press("去看");
   await d.owner.page.waitForURL("**/orders/*");
   await d.owner.chosen("拒绝这张单", "拒绝");
   await d.s.okx({ gone: ["read-2"] });
   await d.owner.go("/strategies/call-buyer");
-  await d.owner.confirm("立即平仓", "确定");
+  await d.owner.menu("平仓");
+  await d.owner.page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
   await d.owner.sees("没有做成");
   await d.owner.status("只读密钥不能用");
   await d.shot(d.owner, "phone-dead-key");

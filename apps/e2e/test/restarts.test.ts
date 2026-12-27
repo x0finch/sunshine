@@ -5,7 +5,7 @@ const d = drill((d) => d.holding());
 
 it("the engine dies with an order out: after the restart it finds the fill and sends nothing", async () => {
   await d.owner.go("/strategies/call-buyer");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   const id = await d.next();
   const { sent } = await d.s.okx({ mode: "lost_filled", lookups_fail: true });
   await d.owner.sign(id);

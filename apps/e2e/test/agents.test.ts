@@ -18,9 +18,9 @@ it("an agent drives a strategy of its own, and the owner signs what comes of it"
   }[];
   const { instId } = JSON.parse(orders[0]!.shown.request.body) as { instId: string };
   const say = (message: object) =>
-    d.agent.call("tell_strategy", { strategy: "idea-desk", message });
+    d.agent.call("tell_strategy", { strategy: "idea-desk", action: "idea", message });
   expect(await say({ do: "nothing", why: "价格在区间中部，没有优势" })).toContain('"heard":true');
-  await d.owner.sees("价格在区间中部，没有优势");
+  await d.owner.own().getByText("价格在区间中部，没有优势").waitFor();
   await say({ do: "buy", why: "跨周波动率偏低", instrument: instId, size: "1" });
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
@@ -28,7 +28,7 @@ it("an agent drives a strategy of its own, and the owner signs what comes of it"
   await d.owner.sign(id);
   await d.owner.status("已成交");
   await d.owner.go("/strategies/idea-desk");
-  await d.owner.sees(/^BTC [\d,]+ 看[涨跌] \d+ 月 \d+ 日$/);
+  await d.owner.own().getByRole("cell", { name: instId }).waitFor();
   await d.shot(d.owner, "phone-agent-strategy");
 });
 
@@ -43,8 +43,8 @@ it("taken off and put back", async () => {
 it("a strategy that falls is shown as fallen, and said once", async () => {
   const files = example("vol-watch", fast(1));
   files["strategy.ts"] = files["strategy.ts"]!.replace(
-    "tick(ctx: Context): void {",
-    "tick(ctx: Context): void {\n    process.exit(3);",
+    "(state, action, ctx) => {",
+    "(state, action, ctx) => {\n  process.exit(3);",
   );
   await d.agent.submit(files, "会挂的版本", "vol-watch@1");
   await d.owner.approve("vol-watch@2");

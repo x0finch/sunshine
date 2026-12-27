@@ -25,6 +25,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/console/package.json apps/console/
 COPY apps/e2e/package.json apps/e2e/
 COPY apps/engine/package.json apps/engine/
+COPY apps/page/package.json apps/page/
 COPY packages/kit/package.json packages/kit/
 COPY packages/shared/package.json packages/shared/
 COPY packages/venues/package.json packages/venues/

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { VENUES, type VenueKey } from "@sunshine/venues/request";
+import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
@@ -16,6 +17,7 @@ import { Engine } from "../src/app.ts";
 import { Config, PACE } from "../src/config.ts";
 import type { Package } from "../src/store.ts";
 import { iso } from "../src/util.ts";
+import type { Http, Resolve } from "../src/venue.ts";
 import { scene as counted } from "./made.ts";
 import { expiries, Okx, READ, TRADE } from "./okx.ts";
 
@@ -92,10 +94,68 @@ export function trader({ code = "", ...changes }: Json = {}): Files {
   };
 }
 
-export function folder(name: string): Files {
-  const files = readdirSync(join(PACKAGES, name)).filter((f) => /\.(ts|json)$/.test(f));
-  return Object.fromEntries(files.map((f) => [f, readFileSync(join(PACKAGES, name, f), "utf8")]));
+/** A reducer that does what its buttons say. `on` adds to what it does by the action. */
+const DOER = `
+const born = Math.random();
+export const initial = { seen: [], funds: 0.02, note: "刚开始" };
+const order = (side, size) => ({ instrument: INSTRUMENT, side, size, price: "0.05" });
+const does = {
+  tick(state) { state.ticks = (state.ticks ?? 0) + 1; state.born = born; },
+  buy(state, action, ctx) { ctx.okx.propose("open", order("buy", String(action.size)), "测试", 10); },
+  sell(state, action, ctx) { ctx.okx.propose("close", order("sell", "1"), "测试", 10); },
+  order_ended(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
+  set(state, { changed }) { state.seen.push(["set", ...changed, state.size]); },
+  idea(state, { from, message }) { state.seen.push([from, message.text]); },
+  exit() { process.exit(3); },
+  look(state, action, ctx) {
+    try { ctx.log("got " + JSON.stringify(look(state, ctx))); }
+    catch (e) { ctx.log("refused " + e.message); }
+  },
+};
+const look = (state, ctx) => LOOK;
+export function reducer(state, action, ctx) { (on[action.type] ?? does[action.type])?.(state, action, ctx); }
+`;
+export function doer({
+  on = "{}",
+  look = "0",
+  code = "",
+  page = "<p>页面</p>",
+  ...changes
+}: Json = {}): Files {
+  const manifest = {
+    ...{ id: "trader", name: "试单" },
+    permissions: { okx: { access: ["market", "account", "trade"], why: "试单" } },
+    state: {
+      size: { label: "大小", default: 1, options: [1, 2, 3], edit: "owner" },
+      funds: { label: "权益", unit: "BTC", history: true, overview: true },
+      note: { label: "现状", overview: true },
+    },
+    actions: {
+      tick: { every: "1s" },
+      buy: { label: "买", input: { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } } },
+      sell: { label: "卖", danger: true },
+      look: { label: "看" },
+      exit: { label: "退出" },
+      idea: { from: "agent" },
+    },
+    ...changes,
+  };
+  return {
+    "strategy.ts": `// @ts-nocheck\nconst INSTRUMENT = "${INSTRUMENT}";\n${DOER.replace("LOOK", () => look)}const on = ${on};\n${code}`,
+    "manifest.json": JSON.stringify(manifest),
+    "page.html": page,
+  };
 }
+
+const read = (dir: string): Files =>
+  Object.fromEntries(
+    readdirSync(dir)
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html", "ui.json"].includes(f))
+      .map((f) => [f, readFileSync(join(dir, f), "utf8")]),
+  );
+export const folder = (name: string): Files => read(join(PACKAGES, name));
+/** One of the older form, as they still run where the owner approved them. */
+export const older = (name: string): Files => read(join(import.meta.dirname, "older", name));
 
 interface Upload {
   rev: number;
@@ -256,6 +316,9 @@ export class Stage {
     this.#shift = seconds;
     this.okx.ahead = seconds * 1000;
   }
+  /** How the engine reaches out, and what a name leads to. */
+  http: Http = fetch;
+  find: Resolve = (host) => Promise.reject(new Error(`no address of ${host}`));
   now = (): Date => new Date(Date.now() + this.#shift * 1000);
   later(seconds: number): string {
     return iso(new Date(this.now().getTime() + seconds * 1000));
@@ -264,7 +327,7 @@ export class Stage {
   // The engine's life.
 
   async up(): Promise<void> {
-    this.#engine = new Engine(this.config, fetch, this.now);
+    this.#engine = new Engine(this.config, this.http, this.now, (host) => this.find(host));
     await this.#engine.run();
   }
   /** Ends the engine as a power cut would: nothing is said to anyone, storage as it is. */
@@ -346,11 +409,13 @@ export class Stage {
     await this.until(() => this.front.find("version", version));
     const { hash, files } = this.front.packages.find((p) => p.id === version)!;
     if (kind === "roll_back") return this.ask(kind, version, { hash });
-    const declared: string[] = JSON.parse(files["manifest.json"]!).keys ?? [];
+    const said = JSON.parse(files["manifest.json"]!) as Json;
+    // What it could not read has none to pick.
+    const roles = "params" in said || "permissions" in said ? keysOf(manifestIn(said)) : [];
     const { trade, read } = this.keys;
     const keys = {
-      trade: declared.includes("trade") ? trade : null,
-      read: declared.length ? read : null,
+      trade: roles.includes("trade") ? trade : null,
+      read: roles.includes("read") ? read : null,
     };
     return this.ask(kind, version, { hash, keys });
   }
@@ -424,10 +489,21 @@ export class Stage {
     await this.up();
     await this.fillLibrary();
   }
+  /** Puts a version on, whatever ran before. */
+  async put(files: Files): Promise<string> {
+    const id = await this.submit(files);
+    await this.done(this.approve(id));
+    await this.until(() => this.trader?.version === id && this.trader.state === "running");
+    return id;
+  }
+  /** Presses a button, with what it takes. */
+  press(name: string, input: Json = {}): Promise<Json> {
+    return this.ask("command", "trader", { name, value: input });
+  }
   /** The same with the trader running. */
-  async trading(): Promise<void> {
+  async trading(files: Files = trader()): Promise<void> {
     await this.open();
-    await this.done(this.approve(await this.submit(trader())));
+    await this.done(this.approve(await this.submit(files)));
     await this.until(() => this.trader?.state === "running");
   }
   get trader(): Json {

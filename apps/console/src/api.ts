@@ -88,6 +88,13 @@ export const queries = {
       staleTime: 30_000,
     }),
   reviewed: get<Board["versions"]>("versions"),
+  /** A version's page.html. A version never changes. */
+  html: (id: string) =>
+    queryOptions({
+      ...get<{ html: string | null }>("versions", encodeURIComponent(id), "page"),
+      refetchInterval: false,
+      staleTime: Infinity,
+    }),
   version: (id: string) => get<VersionPage>("versions", encodeURIComponent(id)),
   notices: get<NoticeRecord[]>("notices"),
   logs: (id: string) => get<LogLine[]>("logs", id),

@@ -17,13 +17,14 @@ import {
 } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { seal } from "@sunshine/shared/seal";
+import { alone } from "./alone";
 import { open as unlock, touch, whyUnsigned, wipe } from "./vault";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
@@ -72,6 +73,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const me = useMe();
   const client = useQueryClient();
   const [state, setState] = useState(() => initial("signing_page"));
+  useLayoutEffect(alone, []);
   const [page, setPage] = useState<{ order: OrderRecord; engine: string } | null>(null);
   const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");

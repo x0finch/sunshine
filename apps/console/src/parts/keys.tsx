@@ -1,5 +1,5 @@
 import { venueName } from "@sunshine/venues/request";
-import { keysOf, reads, type StrategyManifest } from "@sunshine/shared/package";
+import { keysOf, reads, type Manifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { Skeleton } from "@sunshine/kit/skeleton";
@@ -24,7 +24,7 @@ export function useUsable(keys: Keys, owner: boolean): Keys {
 }
 
 /** The keys chosen that this version needs, and in a word which one is still missing. */
-export function needed(manifest: StrategyManifest, chosen: Keys): { keys: Keys; missing: string } {
+export function needed(manifest: Manifest, chosen: Keys): { keys: Keys; missing: string } {
   const roles = keysOf(manifest);
   const keep = (role: Role) => (roles.includes(role) ? chosen[role] : null);
   const keys = { trade: keep("trade"), read: keep("read") };
@@ -34,13 +34,13 @@ export function needed(manifest: StrategyManifest, chosen: Keys): { keys: Keys; 
 
 /** A row for each key a strategy needs, from the start: the read-only one follows the trade key's
  * account. */
-export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k: Keys) => void }) {
+export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) => void }) {
   const read = useQuery(queries.keys).data;
   // Its rows stand from the start and are filled when the keys come: nothing beneath them moves.
   const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<Role | null>(null);
-  const { venue } = p.manifest;
+  const { venue } = p.manifest.permissions;
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
   const usable = (role: Role, account?: string, keys = library.keys) =>
@@ -103,7 +103,7 @@ export function KeyPicker(p: { manifest: StrategyManifest; value: Keys; set: (k:
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
       {(chosen || (!read && (p.value.trade ?? p.value.read))) && (
         <p className="pt-1 text-[0.8125rem] text-dim">
-          {venueName(venue)} {chosen && accountOf(chosen)}
+          {venueName(venue ?? "")} {chosen && accountOf(chosen)}
         </p>
       )}
       {trades && field("trade", usable("trade"))}

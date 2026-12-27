@@ -11,6 +11,9 @@ const Keys = z.strictObject({ trade: id.nullable(), read: id.nullable() });
 export type Keys = z.infer<typeof Keys>;
 const base = { id, expires_at: z.iso.datetime({ precision: 3 }) };
 
+const Input = z.record(z.string().max(40), z.union([z.string().max(200), z.number()]));
+export type Input = z.infer<typeof Input>;
+
 const Signed = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("approve"), target: name, hash, keys: Keys }),
   z.strictObject({ ...base, kind: z.literal("roll_back"), target: name, hash }),
@@ -19,7 +22,9 @@ const Signed = z.discriminatedUnion("kind", [
     kind: z.literal("command"),
     target: name,
     name,
-    value: z.union([z.string().max(200), z.number(), z.boolean(), z.null()]),
+    /** What the button takes, by name, as the owner read it in the platform's question; null when it
+     * takes nothing. One of the older form was given a single value. */
+    value: z.union([z.string().max(200), z.number(), z.boolean(), z.null(), Input]),
   }),
   z.strictObject({ ...base, kind: z.literal("lift"), target: z.literal("engine") }),
   z.strictObject({
@@ -50,9 +55,7 @@ const Signed = z.discriminatedUnion("kind", [
     ...base,
     kind: z.literal("set_params"),
     target: name,
-    params: z
-      .record(z.string().max(40), z.union([z.string().max(80), z.number()]))
-      .refine((p) => Object.keys(p).length > 0),
+    params: Input.refine((p) => Object.keys(p).length > 0),
   }),
   z.strictObject({ ...base, kind: z.literal("set_keys"), target: name, keys: Keys }),
   z.strictObject({ ...base, kind: z.literal("add_agent"), target: name }),
@@ -73,13 +76,15 @@ export const OwnerRequest = z.union([Signed, Plain]);
 export type OwnerRequest = z.infer<typeof OwnerRequest>;
 export type RequestKind = OwnerRequest["kind"];
 
-/** What an agent says to an agent-driven strategy. It comes from no human and may do no more than
+/** What an agent says to a strategy that hears one. It comes from no human and may do no more than
  * be heard: the strategy's approved code decides what to make of it. */
 export const Telling = z.strictObject({
   ...base,
   kind: z.literal("tell"),
   target: name,
   from: name,
+  /** Which action of the strategy it is for; one of the older form has but one ear. */
+  action: z.string().max(40).optional(),
   message: z.record(z.string().max(80), z.json()),
 });
 export type Telling = z.infer<typeof Telling>;

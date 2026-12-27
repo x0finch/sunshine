@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODE } from "@sunshine/shared/package";
+import { CODE, PAGE } from "@sunshine/shared/package";
 import type { Config } from "./config.ts";
 import { Failed, Gone, messageOf, Refused, sleep, Stopped } from "./util.ts";
 
@@ -103,7 +103,9 @@ export class Box {
     let box: Box | null = null;
     try {
       writeFileSync(join(code, CODE), files[CODE]!);
-      copyFileSync(join(HERE, "inside.ts"), join(code, "inside.ts"));
+      const inside = PAGE in files ? "inside.ts" : "inside-old.ts";
+      copyFileSync(join(HERE, inside), join(code, "inside.ts"));
+      copyFileSync(join(HERE, "wire.ts"), join(code, "wire.ts"));
       // Where Bun itself will be found.
       writeFileSync(join(code, "bun"), "");
       libraries(code);

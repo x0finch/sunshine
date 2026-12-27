@@ -1,18 +1,16 @@
-// A strategy's own page: its ui.json, drawn from the platform's components. The page can name a
+// The page of a strategy of the older form: its ui.json, drawn from the platform's components. The page can name a
 // command it declared and nothing more; the platform asks the owner before anything happens.
-import { Button, Pick } from "@/parts/controls";
-import { useColour } from "@/parts/glass";
-import { RangeSlider } from "@/glass/controls/RangeSlider";
+import { Button } from "@/parts/controls";
+import { SettingOf } from "@/parts/value";
 import { cn } from "@sunshine/kit/utils";
 import {
   COMPONENTS,
   HOLDS_CHILDREN,
-  PLATFORM_COMMANDS,
   type ComponentName,
+  type OldManifest,
   type PageSpec,
-  type Param,
-  type StrategyManifest,
-} from "@sunshine/shared/package";
+} from "@sunshine/shared/old";
+import { PLATFORM_COMMANDS } from "@sunshine/shared/package";
 import type { Metrics, StrategyPage } from "@sunshine/shared/views";
 import { createStateStore, defineCatalog, type Spec } from "@json-render/core";
 import { type Components, defineRegistry, JSONUIProvider, Renderer } from "@json-render/react";
@@ -27,7 +25,7 @@ type Value = string | number;
 interface Given {
   data: StrategyPage;
   metrics: Metrics;
-  manifest: StrategyManifest;
+  manifest: OldManifest;
   command: (name: string) => void;
   change: (param: string, value: Value) => void;
   readOnly: boolean;
@@ -220,69 +218,15 @@ function Press({ name }: { name: string }) {
   );
 }
 
-/** A range of few steps is a list as well; one of many is a slider. */
-function steps({ min, max, step = 1 }: Param): number[] | null {
-  if (min === undefined || max === undefined) return null;
-  const n = Math.round((max - min) / step) + 1;
-  const digits = String(step).split(".")[1]?.length ?? 0;
-  return n > 100 ? null : Array.from({ length: n }, (_, i) => +(min + i * step).toFixed(digits));
-}
-
 function Setting({ name }: { name: string }) {
   const { data, manifest, change, readOnly } = useGiven();
-  const p = manifest.params[name]!;
-  const was = data.strategy!.params[name]!;
-  const choices = p.options ?? steps(p);
-  const [held, setHeld] = useState<number | null>(null);
-  const colour = useColour("primary");
-  /** Asked once it is let go, not on the way. */
-  const settle = () => {
-    if (held !== null && held !== was) change(name, held);
-    setHeld(null);
-  };
-  const fixed = readOnly || (!choices && (p.min === undefined || p.max === undefined));
   return (
-    <div className="flex min-h-[3.25rem] items-center justify-between gap-4 py-1.5 pr-4 pl-5 text-[0.9375rem]">
-      <span>{p.label}</span>
-      {fixed ? (
-        <span className="text-muted-foreground tabular-nums">
-          {was}
-          {p.unit}
-        </span>
-      ) : choices ? (
-        <Pick
-          label={p.label}
-          value={was}
-          items={choices.map((v) => [v, `${v}${p.unit}`] as const)}
-          set={(v) => change(name, v)}
-        />
-      ) : (
-        <span className="flex w-44 items-center gap-3">
-          <span
-            className="min-w-0 flex-1 *:gap-0! [&_label]:sr-only"
-            onPointerUp={settle}
-            onPointerCancel={() => setHeld(null)}
-            onKeyUp={settle}
-          >
-            <RangeSlider
-              label={p.label}
-              showValue={false}
-              size="sm"
-              color={colour}
-              value={held ?? Number(was)}
-              min={p.min}
-              max={p.max}
-              step={p.step ?? 1}
-              onChange={setHeld}
-            />
-          </span>
-          <span className="w-12 shrink-0 text-right text-sm tabular-nums">
-            {held ?? was}
-            {p.unit}
-          </span>
-        </span>
-      )}
-    </div>
+    <SettingOf
+      p={manifest.params[name]!}
+      was={data.strategy!.params[name]!}
+      change={(v) => change(name, v)}
+      readOnly={readOnly}
+    />
   );
 }
 

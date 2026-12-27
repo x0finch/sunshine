@@ -3,170 +3,183 @@
 // An example of a strategy that trades: every order waits for the owner's signature. It counts in
 // BTC, the coin these options are priced and settled in.
 import Decimal from "decimal.js";
-import type { Context, EndedOrder } from "sunshine";
+import type { Context, EndedOrder, Owned, Reducer } from "sunshine";
 
-interface Market {
-  spot: Decimal;
-  instrument: string | null;
+interface Held {
+  instrument: string;
+  size: string;
+  /** How many BTC one contract is. */
+  unit: string;
+  cost: string;
+}
+interface State {
+  status: "watching" | "opening" | "holding" | "closing";
+  /** What the order that is out would bring or give away. */
+  asked: Held | null;
+  held: Held | null;
+  /** What it could be sold for now, in BTC; null without a quote. */
+  worth: string | null;
+  banked: string;
+  quiet_until: number;
+  funds: number;
+  summary: string;
   iv: number | null;
+  spot: number;
 }
-const DAY = 86_400_000;
-const RIGHTS: Record<string, string> = { C: "看涨", P: "看跌" };
-const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
+type Now = State & Readonly<Owned>;
+export const initial: State = {
+  ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quiet_until: 0 },
+  ...{ funds: 0, summary: "等机会", iv: null, spot: 0 },
+};
 
-/** BTC-USD-270121-100000-C as a person says it. */
-function named(instrument: string): string {
-  const [coin, , day, strike, right] = instrument.split("-") as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-  return `${coin} ${Number(strike).toLocaleString("en-US")} ${RIGHTS[right]} ${Number(day.slice(2, 4))} 月 ${Number(day.slice(4))} 日`;
-}
+const DAY = 86_400_000;
+const SUMMARY = { watching: "等机会", opening: "等开仓", holding: "持仓中", closing: "等平仓" };
+const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
 /** Options end at 08:00 UTC of the day in their name. */
 const expiryOf = (day: string): number =>
   Date.UTC(2000 + Number(day.slice(0, 2)), Number(day.slice(2, 4)) - 1, Number(day.slice(4)), 8);
 
-export class Strategy {
-  tick(ctx: Context): void {
-    const market = this.market(ctx);
-    if (ctx.state === "watching") this.maybeBuy(ctx, market);
-    else if (ctx.state === "holding") this.maybeSell(ctx);
-    this.show(ctx, market);
+export const reducer: Reducer<State> = (state, action, ctx) => {
+  if (action.type === "look") {
+    const instrument = readMarket(state, ctx);
+    // It ended while it was held; what it was worth last is what it made.
+    if (state.status === "holding" && over(state.held!, ctx)) settle(state);
+    if (state.status === "watching") maybeBuy(state, ctx, instrument);
+    if (state.status === "holding") maybeSell(state, ctx);
   }
+  if (action.type === "close") {
+    if (state.status === "holding") sell(state, ctx, "你点了“平仓”。", action.share);
+    else ctx.notify("没有平仓", "现在没有可以平的仓位");
+  }
+  if (action.type === "order_ended") ended(state, action.order, ctx);
+  value(state, ctx);
+  state.summary = SUMMARY[state.status];
+};
 
-  command(ctx: Context, name: string): void {
-    if (name === "close_now" && ctx.state === "holding") this.sell(ctx, "你点了“立即平仓”。");
-  }
+/** Reads the market into the state, and gives the call it would buy. */
+function readMarket(state: Now, ctx: Context): string | null {
+  const [index] = ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }) as {
+    idxPx: string;
+  }[];
+  state.spot = Number(index!.idxPx);
+  const options = ctx.okx.get("/api/v5/public/opt-summary", { instFamily: "BTC-USD" }) as {
+    instId: string;
+    markVol: string;
+  }[];
+  const [best] = options
+    .map(({ instId, markVol }) => {
+      const [, , day, strike, right] = instId.split("-") as string[];
+      return {
+        ...{ instId, right, iv: Math.round(Number(markVol) * 1000) / 10 },
+        left: (expiryOf(day!) - ctx.now.getTime()) / DAY,
+        off: Math.abs(state.spot - Number(strike)),
+      };
+    })
+    .filter((c) => c.right === "C" && c.left > 7 && c.iv > 0)
+    .sort((a, b) => Math.abs(a.left - 30) - Math.abs(b.left - 30) || a.off - b.off);
+  state.iv = best?.iv ?? null;
+  return best?.instId ?? null;
+}
 
-  order(ctx: Context, order: EndedOrder): void {
-    const { memory } = ctx;
-    const filled = order.state === "filled";
-    if (ctx.state === "opening") {
-      if (filled) {
-        memory.held = memory.asked;
-        memory.cost = memory.asked.cost;
-      }
-      ctx.move(filled ? "bought" : "gave_up");
-    } else if (ctx.state === "closing") {
-      if (filled) {
-        memory.banked = plain(new Decimal(memory.banked ?? 0).plus(memory.gain));
-        delete memory.held;
-      }
-      ctx.move(filled ? "sold" : "kept");
-    } else return;
-    memory.quiet_until = ctx.now.getTime() + 3_600_000;
-  }
+/** The best price for one BTC, in BTC; null without a quote. */
+function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx"): Decimal | null {
+  const [row] = ctx.okx.get("/api/v5/market/ticker", { instId: instrument }) as {
+    askPx: string;
+    bidPx: string;
+  }[];
+  const price = new Decimal(row?.[side] || 0);
+  return price.gt(0) ? price : null;
+}
 
-  market(ctx: Context): Market {
-    const spot = new Decimal(
-      ctx.read("/api/v5/market/index-tickers", { instId: "BTC-USD" }).data[0].idxPx,
-    );
-    const calls = ctx
-      .read("/api/v5/public/opt-summary", { instFamily: "BTC-USD" })
-      .data.map((row: any) => {
-        const [, , day, strike, right] = row.instId.split("-");
-        const left = (expiryOf(day) - ctx.now.getTime()) / DAY;
-        const iv = Math.round(Number(row.markVol) * 1000) / 10;
-        return {
-          instrument: row.instId,
-          right,
-          left,
-          iv,
-          off: spot.minus(strike).abs().toNumber(),
-        };
-      })
-      .filter((c: any) => c.right === "C" && c.left > 7 && c.iv > 0)
-      .sort((a: any, b: any) => Math.abs(a.left - 30) - Math.abs(b.left - 30) || a.off - b.off);
-    return { spot, instrument: calls[0]?.instrument ?? null, iv: calls[0]?.iv ?? null };
-  }
+function maybeBuy(state: Now, ctx: Context, instrument: string | null): void {
+  if (ctx.now.getTime() < state.quiet_until || !ctx.okx.opens) return;
+  if (instrument === null || state.iv === null || state.iv >= state.buy_below) return;
+  const price = quote(ctx, instrument, "askPx");
+  if (price === null) return;
+  const instFamily = instrument.split("-").slice(0, 2).join("-");
+  const query = { instType: "OPTION", instFamily, instId: instrument };
+  const [made] = ctx.okx.get("/api/v5/public/instruments", query) as {
+    ctVal: string;
+    ctMult: string;
+    lotSz: string;
+  }[];
+  const unit = new Decimal(made!.ctVal).mul(made!.ctMult);
+  const lots = new Decimal(state.budget).div(price.mul(unit).mul(made!.lotSz)).floor();
+  if (lots.lt(1)) return;
+  const size = lots.mul(made!.lotSz);
+  ctx.okx.propose(
+    "open",
+    { instrument, side: "buy", size: plain(size), price: plain(price) },
+    `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`,
+    30,
+  );
+  const cost = plain(price.mul(size).mul(unit));
+  state.asked = { instrument, size: plain(size), unit: plain(unit), cost };
+  state.status = "opening";
+}
 
-  /** The best price for one BTC, in BTC; null without a quote. */
-  price(ctx: Context, instrument: string, side: "askPx" | "bidPx"): Decimal | null {
-    const row = ctx.read("/api/v5/market/ticker", { instId: instrument }).data[0];
-    const quote = new Decimal(row[side] || 0);
-    return quote.gt(0) ? quote : null;
-  }
+function maybeSell(state: Now, ctx: Context): void {
+  if (ctx.now.getTime() < state.quiet_until) return;
+  value(state, ctx);
+  if (state.worth === null) return;
+  const gain = new Decimal(state.worth).div(state.held!.cost).mul(100).minus(100);
+  if (gain.gte(state.take_profit))
+    sell(state, ctx, `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${state.take_profit}%。`, 100);
+}
 
-  sizeOfOne(ctx: Context, instrument: string): { unit: Decimal; lot: Decimal } {
-    const instFamily = instrument.split("-").slice(0, 2).join("-");
-    const query = { instType: "OPTION", instFamily, instId: instrument };
-    const row = ctx.read("/api/v5/public/instruments", query).data[0];
-    return { unit: new Decimal(row.ctVal).mul(row.ctMult), lot: new Decimal(row.lotSz) };
-  }
+function sell(state: Now, ctx: Context, why: string, share: number): void {
+  const { instrument, size, unit } = state.held!;
+  const price = quote(ctx, instrument, "bidPx");
+  if (price === null) return ctx.notify("平仓单提不出来", "现在没有买价");
+  // A part of it is whole contracts, and one at least.
+  const part = Decimal.max(1, new Decimal(size).mul(share).div(100).floor());
+  const sold = plain(Decimal.min(part, size));
+  ctx.okx.propose("close", { instrument, side: "sell", size: sold, price: plain(price) }, why, 15);
+  state.asked = { instrument, size: sold, unit, cost: plain(price.mul(sold).mul(unit)) };
+  state.status = "closing";
+}
 
-  busy(ctx: Context): boolean {
-    const quiet = ctx.now.getTime() < (ctx.memory.quiet_until ?? 0);
-    return quiet || Object.keys(ctx.orders).length > 0;
+function ended(state: Now, order: EndedOrder, ctx: Context): void {
+  const { asked, held } = state;
+  if (asked === null) return;
+  const filled = order.result === "filled";
+  state.asked = null;
+  state.quiet_until = ctx.now.getTime() + 3_600_000;
+  if (order.kind === "open") {
+    if (filled) state.held = asked;
+    state.status = filled ? "holding" : "watching";
+    return;
   }
+  state.status = "holding";
+  if (!filled || held === null) return;
+  const cost = new Decimal(held.cost).mul(asked.size).div(held.size);
+  state.banked = plain(new Decimal(state.banked).plus(asked.cost).minus(cost));
+  const left = new Decimal(held.size).minus(asked.size);
+  if (left.gt(0))
+    state.held = { ...held, size: plain(left), cost: plain(new Decimal(held.cost).minus(cost)) };
+  else {
+    state.held = null;
+    state.status = "watching";
+  }
+}
 
-  maybeBuy(ctx: Context, { instrument, iv }: Market): void {
-    if (this.busy(ctx) || !ctx.opens || instrument === null || iv === null) return;
-    if (iv >= ctx.params.buy_below) return;
-    const price = this.price(ctx, instrument, "askPx");
-    if (price === null) return;
-    const { unit, lot } = this.sizeOfOne(ctx, instrument);
-    const lots = new Decimal(ctx.params.budget).div(price.mul(unit).mul(lot)).floor();
-    if (lots.lt(1)) return;
-    const size = lots.mul(lot);
-    ctx.propose(
-      "open",
-      { instrument, side: "buy", size: plain(size), price: plain(price) },
-      `平值波动率 ${iv}%，低于你设的 ${ctx.params.buy_below}%。最多亏掉付的权利金。`,
-      30,
-    );
-    ctx.memory.asked = {
-      instrument,
-      size: plain(size),
-      unit: plain(unit),
-      cost: plain(price.mul(size).mul(unit)),
-    };
-    ctx.move("proposed");
-  }
+const over = (held: Held, ctx: Context): boolean =>
+  expiryOf(held.instrument.split("-")[2]!) <= ctx.now.getTime();
+function settle(state: Now): void {
+  state.banked = plain(new Decimal(state.banked).plus(state.worth ?? 0).minus(state.held!.cost));
+  state.held = null;
+  state.status = "watching";
+}
 
-  /** The price it could be sold at and what that brings; null without a quote. */
-  value(ctx: Context): { price: Decimal; value: Decimal } | null {
-    const { instrument, size, unit } = ctx.memory.held;
-    const price = this.price(ctx, instrument, "bidPx");
-    return price && { price, value: price.mul(size).mul(unit) };
-  }
-
-  maybeSell(ctx: Context): void {
-    if (this.busy(ctx)) return;
-    const now = this.value(ctx);
-    if (now === null) return;
-    const gain = now.value.div(ctx.memory.cost).mul(100).minus(100);
-    const wanted = ctx.params.take_profit;
-    if (gain.gte(wanted))
-      this.sell(ctx, `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${wanted}%。`);
-  }
-
-  sell(ctx: Context, why: string): void {
-    const now = this.value(ctx);
-    if (now === null || Object.keys(ctx.orders).length)
-      return ctx.notify("平仓单提不出来", "现在没有买价");
-    const { instrument, size } = ctx.memory.held;
-    ctx.propose("close", { instrument, side: "sell", size, price: plain(now.price) }, why, 15);
-    ctx.memory.gain = plain(now.value.minus(ctx.memory.cost));
-    ctx.move("proposed_close");
-  }
-
-  show(ctx: Context, market: Market): void {
-    const { held, cost, banked } = ctx.memory;
-    let funds: Decimal | null = new Decimal(ctx.params.capital).plus(banked ?? 0);
-    const rows: string[][] = [];
-    if (held) {
-      const now = this.value(ctx);
-      const worth = now === null ? "没有买价" : `${plain(now.value)} BTC`;
-      rows.push([named(held.instrument), held.size, `${plain(cost)} BTC`, worth]);
-      funds = now && funds.plus(now.value).minus(cost);
-    }
-    const price = `$${Math.round(market.spot.toNumber()).toLocaleString("en-US")}`;
-    ctx.report({ price, position: rows });
-    // Without a price for what it holds, what it has is not known: the last figure stands.
-    if (funds !== null) ctx.metric("funds", funds);
-    if (market.iv !== null) ctx.metric("iv", market.iv);
-  }
+/** Without a price for what it holds, what it has is not known: the last figure stands. */
+function value(state: Now, ctx: Context): void {
+  const { held } = state;
+  const price = held && !over(held, ctx) ? quote(ctx, held.instrument, "bidPx") : null;
+  if (held && price === null) return;
+  state.worth = held && price ? plain(price.mul(held.size).mul(held.unit)) : null;
+  state.funds = new Decimal(state.capital)
+    .plus(state.banked)
+    .plus(state.worth ?? 0)
+    .minus(held?.cost ?? 0)
+    .toNumber();
 }

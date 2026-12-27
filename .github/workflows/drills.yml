@@ -23,12 +23,16 @@ jobs:
         file:
           - agents
           - app
+          - asks
+          - hung
           - keys
           - looks
           - moves
           - opening
           - offline
+          - older
           - orders
+          - pages
           - people
           - pushed
           - questions

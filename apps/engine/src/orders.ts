@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
-import { trades } from "@sunshine/shared/package";
+import { declared, trades } from "@sunshine/shared/package";
 import type { Message, ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
 import {
@@ -44,7 +44,8 @@ import {
 import type { Venue, Venues } from "./venue.ts";
 
 const log = logger("engine.orders");
-const OPEN = ["waiting", "recorded", "sent", "checking", "resign"];
+/** Has not ended yet. */
+export const OPEN = ["waiting", "recorded", "sent", "checking", "resign"];
 const AT_VENUE = ["recorded", "sent", "checking"];
 const UNSIGNED = ["waiting", "resign"];
 /** The venue's clock and ours may differ a little, and a request takes time to arrive. */
@@ -131,8 +132,10 @@ export class Orders {
     minutes: number,
   ): Promise<OrderData> {
     const store = this.#store;
-    const { manifest, keys: chosen, version } = store.the("strategy_run", strategy).data;
-    if (!trades(manifest) || manifest.venue === "public") throw new Refused("这个策略没有下单权限");
+    const { manifest: written, keys: chosen, version } = store.the("strategy_run", strategy).data;
+    const manifest = declared(written);
+    const { venue: at } = manifest.permissions;
+    if (!trades(manifest) || at === null) throw new Refused("这个策略没有下单权限");
     if (kind !== "open" && kind !== "close") throw new Refused('kind is "open" or "close"');
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused("上一张单还没有结束，一次只能有一张");
@@ -143,7 +146,7 @@ export class Orders {
     const reader = await this.#keys.readKey(chosen.read);
     const trade = chosen.trade!;
     const at_venue = `sun${randomBytes(10).toString("hex")}`;
-    const venue = this.#venues[manifest.venue];
+    const venue = this.#venues[at];
     const { trading } = venue;
     let request: OrderRequest, estimate: ShownOrder["estimate"];
     let position = "开仓";

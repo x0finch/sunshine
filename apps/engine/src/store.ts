@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { SyncAnswer, Upload } from "@sunshine/shared/records";
 import type { Kind, Kinds, Thing } from "./things.ts";
-import { iso, logger } from "./util.ts";
+import { iso, logger, plus } from "./util.ts";
 
 const log = logger("engine.store");
 
@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS outbox (
   id TEXT NOT NULL, data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS outbox_id ON outbox (kind, id);
+CREATE TABLE IF NOT EXISTS points (
+  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
+  PRIMARY KEY (strategy, field, at)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 `;
 // A later report of one of these replaces an earlier one still waiting to be sent.
@@ -33,6 +37,8 @@ const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "
 
 /** A submitted package as the frontend hands it over. */
 export type Package = SyncAnswer["packages"][number];
+/** How long a figure's history is kept for its strategy. */
+const KEPT_DAYS = 400;
 type Guards = Record<string, boolean>;
 type Value = string | number | null;
 
@@ -192,6 +198,42 @@ export class Store {
       machine,
       id,
     ).map((r) => [r.event, r.to_state]);
+  }
+
+  // The figures a strategy keeps the history of.
+
+  addPoint(strategy: string, field: string, value: number): boolean {
+    const [last] = this.points(strategy, field, "", 1);
+    if (last?.[1] === value) return false;
+    const now = this.now();
+    this.#run(
+      "INSERT OR REPLACE INTO points VALUES (?, ?, ?, ?)",
+      strategy,
+      field,
+      iso(now),
+      value,
+    );
+    const before = iso(plus(now, -KEPT_DAYS * 86_400));
+    this.#run(
+      "DELETE FROM points WHERE strategy = ? AND field = ? AND at < ?",
+      strategy,
+      field,
+      before,
+    );
+    return true;
+  }
+
+  /** The newest since then, at most so many, the oldest first. */
+  points(strategy: string, field: string, since: string, most: number): [string, number][] {
+    return this.#rows<{ at: string; value: number }>(
+      "SELECT at, value FROM points WHERE strategy = ? AND field = ? AND at >= ? ORDER BY at DESC LIMIT ?",
+      strategy,
+      field,
+      since,
+      most,
+    )
+      .map((r): [string, number] => [r.at, r.value])
+      .reverse();
   }
 
   next(name: string): number {

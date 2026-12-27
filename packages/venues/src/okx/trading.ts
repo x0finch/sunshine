@@ -265,6 +265,13 @@ export const okx: VenueTrading = {
     return Decimal.sum(0, ...sizes);
   },
 
+  parseRead(answer) {
+    const { code, msg, data } = (answer ?? {}) as Answer;
+    if (String(code) !== "0" || !Array.isArray(data))
+      throw new Refused(`OKX 没有给出数据：${code ?? "看不懂它的回答"} ${msg ?? ""}`.trim());
+    return data;
+  },
+
   parseKeyInfo(answer) {
     const [code, row] = first(answer);
     if (Object.hasOwn(DEAD, code)) return { kind: "refused", reason: DEAD[code]! };

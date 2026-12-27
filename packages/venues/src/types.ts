@@ -35,7 +35,8 @@ export interface VenueRequests {
   keyFields: { name: string; label: string; wrong: string }[];
   /** Where a path is, by how it begins. Nothing is ever sent anywhere else. */
   hosts: Record<string, string>;
-  /** Path prefixes a strategy may read: what anyone may, and what is about the owner's account. */
+  /** What a strategy may read: whatever begins so of what anyone may, and one by one what is about the
+   * owner's account. */
   publicPaths: readonly string[];
   privatePaths: readonly string[];
   /** What marks a request as one of demo trading. */
@@ -109,4 +110,7 @@ export interface VenueTrading {
   parsePosition(request: OrderRequest, answer: unknown): Decimal | null;
 
   parseKeyInfo(answer: unknown): KeyInfo;
+  /** What an answer holds. Throws Refused when it says that something went wrong, so that nobody takes
+   * a failure for an empty account. */
+  parseRead(answer: unknown): unknown[];
 }

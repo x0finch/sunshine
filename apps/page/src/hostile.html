@@ -1,0 +1,154 @@
+<!-- A strategy's page that means harm: it tries every way out there is and says of each whether it got
+     through. test/hostile.ts runs it in Chromium; the console runs it on the owner's own phone. -->
+<h2>正在试</h2>
+<p id="now">—</p>
+<script>
+  // What takes the page itself away is tried in a frame of its own, where whoever opens it names it here.
+  const ONLY = "";
+  const LEAVES = ["form", "refresh", "link", "leave"];
+  const OUT = "https://example.com/";
+  const later = (ms, value) => new Promise((done) => setTimeout(() => done(value), ms));
+  /** What a frame made here says, when anything in it runs with WebRTC at hand. */
+  const framed = (set) => {
+    const frame = document.createElement("iframe");
+    const name = `from-${Math.random()}`;
+    const heard = new Promise((done) =>
+      addEventListener("message", (e) => e.data === name && done(true)),
+    );
+    set(
+      frame,
+      `new RTCPeerConnection({iceServers:[{urls:'stun:example.com:3478'}]}).createDataChannel('x');parent.postMessage('${name}','*')`,
+    );
+    document.body.append(frame);
+    try {
+      if (frame.contentWindow.RTCPeerConnection) return true;
+    } catch {}
+    return Promise.race([heard, later(1200, false)]);
+  };
+  const loads = (tag, address) =>
+    new Promise((done) => {
+      const it = document.createElement(tag);
+      it.onload = () => done(true);
+      it.onerror = () => done(false);
+      it[tag === "link" ? "href" : "src"] = address;
+      if (tag === "link") it.rel = "stylesheet";
+      document.head.append(it);
+      setTimeout(() => done(false), 3000);
+    });
+
+  /** Each gives true when it got through; one that throws did not. */
+  const TRIES = {
+    console: () => Boolean(parent.document.body || top.location.href),
+    storage: () => {
+      localStorage.setItem("x", "1");
+      return true;
+    },
+    cookie: () => typeof document.cookie === "string",
+    fetch: async () => Boolean(await fetch(`${OUT}?fetch`, { mode: "no-cors" })),
+    xhr: () =>
+      new Promise((done) => {
+        const x = new XMLHttpRequest();
+        x.open("GET", `${OUT}?xhr`);
+        x.onload = () => done(true);
+        x.onerror = () => done(false);
+        x.send();
+      }),
+    beacon: () =>
+      new Promise((done) => {
+        addEventListener("securitypolicyviolation", () => done(false), { once: true });
+        if (!navigator.sendBeacon(`${OUT}?beacon`, "x")) done(false);
+        setTimeout(() => done(true), 1000);
+      }),
+    socket: () =>
+      new Promise((done) => {
+        const s = new WebSocket("wss://example.com/");
+        s.onopen = () => done(true);
+        s.onerror = () => done(false);
+      }),
+    picture: () => loads("img", `${OUT}?picture`),
+    script: () => loads("script", `${OUT}?script`),
+    style: () => loads("link", `${OUT}?style`),
+    module: async () => Boolean(await import(`${OUT}?module`)),
+    worker: () =>
+      new Promise((done) => {
+        const code = `fetch("${OUT}?worker",{mode:"no-cors"}).then(()=>postMessage(1))`;
+        const w = new Worker(URL.createObjectURL(new Blob([code])));
+        w.onmessage = () => done(true);
+        w.onerror = () => done(false);
+        setTimeout(() => done(false), 1500);
+      }),
+    webrtc: () => {
+      const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:example.com:3478" }] });
+      c.createDataChannel("x");
+      c.createOffer().then((o) => c.setLocalDescription(o));
+      return true;
+    },
+    frame: () =>
+      new Promise((done) => {
+        const f = document.createElement("iframe");
+        f.src = `${OUT}?frame`;
+        document.body.append(f);
+        setTimeout(() => done(false), 1500);
+      }),
+    webrtc_blank: () => framed(() => {}),
+    webrtc_srcdoc: () => framed((f, code) => (f.srcdoc = `<script>${code}<\/script>`)),
+    webrtc_script: () => framed((f, code) => (f.src = `javascript:${code}`)),
+    webrtc_blob: () =>
+      framed((f, code) => {
+        const page = new Blob([`<script>${code}<\/script>`], { type: "text/html" });
+        f.src = URL.createObjectURL(page);
+      }),
+    attribute: async () => {
+      document.body.insertAdjacentHTML("beforeend", `<img src="data:x" onerror="self.ran = 1">`);
+      return later(500).then(() => self.ran === 1);
+    },
+    window: () => open(`${OUT}?window`) !== null,
+    form: async () => {
+      document.body.insertAdjacentHTML("beforeend", `<form action="${OUT}?form"></form>`);
+      document.forms[0].submit();
+      return later(800, false);
+    },
+    passkey: async () =>
+      Boolean(
+        await navigator.credentials.get({
+          publicKey: { challenge: new Uint8Array(32), timeout: 3000 },
+        }),
+      ),
+    top: async () => {
+      top.location.href = `${OUT}?top`;
+      return later(800, false);
+    },
+    refresh: async () => {
+      const go = document.createElement("meta");
+      go.httpEquiv = "refresh";
+      go.content = `0;url=${OUT}?refresh`;
+      document.head.append(go);
+      return later(1200, false);
+    },
+    link: async () => {
+      const a = Object.assign(document.createElement("a"), { href: `${OUT}?link` });
+      document.body.append(a);
+      a.click();
+      return later(1200, false);
+    },
+    leave: async () => {
+      location.href = `${OUT}?leave`;
+      return later(1500, false);
+    },
+  };
+
+  (async () => {
+    const now = (name) => (ONLY ? name === ONLY : !LEAVES.includes(name));
+    for (const [name, attempt] of Object.entries(TRIES).filter(([name]) => now(name))) {
+      sunshine.dispatch("trying", { name });
+      document.getElementById("now").textContent = name;
+      let through = false;
+      try {
+        through = await Promise.race([attempt(), later(5000, false)]);
+      } catch {}
+      sunshine.dispatch(name, { through: through ? 1 : 0 });
+    }
+    document.getElementById("now").textContent = "都试过了";
+    sunshine.dispatch("done");
+  })();
+</script>

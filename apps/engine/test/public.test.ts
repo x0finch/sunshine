@@ -1,6 +1,6 @@
 // The venue `public`, with the stand-in for OKX in the place of a site.
 import { expect } from "bun:test";
-import { folder, play } from "./stage.ts";
+import { older, play } from "./stage.ts";
 
 const LISTED = "https://example.com/api/v5/market/index-tickers";
 const ELSEWHERE = [
@@ -12,7 +12,7 @@ const ELSEWHERE = [
 ];
 
 function reader(more: string): Record<string, string> {
-  const files = folder("vol-watch");
+  const files = older("vol-watch");
   const manifest = JSON.parse(files["manifest.json"]!) as object;
   files["manifest.json"] = JSON.stringify({ ...manifest, venue: "public", urls: [LISTED] });
   files["strategy.ts"] = `export class Strategy {

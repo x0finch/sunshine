@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { amount, daily, decimals, decimalsOf, hourly, hoursOf, together } from "../src/funds.ts";
 import { painted } from "../src/chart.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
-import { keysOf, readPackage } from "../src/package.ts";
+import { declared, keysOf, OldManifest, readPackage as readAny } from "../src/package.ts";
 import { watcher } from "./samples.ts";
 
 describe("a state machine", () => {
@@ -43,6 +43,9 @@ const open =
   (v: any): void =>
     void Object.assign(v, { venue: "public", urls });
 
+/** As the engine reads a version that was approved before there was the newer form. */
+const readPackage = (files: Record<string, string>) => readAny(files, { old: true });
+
 describe("a chart a strategy describes", () => {
   const paint = (name: string) => `<${name}>`;
   const series = [
@@ -71,7 +74,11 @@ describe("a chart a strategy describes", () => {
   });
 });
 
-describe("a package", () => {
+describe("a package of the older form", () => {
+  it("is not taken as a new version", () => {
+    const r = readAny(watcher());
+    expect(r.ok ? "" : r.problems.join()).toContain("this is the older form");
+  });
   it("may read whole public addresses instead of an exchange", () => {
     expect(change("manifest.json", open(SITE, "https://a.com/fng/"))).toMatchObject({ ok: true });
   });
@@ -249,7 +256,8 @@ describe("a package", () => {
       ["trade", "read"],
     ],
   ] as const)("that declares %j takes %j of the owner", (keys, needed) => {
-    expect(keysOf({ keys: [...keys] })).toEqual([...needed]);
+    const m = OldManifest.parse({ ...JSON.parse(watcher()["manifest.json"]!), keys });
+    expect(keysOf(declared(m))).toEqual([...needed]);
   });
   it("is refused with a file that is not part of it", () => {
     expect(readPackage({ ...watcher(), "strategy.py": "x" })).toMatchObject({ ok: false });

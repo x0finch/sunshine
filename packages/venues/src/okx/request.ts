@@ -149,11 +149,22 @@ export const okx: VenueRequests = {
   ],
   hosts: HOSTS,
   publicPaths: ["/api/v5/public", "/api/v5/market"],
+  // What the account holds and did. Left out are deposit addresses, sub-accounts, borrowing and what
+  // only prepares a change.
   privatePaths: [
-    "/api/v5/account/config",
-    "/api/v5/account/positions",
-    "/api/v5/account/balance",
+    ...["balance", "positions", "positions-history", "account-position-risk", "risk-state"].map(
+      (name) => `/api/v5/account/${name}`,
+    ),
+    ...["config", "instruments", "leverage-info", "greeks", "trade-fee"].map(
+      (name) => `/api/v5/account/${name}`,
+    ),
+    ...["max-size", "max-avail-size", "bills", "bills-archive"].map(
+      (name) => `/api/v5/account/${name}`,
+    ),
     ORDER_PATH,
+    ...["orders-pending", "orders-history", "orders-history-archive", "fills", "fills-history"].map(
+      (name) => `/api/v5/trade/${name}`,
+    ),
   ],
   demoHeaders: { "x-simulated-trading": "1" },
   signatureSeconds: SECONDS,

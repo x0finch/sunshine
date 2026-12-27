@@ -80,9 +80,15 @@ it("a viewer sees the same and can do nothing", async () => {
     .first()
     .waitFor();
   await viewer.go("/strategies/call-buyer");
-  await viewer.sees("平值波动率");
+  await viewer.own().getByText("平值波动率").waitFor();
   await d.shot(viewer, "desk-viewer");
-  expect(await viewer.page.getByRole("button", { name: "立即平仓" }).count()).toBe(0);
+  // The page has its button all the same; what it asks for in a viewer's hands is dropped.
+  await viewer
+    .own()
+    .getByRole("button", { name: "全部平仓" })
+    .click({ timeout: 5000 })
+    .catch(() => {});
+  expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.press("更多");
   await viewer.page.getByRole("menuitem").first().waitFor();
   expect(await viewer.page.getByRole("menuitem").allTextContents()).toEqual(["历史版本"]);
@@ -104,7 +110,7 @@ it("a viewer sees the same and can do nothing", async () => {
   await viewer.sees("动态");
   expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.go("/strategies/call-buyer");
-  await viewer.sees("平值波动率");
+  await viewer.own().getByText("平值波动率").waitFor();
   await d.owner.go("/people");
   await d.owner.confirm("移除 林晓", "移除");
   await d.owner.sees("已移除");

@@ -46,9 +46,10 @@ export async function sync(
         .bind(list),
       db
         .prepare(
-          `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result, rev = u.rev
+          `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result,
+             display = COALESCE(u.display, versions.display), rev = u.rev
            FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked, j.value -> '$.data.dropped' dropped,
-                   ${f("result")} result, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
+                   ${f("result")} result, ${f("display")} display, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
            WHERE versions.id = u.id AND u.rev > versions.rev`,
         )
         .bind(list),

@@ -124,7 +124,7 @@ it("the signing sheet goes through every state it has", async () => {
 
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   const close = await d.next();
   await d.owner.toSign(close);
   await d.owner.slider().waitFor();
@@ -148,7 +148,7 @@ it("the signing sheet goes through every state it has", async () => {
 it("an order that runs out while it is read can no longer be signed", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   await d.owner.toSign(await d.next());
   await d.owner.slider().waitFor();
   await d.owner.page.clock.install();

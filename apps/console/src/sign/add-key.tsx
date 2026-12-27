@@ -13,11 +13,12 @@ import {
 import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
 import { ROLE, USE_OF, type Role } from "@/words";
+import { alone } from "./alone";
 import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
@@ -49,6 +50,7 @@ export function AddKey(p: {
     setState(next.state);
     return true;
   };
+  useLayoutEffect(alone, []);
   const [venue, setVenue] = useState(VENUE_IDS[0]!);
   const { keyFields } = VENUES[venue];
   if (!library.seal_key)

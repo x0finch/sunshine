@@ -28,7 +28,20 @@ it("every drill named by a rule is there", () => {
       true,
     );
   expect(ALL).toEqual([
-    ...["agents", "app", "keys", "looks", "moves", "offline", "opening", "orders"],
+    ...[
+      "agents",
+      "app",
+      "asks",
+      "hung",
+      "keys",
+      "looks",
+      "moves",
+      "offline",
+      "older",
+      "opening",
+      "orders",
+      "pages",
+    ],
     ...[
       "people",
       "pushed",

@@ -18,14 +18,14 @@ it("a version is read in the editor: its changes, its other files, and the list 
   await d.owner.press("展开目录");
   const files = d.owner.page.getByRole("navigation", { name: "文件" });
   await files.getByRole("button", { name: "strategy.ts" }).click();
-  await code.getByText("class Strategy").waitFor();
+  await code.getByText("export const reducer").waitFor();
   expect(await files.count()).toBe(0);
   await d.owner.press("展开目录");
   await d.owner.press("收起目录");
   expect(await files.count()).toBe(0);
   await d.owner.page.setViewportSize(DESK.viewport!);
-  await files.getByRole("button", { name: "ui.json" }).click();
-  await code.getByText('"root"').waitFor();
+  await files.getByRole("button", { name: "page.html" }).click();
+  await code.getByText('id="payoff"').waitFor();
   await d.owner.page.setViewportSize(PHONE.viewport!);
 });
 
@@ -59,7 +59,7 @@ it("a version rejected stays out, and needs no passkey", async () => {
 
 it("code with a syntax error says where and cannot be approved", async () => {
   await d.agent.submit(
-    { ...eager(), "strategy.ts": "export class Strategy {\n  1 (\n" },
+    { ...eager(), "strategy.ts": "export const reducer = {\n  1 (\n" },
     "有语法错误",
     "call-buyer@1",
   );
@@ -71,7 +71,7 @@ it("code with a syntax error says where and cannot be approved", async () => {
 it("a version rolls back with a position open, and a bad one is banned for good", async () => {
   await d.owner.sign(await d.next());
   await d.owner.status("已成交");
-  await d.agent.submit(eager({ every: 2 }), "慢一点再看机会", "call-buyer@1");
+  await d.agent.submit(eager({}, 2), "慢一点再看机会", "call-buyer@1");
   // The keys chosen before are chosen still.
   await d.owner.approve("call-buyer@5");
   await d.owner.go("/strategies/call-buyer");

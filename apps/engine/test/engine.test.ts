@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { Config, fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
-import { folder, INSTRUMENT, play, trader, type Stage } from "./stage.ts";
+import { older, INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -77,7 +77,7 @@ if (process.getuid!() === 0)
 for (const how of ["exit", "raise"])
   play(`one strategy failing leaves the other running: ${how}`, async (s) => {
     await s.trading();
-    await s.done(s.approve(await s.submit(folder("vol-watch"))));
+    await s.done(s.approve(await s.submit(older("vol-watch"))));
     await s.until(() => s.front.find("strategy", "vol-watch")?.report.price);
     await s.command("pause_open");
     await s.command(how);
@@ -196,7 +196,7 @@ play("a package of the time before TypeScript is taken as history and never runs
   store.addPackage({ ...s.front.packages.at(-1)!, seq: 99, id: retired.id });
   expect(versions.fault(retired)).toBe("它没有 strategy.ts");
   const { hash } = s.front.packages.at(-1)!;
-  expect(versions.decide(retired.id, "ROLL_BACK", hash)).toContain("不能切换");
+  expect(await versions.decide(retired.id, "ROLL_BACK", hash)).toContain("不能切换");
   store.move(retired, "APPROVED", { state_maps: true });
   store.move(retired, "OTHER_CURRENT");
   await s.crash();
@@ -279,7 +279,7 @@ play("a metric no page shows is refused", async (s) => {
 
 play("the example strategy buys and sells with two signatures", async (s) => {
   await s.open();
-  const fast = folder("call-buyer");
+  const fast = older("call-buyer");
   fast["manifest.json"] = JSON.stringify({ ...JSON.parse(fast["manifest.json"]!), every: 1 });
   await s.done(s.approve(await s.submit(fast)));
   let o = await s.order("waiting");
@@ -318,7 +318,7 @@ test("live trading takes no shortcuts", () => {
 
 play("an agent drives its strategy and only the owner signs", async (s) => {
   await s.trading();
-  await s.done(s.approve(await s.submit(folder("idea-desk"))));
+  await s.done(s.approve(await s.submit(older("idea-desk"))));
   const run = (): Json | undefined => s.front.find("strategy", "idea-desk");
   await s.until(() => run()?.state === "running");
   const tell = (message: Json, target = "idea-desk"): Promise<Json> =>
@@ -342,7 +342,7 @@ play("an agent drives its strategy and only the owner signs", async (s) => {
 
 play("a package with a syntax error cannot be approved and says where", async (s) => {
   await s.up();
-  const files = folder("vol-watch");
+  const files = older("vol-watch");
   files["strategy.ts"] = "const a = 1;\n\nfunction (\n";
   const bad = await s.submit(files);
   await s.until(() =>

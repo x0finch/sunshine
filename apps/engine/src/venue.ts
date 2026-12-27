@@ -1,4 +1,7 @@
 // The one door to a venue: it reads what may be read and sends what the phone signed.
+import { lookup } from "node:dns/promises";
+import { BlockList, isIPv6 } from "node:net";
+import { MOMENT, SECONDS_IN, type Manifest } from "@sunshine/shared/package";
 import {
   urlOf,
   VENUE_IDS,
@@ -18,12 +21,72 @@ export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response
 // OKX answers a client it does not know with 403.
 const AGENT = { "user-agent": "Mozilla/5.0 (compatible; sunshine)" };
 const SECONDS = 10;
+/** The most of an answer that is read: more would take the engine's memory. */
+export const MAX_ANSWER = 4 << 20;
 
+const plainPath = (path: string): boolean =>
+  /^\/[\w./-]*$/.test(path) && !path.includes("..") && !path.includes("//");
 const under = (path: string, places: readonly string[]): boolean =>
-  /^\/[\w./-]*$/.test(path) &&
-  !path.includes("..") &&
-  !path.includes("//") &&
-  places.some((p) => path === p || path.startsWith(`${p}/`));
+  plainPath(path) && places.some((p) => path === p || path.startsWith(`${p}/`));
+
+/** What no public site has for an address: the engine's own network and machine, and what leads back
+ * to them. */
+const INTERNAL = new BlockList();
+for (const [net, bits] of [
+  ...([
+    ["0.0.0.0", 8],
+    ["10.0.0.0", 8],
+    ["100.64.0.0", 10],
+    ["127.0.0.0", 8],
+  ] as const),
+  ...([
+    ["169.254.0.0", 16],
+    ["172.16.0.0", 12],
+    ["192.0.0.0", 24],
+    ["192.0.2.0", 24],
+  ] as const),
+  ...([
+    ["192.88.99.0", 24],
+    ["192.168.0.0", 16],
+    ["198.18.0.0", 15],
+  ] as const),
+  ...([
+    ["198.51.100.0", 24],
+    ["203.0.113.0", 24],
+    ["224.0.0.0", 3],
+  ] as const),
+] as const)
+  INTERNAL.addSubnet(net, bits, "ipv4");
+/** Only what is given out for the internet at large, less what carries an IPv4 address inside. */
+const GLOBAL = new BlockList();
+GLOBAL.addSubnet("2000::", 3, "ipv6");
+for (const [net, bits] of [
+  ["2001::", 23],
+  ["2001:db8::", 32],
+  ["2002::", 16],
+  ["3fff::", 20],
+] as const)
+  INTERNAL.addSubnet(net, bits, "ipv6");
+export const isPublic = (address: string): boolean =>
+  isIPv6(address)
+    ? GLOBAL.check(address, "ipv6") && !INTERNAL.check(address, "ipv6")
+    : !INTERNAL.check(address, "ipv4");
+
+/** Every address of a name, those to try first in front. */
+export type Resolve = (host: string) => Promise<string[]>;
+export const resolve: Resolve = async (host) =>
+  (await lookup(host, { all: true, order: "ipv4first" })).map((a) => a.address);
+
+async function textOf(r: Response, of: string): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for await (const part of (r.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += part.length;
+    if (size > MAX_ANSWER) throw new NoAnswer(`more than ${MAX_ANSWER >> 20} MB from ${of}`);
+    parts.push(part);
+  }
+  return Buffer.concat(parts).toString();
+}
 
 interface Asked {
   /** Whom it asks, as an error says it. */
@@ -46,34 +109,71 @@ async function exchange(
       signal: AbortSignal.any([stop, AbortSignal.timeout(SECONDS * 1000)]),
     });
     if (r.status >= 500) throw new NoAnswer(`${r.status} from ${of}`);
-    return await r.json();
+    return JSON.parse(await textOf(r, of)) as unknown;
   } catch (e) {
     if (e instanceof NoAnswer) throw e;
     throw new NoAnswer(`${nameOf(e)} from ${of}`);
   }
 }
 
-/** The venue `public`: it knows no site, has no key and trades nothing. It reads the addresses a
- * strategy's manifest lists, which the owner approved with that version. */
-export class PublicVenue {
+type Site = Manifest["permissions"]["web"][string];
+
+/** The rest of the internet: it knows no site and has no key. It reads the addresses a strategy's
+ * manifest lists, which the owner approved with that version. */
+export class Web {
   readonly #config: Config;
   readonly #http: Http;
+  readonly #now: () => Date;
   readonly #stop: AbortSignal;
+  readonly #resolve: Resolve;
 
-  constructor(config: Config, http: Http, stop: AbortSignal) {
+  constructor(config: Config, http: Http, now: () => Date, stop: AbortSignal, resolve: Resolve) {
     this.#config = config;
     this.#http = http;
+    this.#now = now;
     this.#stop = stop;
+    this.#resolve = resolve;
   }
 
-  async read(urls: readonly string[], url: string, query: Query["query"]): Promise<unknown> {
-    if (!urls.includes(url)) throw new Refused(`它的 manifest 没有写要读这个网址：${url}`);
-    const { host, origin } = new URL(url);
-    const words = new URLSearchParams(Object.entries(query).map(([k, v]) => [k, String(v)]));
-    const where = (this.#config.venueUrls[host] ?? origin) + url.slice(origin.length);
+  #filled(value: string | number): string {
+    const [whole, n, unit] = MOMENT.exec(String(value)) ?? [];
+    if (whole === undefined) return String(value);
+    const back = n === undefined ? 0 : Number(n) * SECONDS_IN[unit as keyof typeof SECONDS_IN];
+    return String(this.#now().getTime() - back * 1000);
+  }
+
+  /** `given` is what the strategy's code fills in, of what the manifest leaves to it. */
+  async read(name: string, site: Site | undefined, given: Query["query"]): Promise<unknown> {
+    if (site === undefined) throw new Refused(`它的 manifest 没有写要读这个网址：${name}`);
+    const { url, query, vary } = site;
+    for (const word of Object.keys(given))
+      if (vary !== null && !vary.includes(word))
+        throw new Refused(`manifest 的 ${name} 没有写 ${word} 可以由代码填`);
+    const { host, hostname, origin } = new URL(url);
+    const words = new URLSearchParams([
+      ...Object.entries(query).map(([k, v]) => [k, this.#filled(v)]),
+      ...Object.entries(given).map(([k, v]) => [k, String(v)]),
+    ]);
+    const rest = url.slice(origin.length) + (words.size ? `?${words.toString()}` : "");
+    const standIn = this.#config.venueUrls[host];
+    if (standIn !== undefined)
+      return exchange(this.#http, this.#stop, { of: host, url: standIn + rest });
+    let found: string[];
+    try {
+      found = await this.#resolve(hostname);
+    } catch (e) {
+      throw new NoAnswer(`${nameOf(e)} from ${host}`);
+    }
+    const address = found[0];
+    if (address === undefined || !found.every(isPublic))
+      throw new Refused(`${host} 指向内部地址，不能读`);
+    // Asked at the address that was looked at: by its name it could be found elsewhere a moment later.
+    // On a connection of its own, since two sites may share an address.
     return exchange(this.#http, this.#stop, {
       of: host,
-      url: words.size ? `${where}?${words.toString()}` : where,
+      url: `https://${isIPv6(address) ? `[${address}]` : address}${rest}`,
+      headers: { host },
+      how: { tls: { serverName: hostname }, keepalive: false },
     });
   }
 }
@@ -97,7 +197,7 @@ export class Venue {
 
   /** Whether a path is read with a key: its answer is about the owner's account. */
   isPrivate(path: string): boolean {
-    return under(path, this.trading.privatePaths);
+    return plainPath(path) && this.trading.privatePaths.includes(path);
   }
 
   /** A GET of what may be read; what is private with this read-only key. */

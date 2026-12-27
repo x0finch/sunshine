@@ -1,7 +1,15 @@
 import { Mark } from "@sunshine/kit/mark";
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
-import { PLATFORM_COMMANDS, trades, type StrategyManifest } from "@sunshine/shared/package";
+import {
+  buttonsOf,
+  manifestIn,
+  every,
+  paramsOf,
+  PLATFORM_COMMANDS,
+  trades,
+  type Manifest,
+} from "@sunshine/shared/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import type { Board, StrategyPage as Data } from "@sunshine/shared/views";
@@ -11,12 +19,13 @@ import {
   CirclePause,
   CirclePlay,
   GitBranch,
+  Hand,
   KeyRound,
   Power,
   ScrollText,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk } from "@/parts/confirm";
@@ -26,7 +35,9 @@ import { GrayRows } from "@/parts/opening";
 import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
+import { OwnPage } from "@/parts/own-page";
 import { StrategyUI } from "@/parts/strategy-ui";
+import type { Value } from "@/parts/value";
 import { ago, isStopped, STANDING, standing } from "@/words";
 
 /** What its charts show at first. */
@@ -52,28 +63,58 @@ function Strategy() {
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
-  const manifest = data?.manifest ?? null;
+  const source = data?.manifest ?? null;
+  const manifest = useMemo(() => (source ? manifestIn(source) : null), [source]);
   const command = useCallback(
-    (name: string) => {
-      const c = PLATFORM_COMMANDS[name] ?? manifest!.commands[name]!;
+    (name: string, given: Record<string, Value> = {}, page = false) => {
+      const of = PLATFORM_COMMANDS[name] ? {} : buttonsOf(manifest!)[name]!.input;
+      const c = PLATFORM_COMMANDS[name] ?? buttonsOf(manifest!)[name]!;
+      const wish = { kind: "command", target: id, name } as const;
       ask({
         // The one thing nobody would guess: what it holds stays open.
         title: `${manifest!.name}：${c.label}${name === "take_off" && trades(manifest!) ? "，持仓不会自动平掉" : ""}？`,
         button: "确定",
         danger: c.danger,
-        wish: { kind: "command", target: id, name, value: null },
+        wish: { ...wish, value: null },
+        ...(Object.keys(of).length > 0 && {
+          fill: {
+            of,
+            values: Object.fromEntries(
+              Object.entries(of).map(([k, p]) => [k, given[k] ?? p.default]),
+            ),
+            into: (value: Record<string, Value>) => ({ ...wish, value }),
+          },
+        }),
+        page,
         done: `${manifest!.name} 已执行“${c.label}”`,
       });
     },
     [ask, id, manifest],
   );
-  const change = (name: string, value: string | number) => {
-    const { label: title, unit } = manifest!.params[name]!;
+  const change = (name: string, value: Value) => {
+    const { label: title, unit } = paramsOf(manifest!)[name]!;
     ask({
       title,
       change: [`${data!.strategy!.params[name]}${unit}`, `${value}${unit}`],
       button: "签名确认",
       wish: { kind: "set_params", target: id, params: { [name]: value } },
+      done: `${manifest!.name} 参数已修改`,
+    });
+  };
+  const set = (values: Record<string, Value>) => {
+    const of = Object.entries(paramsOf(manifest!)).filter(([k]) => Object.hasOwn(values, k));
+    const wish = { kind: "set_params", target: id } as const;
+    ask({
+      title: `修改 ${manifest!.name} 的参数？`,
+      button: "签名确认",
+      wish: { ...wish, params: values },
+      fill: {
+        of: Object.fromEntries(of),
+        values,
+        was: Object.fromEntries(of.map(([k, p]) => [k, data!.strategy!.params[k] ?? p.default])),
+        into: (params) => ({ ...wish, params }),
+      },
+      page: true,
       done: `${manifest!.name} 参数已修改`,
     });
   };
@@ -96,10 +137,11 @@ function Strategy() {
   const paused = !!s && pausedNow(s, board);
   // Said only once a call or two were missed: while all is well it would always be "just now".
   const late =
-    !!s?.updated_at && dataUpdatedAt - Date.parse(s.updated_at) > (2 * manifest.every + 60) * 1000;
+    !!s?.updated_at && dataUpdatedAt - Date.parse(s.updated_at) > (2 * beat(manifest) + 60) * 1000;
   const to = (which?: "versions" | "logs" | "keys") =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
+  const readOnly = !owner || !s || s.state === "off";
   const orders = trades(manifest) && <Orders id={id} signed={board?.signed ?? []} />;
   return (
     <>
@@ -122,6 +164,13 @@ function Strategy() {
                 更换密钥
               </Item>
             )}
+            {/* What its own page may hide or leave out is always here. */}
+            {!readOnly &&
+              Object.entries(manifest.old ? {} : buttonsOf(manifest)).map(([name, b]) => (
+                <Item key={name} icon={Hand} danger={b.danger} onSelect={() => command(name)}>
+                  {b.label}
+                </Item>
+              ))}
             <Item icon={GitBranch} onSelect={() => to("versions")}>
               历史版本
             </Item>
@@ -147,7 +196,7 @@ function Strategy() {
         {s && (
           <Chips>
             <RunChip s={s} paused={paused} />
-            {s.state === "running" && <Chip>{s.own_label}</Chip>}
+            {s.state === "running" && saysOf(s).map((t) => <Chip key={t}>{t}</Chip>)}
             {s.state === "running" && s.health === "failing" && (
               <Chip warn>{label("strategy_health", s.health)}</Chip>
             )}
@@ -174,14 +223,26 @@ function Strategy() {
             </Warn>
           </div>
         )}
-        {s && data.page ? (
+        {s && !manifest.old ? (
+          <OwnPage
+            s={s}
+            manifest={manifest}
+            readOnly={readOnly}
+            covered={tab !== undefined}
+            press={(name, input) => command(name, input, true)}
+            set={set}
+            change={change}
+          >
+            {orders}
+          </OwnPage>
+        ) : s && data.page && manifest.old ? (
           <StrategyUI
             data={data}
             metrics={figures.data ?? {}}
-            manifest={manifest}
+            manifest={manifest.old}
             command={command}
             change={change}
-            readOnly={!owner || s.state === "off"}
+            readOnly={readOnly}
             days={days}
             setDays={setDays}
           >
@@ -203,6 +264,15 @@ function Strategy() {
   );
 }
 
+/** The seconds between two of its calls, whatever else calls it. */
+const beat = (m: Manifest): number =>
+  m.old?.every ??
+  Math.min(86_400, ...Object.values(m.actions).flatMap((a) => (a.every ? [every(a.every)] : [])));
+/** Where it stands, in its own word: a state of the older form, or what it puts on the overview. */
+const saysOf = (s: StrategyRecord): string[] =>
+  s.own_label
+    ? [s.own_label]
+    : s.overview.flatMap((o) => (typeof o.value === "string" && o.value ? [o.value] : []));
 const pausedNow = (s: StrategyRecord, board: Board | undefined) =>
   s.state === "running" && standing(s, isStopped(board)) === "paused";
 const RunChip = ({ s, paused }: { s: StrategyRecord; paused: boolean }) => (
@@ -218,7 +288,7 @@ const RunChip = ({ s, paused }: { s: StrategyRecord; paused: boolean }) => (
   </Chip>
 );
 
-function ChangeKeys(p: { s: StrategyRecord; manifest: StrategyManifest; onClose: () => void }) {
+function ChangeKeys(p: { s: StrategyRecord; manifest: Manifest; onClose: () => void }) {
   const { s, manifest } = p;
   const ask = useAsk();
   const [picked, setKeys] = useState<Keys>(s.keys);
@@ -273,7 +343,7 @@ function Orders({ id, signed }: { id: string; signed: string[] }) {
 
 const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: "text-warning" };
 function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
-  const params = data.manifest?.params ?? {};
+  const params = data.manifest ? paramsOf(manifestIn(data.manifest)) : {};
   const funds = data.strategy?.funds;
   return (
     <Sheet open onClose={onClose} title="历史版本">

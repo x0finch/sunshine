@@ -9,10 +9,11 @@ import {
 import { seal } from "@sunshine/shared/seal";
 import { isVenue, venueName, VENUES } from "@sunshine/venues/request";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
+import { alone } from "./alone";
 import { open as unlock, timed, touch, whyUnsigned, wipe } from "./vault";
 
 /** Uses a trade key for one signed question that trades nothing: the exchange stops one that is
@@ -30,6 +31,8 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
     setState(next.state);
     return true;
   };
+
+  useLayoutEffect(alone, []);
 
   const use = async () => {
     if (!me || !isVenue(of.venue) || !move("CONFIRM")) return;

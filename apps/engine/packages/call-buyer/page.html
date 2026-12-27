@@ -1,0 +1,124 @@
+<section id="payoff" hidden>
+  <h2>到期盈亏</h2>
+  <svg id="chart" viewBox="0 0 340 150" role="img" aria-label="到期盈亏图"></svg>
+  <label>
+    <span>到期价</span>
+    <input id="price" type="range" step="500" />
+    <output id="at"></output>
+  </label>
+  <p>到那时 <strong id="result"></strong></p>
+</section>
+
+<h2>持仓</h2>
+<p id="none" class="quiet">现在没有</p>
+<table id="held" hidden>
+  <tr>
+    <th>合约</th>
+    <th>张数</th>
+    <th>成本</th>
+    <th>现在值</th>
+  </tr>
+  <tr id="row"></tr>
+</table>
+
+<h2>行情</h2>
+<dl>
+  <div>
+    <dt>BTC 价格</dt>
+    <dd id="spot">—</dd>
+  </div>
+  <div>
+    <dt>平值波动率</dt>
+    <dd id="iv">—</dd>
+  </div>
+</dl>
+
+<div class="actions" id="actions" hidden>
+  <button id="half">平一半</button>
+  <button id="all" class="danger">全部平仓</button>
+</div>
+
+<style>
+  .loss {
+    fill: color-mix(in srgb, var(--loss) 22%, transparent);
+  }
+  .gain {
+    fill: color-mix(in srgb, var(--gain) 22%, transparent);
+  }
+  .line {
+    fill: none;
+    stroke: var(--foreground);
+    stroke-width: 2;
+  }
+  .zero {
+    stroke: var(--border);
+  }
+  .here {
+    stroke: var(--info);
+    stroke-dasharray: 4 3;
+  }
+</style>
+
+<script>
+  const at = (id) => document.getElementById(id);
+  const [W, H] = [340, 150];
+  let held = null;
+
+  function shape(position) {
+    const [, , day, strike] = position.instrument.split("-");
+    const coins = position.size * position.unit;
+    return { ...position, day, strike: Number(strike), coins };
+  }
+  /** What it makes at the end, in BTC: a call pays what it is above the strike, over the price. */
+  const made = (price) => (held.coins * Math.max(0, price - held.strike)) / price - held.cost;
+
+  function draw() {
+    const [from, to] = [Number(at("price").min), Number(at("price").max)];
+    const x = (p) => ((p - from) / (to - from)) * W;
+    const top = Math.max(made(to), Number(held.cost)) * 1.15;
+    const y = (v) => H / 2 - (v / top) * (H / 2);
+    const steps = Array.from({ length: 86 }, (_, i) => from + ((to - from) * i) / 85);
+    const area = (keep) =>
+      `M0,${y(0)}${steps.map((p) => `L${x(p)},${y(keep(made(p)))}`).join("")}L${W},${y(0)}Z`;
+    const price = Number(at("price").value);
+    at("chart").innerHTML = `
+      <path class="loss" d="${area((v) => Math.min(v, 0))}" />
+      <path class="gain" d="${area((v) => Math.max(v, 0))}" />
+      <line class="zero" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" />
+      <path class="line" d="M${steps.map((p) => `${x(p)},${y(made(p))}`).join("L")}" />
+      <line class="here" x1="${x(price)}" x2="${x(price)}" y1="0" y2="${H}" />`;
+    const v = made(price);
+    at("at").textContent = `$${price.toLocaleString("en-US")}`;
+    at("result").textContent = `${v < 0 ? "亏" : "赚"} ${Math.abs(v).toFixed(5)} BTC`;
+    at("result").style.color = v < 0 ? "var(--loss)" : "var(--gain)";
+  }
+
+  sunshine.onState((state) => {
+    const fresh = held === null;
+    held = state.held && shape(state.held);
+    for (const id of ["payoff", "held", "actions"]) at(id).hidden = held === null;
+    at("none").hidden = held !== null;
+    at("spot").textContent = state.spot
+      ? `$${Math.round(state.spot).toLocaleString("en-US")}`
+      : "—";
+    at("iv").textContent = state.iv === null ? "—" : `${state.iv}%`;
+    if (held === null) return;
+    if (fresh) {
+      at("price").min = Math.round((held.strike * 0.7) / 500) * 500;
+      at("price").max = Math.round((held.strike * 1.5) / 500) * 500;
+      at("price").value = state.spot;
+    }
+    const month = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
+    const cells = [
+      `${held.strike.toLocaleString("en-US")} 看涨 ${month}`,
+      ...[held.size, held.cost, state.worth ?? "没有买价"],
+    ];
+    at("row").replaceChildren(
+      ...cells.map((c) => Object.assign(document.createElement("td"), { textContent: c })),
+    );
+    draw();
+  });
+  at("price").addEventListener("input", draw);
+  at("half").addEventListener("click", () => sunshine.dispatch("close", { share: 50 }));
+  at("all").addEventListener("click", () => sunshine.dispatch("close", { share: 100 }));
+</script>

@@ -19,17 +19,22 @@ import type {
   VersionRecord,
 } from "@sunshine/shared/records";
 import type { Locked } from "@sunshine/shared/requests";
-import type { PageSpec, StrategyManifest } from "@sunshine/shared/package";
+import type { AnyManifest, PageSpec } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { messageOf, type Said } from "./messages.ts";
 import { sweep } from "./state.ts";
 
 const VERSION =
-  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, state, hash, author, base, note, created_at, blocked, dropped, result";
-type VersionRow = Omit<VersionRecord, "dropped"> & { dropped: string; type: string };
+  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, state, hash, author, base, note, created_at, blocked, dropped, result, display";
+type VersionRow = Omit<VersionRecord, "dropped" | "display"> & {
+  dropped: string;
+  display: number;
+  type: string;
+};
 const version = (r: VersionRow): VersionRecord & { type: string } => ({
   ...r,
   dropped: JSON.parse(r.dropped) as string[],
+  display: r.display === 1,
 });
 const data = <T>(rows: { data: string }[]): T[] => rows.map((r) => JSON.parse(r.data) as T);
 /** A day more than the longest span shown, for what the first of it changed. */
@@ -51,13 +56,19 @@ export const toDo = async (db: D1Database): Promise<number> =>
     )
     .first<number>("n"))!;
 
+/** What an engine from before the overview says of a strategy: the console is released before it. */
+const whole = (s: StrategyRecord): StrategyRecord => ({ ...s, overview: s.overview ?? [] });
+
 export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
   const [link, engine, strategies, orders, signed, versions, stop, known] = await db.batch([
     db.prepare("SELECT state, last_seen FROM engine_link"),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
-    db.prepare("SELECT data FROM records WHERE kind = 'strategy' ORDER BY id"),
+    // What each has is for its own page: together they would be megabytes every few seconds.
+    db.prepare(
+      "SELECT json_set(data, '$.report', json('{}')) data FROM records WHERE kind = 'strategy' ORDER BY id",
+    ),
     db.prepare(
       `SELECT data FROM records INDEXED BY records_state WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`,
     ),
@@ -74,7 +85,7 @@ export async function board(env: Env): Promise<Board> {
   return {
     link: link!.results[0] as Board["link"],
     engine: data<EngineRecord>(engine!.results as { data: string }[])[0] ?? null,
-    strategies: data(strategies!.results as { data: string }[]),
+    strategies: data<StrategyRecord>(strategies!.results as { data: string }[]).map(whole),
     orders: data(orders!.results as { data: string }[]),
     signed: (signed!.results as { target: string }[]).map((r) => r.target),
     versions: (versions!.results as VersionRow[]).map(version),
@@ -152,7 +163,7 @@ const parse = (files: string) => {
   const f = JSON.parse(files) as Record<string, string>;
   return {
     files: f,
-    manifest: JSON.parse(f["manifest.json"]!) as StrategyManifest,
+    manifest: JSON.parse(f["manifest.json"]!) as AnyManifest,
     page: f["ui.json"] ? (JSON.parse(f["ui.json"]) as PageSpec) : null,
   };
 };
@@ -200,12 +211,15 @@ export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   const shown = rows.find((v) => v.state === "current") ?? rows[0]!;
   const files = parse(
     (await db
-      .prepare("SELECT files FROM versions WHERE id = ?")
+      // Its page comes apart: this is asked for every three seconds.
+      .prepare(
+        `SELECT json_remove(files, '$."page.html"', '$."strategy.ts"') files FROM versions WHERE id = ?`,
+      )
       .bind(shown.id)
       .first<string>("files"))!,
   );
   return {
-    strategy: data<StrategyRecord>(s!.results as { data: string }[])[0] ?? null,
+    strategy: data<StrategyRecord>(s!.results as { data: string }[]).map(whole)[0] ?? null,
     manifest: files.manifest,
     page: files.page,
     versions: rows,
@@ -218,13 +232,25 @@ export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   };
 }
 
-/** A version beside the one now running: what a reviewer decides on is that difference. */
+/** The page a version brings, which never changes. Null for one of the older form. */
+export async function versionHtml(env: Env, id: string): Promise<{ html: string | null }> {
+  const v = await env.DB.prepare(`SELECT files ->> '$."page.html"' html FROM versions WHERE id = ?`)
+    .bind(id)
+    .first<{ html: string | null }>();
+  if (v === null) throw new Refusal(404, "没有这个版本");
+  return v;
+}
+
+/** A version beside the one now running: what a reviewer decides on is that difference. The pages
+ * come apart (`versionHtml`): two of half a megabyte would cost more CPU than a request has. */
 export async function versionPage(env: Env, id: string): Promise<VersionPage> {
   const v = await VERSION_ROW(env, "id = ?", id).first<VersionRow>();
   if (v === null) throw new Refusal(404, "没有这个版本");
   const files = async (which: string) =>
     JSON.parse(
-      (await env.DB.prepare("SELECT files FROM versions WHERE id = ?")
+      (await env.DB.prepare(
+        `SELECT json_remove(files, '$."page.html"') files FROM versions WHERE id = ?`,
+      )
         .bind(which)
         .first<string>("files"))!,
     ) as Record<string, string>;

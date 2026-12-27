@@ -1,133 +1,68 @@
-// Runs inside a package's process, with the package and nothing else of the platform.
-//
-// Lines of JSON on descriptors 3 and 4. What a strategy does during one call is handed over with the
-// call's answer, so the engine stores all of it or none. A strategy asks and waits without a
-// promise: one it forgot to await could propose an order nobody hears of.
-import { readSync, writeSync } from "node:fs";
-import Decimal from "decimal.js";
+// Runs inside a package's process, with the package and nothing else of the platform. The engine sends
+// an action and the state; what the reducer made of them, and all it did on the way, is handed over
+// with the answer, so the engine stores all of it or none.
+import { ask, figures, serve, type Json } from "./wire.ts";
 
-type Json = Record<string, any>;
-Decimal.set({ precision: 40, toExpNeg: -40, toExpPos: 40 });
+const object = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
+const words = (query: Json = {}): Json =>
+  Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)]));
 
-const chunk = Buffer.alloc(1 << 16);
-let rest = Buffer.alloc(0);
-function hear(): Json | null {
-  const parts = [rest];
-  for (let found = rest.indexOf(10); ;) {
-    if (found >= 0) {
-      const all = Buffer.concat(parts);
-      const end = all.length - parts.at(-1)!.length + found;
-      rest = all.subarray(end + 1);
-      return JSON.parse(all.toString("utf8", 0, end)) as Json;
+/** What `ctx` holds follows from what the owner approved. The engine checks every use of it again. */
+function contextOf(given: Json, did: unknown[][]): Json {
+  // As it is now: what the strategy changes afterwards is not what it said.
+  const does = (what: string, ...args: unknown[]): void =>
+    void did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
+  const access = given.access as string[];
+  const reads = {
+    get: (path: string, query?: Json): unknown => ask("okx", String(path), words(query)),
+  };
+  const trades = {
+    opens: given.opens,
+    propose(kind: string, order: Json, why: string, minutes = 30): string {
+      const id = String(ask("propose", kind, order, String(why), Number(minutes)));
+      did.push(["propose", id]);
+      return id;
+    },
+    withdraw: (id: string): void => does("withdraw", String(id)),
+    pauseOpens(reason: string): void {
+      trades.opens = false;
+      does("pause", String(reason));
+    },
+  };
+  const web = (given.web as string[]).map((name) => [
+    name,
+    { get: (query?: Json): unknown => ask("web", name, words(query)) },
+  ]);
+  return {
+    now: new Date(given.now),
+    ...(access.length && { okx: access.includes("trade") ? Object.assign(trades, reads) : reads }),
+    ...(web.length && { web: Object.fromEntries(web) }),
+    notify: (what: unknown, more: unknown = ""): void => does("notify", String(what), String(more)),
+    history: (field: string, since: Date): { at: Date; value: number }[] =>
+      (ask("history", String(field), since.toISOString()) as [string, number][]).map(
+        ([at, value]) => ({ at: new Date(at), value }),
+      ),
+    log: (text: unknown): void => does("log", String(text)),
+  };
+}
+
+await serve((code) => {
+  const { reducer, initial, migrate } = code;
+  if (typeof reducer !== "function") throw new Error("strategy.ts exports no function reducer");
+  if (!object(initial)) throw new Error("strategy.ts exports no object initial");
+  if (migrate !== undefined && typeof migrate !== "function")
+    throw new Error("migrate is no function");
+  const first = JSON.stringify(initial, figures);
+  return async ({ call, args, context }) => {
+    if (call === "begin") {
+      const [old] = args as [Json | null];
+      const made = old === null ? {} : migrate === undefined ? old : await migrate(old);
+      if (!object(made)) throw new Error("migrate gave back no object");
+      return { did: [], memory: { ...JSON.parse(first), ...made } };
     }
-    const n = readSync(3, chunk);
-    if (n === 0) return null;
-    parts.push(Buffer.from(chunk.subarray(0, n)));
-    found = parts.at(-1)!.indexOf(10);
-  }
-}
-/** JSON would write a figure that is none as null. */
-const figures = (_: string, v: unknown): unknown => {
-  if (typeof v === "number" && !Number.isFinite(v)) throw new TypeError(`${v} is not a figure`);
-  return v;
-};
-function say(message: Json): void {
-  const line = Buffer.from(`${JSON.stringify(message, figures)}\n`);
-  for (let sent = 0; sent < line.length;) sent += writeSync(4, line, sent);
-}
-
-/** The platform did not do what was asked; the text says why. */
-class Refused extends Error {}
-
-class Context {
-  readonly params: Json;
-  memory: Json;
-  state: string;
-  readonly now: Date;
-  readonly opens: boolean;
-  /** This strategy's orders that have not ended, by id. */
-  readonly orders: Json;
-  readonly #transitions: { from: string[]; on: string; to: string }[];
-  readonly #did: unknown[][] = [];
-
-  constructor(given: Json) {
-    this.params = given.params;
-    this.memory = given.memory;
-    this.state = given.state;
-    this.now = new Date(given.now);
-    this.opens = given.opens;
-    this.orders = given.orders;
-    this.#transitions = given.transitions;
-  }
-
-  static did(ctx: Context): unknown[][] {
-    return ctx.#did;
-  }
-  #ask(what: string, ...args: unknown[]): any {
-    say({ ask: what, args });
-    const answer = hear();
-    if (answer === null) process.exit(0);
-    if ("refused" in answer) throw new Refused(answer.refused);
-    return answer.value;
-  }
-  #do(what: string, ...args: unknown[]): void {
-    // As it is now: what the strategy changes afterwards is not what it said.
-    this.#did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
-  }
-
-  read(path: string, query: Json = {}): any {
-    const q = Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)]));
-    return this.#ask("read", path, q);
-  }
-  move(event: string): boolean {
-    const t = this.#transitions.find((x) => x.on === event && x.from.includes(this.state));
-    if (t === undefined) return false;
-    this.state = t.to;
-    this.#do("move", event);
-    return true;
-  }
-  report(values: Json): void {
-    this.#do("report", values);
-  }
-  metric(name: string, value: unknown): void {
-    this.#do("metric", name, Number(value));
-  }
-  notify(what: unknown, more: unknown = ""): void {
-    this.#do("notify", String(what), String(more));
-  }
-  log(text: unknown): void {
-    this.#do("log", String(text));
-  }
-  propose(kind: string, order: Json, why: string, minutes = 30): string {
-    const id = String(this.#ask("propose", kind, order, String(why), Number(minutes)));
-    this.#did.push(["propose", id]);
-    this.orders[id] = { state: "waiting", kind, order };
-    return id;
-  }
-  withdraw(id: string): void {
-    this.#do("withdraw", String(id));
-  }
-}
-
-const trace = (e: unknown): string =>
-  (e instanceof Error ? (e.stack ?? String(e)) : String(e)).split("\n").slice(0, 10).join("\n");
-
-let target: Json;
-try {
-  const loaded = (await import(`${process.cwd()}/strategy.ts`)) as Json;
-  target = new loaded.Strategy() as Json;
-  say({ ready: true });
-} catch (e) {
-  say({ error: trace(e) });
-  process.exit(1);
-}
-for (let call = hear(); call !== null; call = hear()) {
-  try {
-    const ctx = new Context(call.context);
-    if (typeof target[call.call] === "function") await target[call.call](ctx, ...call.args);
-    say({ value: null, did: Context.did(ctx), memory: ctx.memory });
-  } catch (e) {
-    say({ error: trace(e), said: e instanceof Refused ? e.message : null });
-  }
-}
-process.exit(0);
+    const did: unknown[][] = [];
+    const { state } = context;
+    await reducer(state, args[0], contextOf(context, did));
+    return { did, memory: state };
+  };
+});

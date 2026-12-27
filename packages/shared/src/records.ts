@@ -1,6 +1,6 @@
 // What the engine reports and the frontend stores and shows as it came.
 import type { OrderRequest } from "@sunshine/venues/request";
-import type { StrategyManifest } from "./package.ts";
+import type { AnyManifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
 /** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
@@ -44,11 +44,15 @@ export interface StrategyRecord {
   trades: boolean;
   state: string;
   opens: string;
+  /** What it calls the state it is in, by its name and as the owner reads it; only the older form says. */
   own: string;
   own_label: string;
   version: string;
   params: Record<string, string | number>;
+  /** What it shows: the state of a reducer, or what one of the older form reported. */
   report: Record<string, unknown>;
+  /** What it puts on the overview, in its own words. */
+  overview: { label: string; value: string | number | boolean | null; unit: string }[];
   keys: Keys;
   /** What it says it has, under the metric and in the coin its page names; null when it names none. */
   funds: { metric: string; coin: string; now: number | null } | null;
@@ -72,6 +76,8 @@ export interface VersionRecord {
   created_at: string;
   /** Why the engine would refuse to switch to it now; empty when it would not. */
   blocked: string;
+  /** Nothing but its page differs from the version that is current, byte by byte. */
+  display: boolean;
   /** Parameters that fall back to the default because the present value is out of range. */
   dropped: string[];
   /** How much its funds changed while this version ran, in its coin; null before it said any. */
@@ -79,7 +85,7 @@ export interface VersionRecord {
 }
 export interface VersionFiles {
   files: Record<string, string>;
-  manifest: StrategyManifest;
+  manifest: AnyManifest;
 }
 export interface KeyRecord {
   id: string;
@@ -165,7 +171,7 @@ export type Upload =
   | {
       rev: number;
       kind: "version";
-      data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
+      data: Pick<VersionRecord, "id" | "state" | "blocked" | "display" | "dropped" | "result">;
     }
   | { rev: number; kind: "notice"; data: Notice }
   | { rev: number; kind: "key"; data: KeyRecord }
@@ -183,7 +189,10 @@ export interface SyncBody {
 export interface SyncAnswer {
   now: string;
   requests: { request: unknown; assertion: unknown; sealed: unknown }[];
-  packages: (Omit<VersionRecord, "name" | "state" | "blocked" | "dropped" | "result"> & {
+  packages: (Omit<
+    VersionRecord,
+    "name" | "state" | "blocked" | "display" | "dropped" | "result"
+  > & {
     seq: number;
     files: Record<string, string>;
   })[];

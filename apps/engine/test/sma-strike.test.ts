@@ -2,7 +2,7 @@
 // decides on are compared with those of the program it comes from in the pull request.
 import { expect } from "bun:test";
 import { inDays } from "./okx.ts";
-import { folder, play, type Stage } from "./stage.ts";
+import { older, play, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const ID = "sma-strike";
@@ -19,7 +19,7 @@ async function begin(s: Stage, clock: string, sold: number): Promise<void> {
   const now = new Date();
   s.shift = (Date.parse(`${now.toISOString().slice(0, 10)}T${clock}Z`) - now.getTime()) / 1000;
   await s.open();
-  const files = folder(ID);
+  const files = older(ID);
   files["manifest.json"] = files["manifest.json"]!.replace('"every": 60', '"every": 1');
   await s.done(s.approve(await s.submit(files)));
 }

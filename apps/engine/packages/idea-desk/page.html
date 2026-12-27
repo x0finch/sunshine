@@ -1,0 +1,46 @@
+<h2>Agent 说过的</h2>
+<p id="silent" class="quiet">还没有说过什么</p>
+<ul id="ideas"></ul>
+
+<h2>持仓</h2>
+<p id="none" class="quiet">现在没有</p>
+<table id="held"></table>
+
+<dl>
+  <div>
+    <dt>今天提了</dt>
+    <dd id="today">0 张</dd>
+  </div>
+</dl>
+
+<style>
+  li small {
+    display: block;
+    color: var(--muted-foreground);
+  }
+</style>
+
+<script>
+  const at = (id) => document.getElementById(id);
+  const make = (tag, ...inside) => {
+    const made = document.createElement(tag);
+    made.append(...inside);
+    return made;
+  };
+  sunshine.onState((state) => {
+    at("silent").hidden = state.ideas.length > 0;
+    at("ideas").replaceChildren(
+      ...state.ideas.map((i) => make("li", i.why, make("small", i.result))),
+    );
+    const held = Object.entries(state.held);
+    at("none").hidden = held.length > 0;
+    at("held").hidden = held.length === 0;
+    at("held").replaceChildren(
+      make("tr", ...["合约", "张数", "成本", "现在值"].map((t) => make("th", t))),
+      ...held.map(([name, h]) =>
+        make("tr", ...[name, h.size, h.cost, h.worth ?? "没有买价"].map((t) => make("td", t))),
+      ),
+    );
+    at("today").textContent = `${state.count.orders} 张`;
+  });
+</script>

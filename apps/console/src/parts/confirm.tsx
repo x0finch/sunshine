@@ -22,7 +22,9 @@ import {
   GlassDialogFooter,
   GlassDialogTitle,
 } from "@/glass/glass-dialog";
+import { inRange, type Param } from "@sunshine/shared/package";
 import { Button } from "./controls";
+import { Filled, type Value } from "./value";
 import { useSheet, Why } from "./sheet";
 
 export interface Ask {
@@ -32,6 +34,18 @@ export interface Ask {
   button: string;
   danger?: boolean;
   wish: Wish;
+  /** What is chosen in the question itself: the values there are what is signed. */
+  fill?: {
+    of: Record<string, Param>;
+    values: Record<string, Value>;
+    /** What each is now, where it changes something. */
+    was?: Record<string, Value>;
+    into: (values: Record<string, Value>) => Wish;
+  };
+  /** A strategy's own page asks for it. It may ask for one at a time, and not again at once. */
+  page?: boolean;
+  /** Set here: what was typed into one question is not in the next. */
+  nth?: number;
   /** Said once the engine has done it. */
   done: string;
   then?: (r: RequestState) => void;
@@ -53,6 +67,9 @@ export const LIFT: Ask = {
   wish: { kind: "lift", target: "engine" },
   done: "引擎已解除紧急停止",
 };
+/** How long a strategy's page is not listened to after a question was closed: one that asks on and on
+ * would leave no way to the page's menu. */
+const REST_MS = 3000;
 const LOST = ["引擎没有回复", "先别再点，等它恢复后看一下结果"] as const;
 const toEngine = (kind: Wish["kind"]) => !ANSWERED_HERE.has(kind);
 const Context = createContext<(ask: Ask) => void>(() => {});
@@ -63,6 +80,9 @@ export function Confirms({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<Ask | null>(null);
   const [state, setState] = useState(() => initial("confirm_dialog"));
   const [why, setWhy] = useState("");
+  const [values, setValues] = useState<Record<string, Value>>({});
+  const closed = useRef(0);
+  const shown = useRef(false);
   const now = useRef(state);
   /** Which question is open: an answer to one that was left does not move the next. */
   const nth = useRef(0);
@@ -78,13 +98,19 @@ export function Confirms({ children }: { children: ReactNode }) {
     return true;
   }, []);
   const open = useCallback((a: Ask) => {
+    if (a.page && (shown.current || Date.now() - closed.current < REST_MS)) return;
+    setValues(a.fill?.values ?? {});
     nth.current++;
     now.current = initial("confirm_dialog");
     setState(now.current);
     setWhy("");
     // A question of its own each time, also when the same is asked again.
-    setAsk({ ...a });
+    setAsk({ ...a, nth: nth.current });
   }, []);
+  useEffect(() => {
+    if (shown.current && !ask) closed.current = Date.now();
+    shown.current = ask !== null;
+  }, [ask]);
   const close = () => (move("CANCEL") || move("LEAVE")) && setAsk(null);
 
   const go = async (a: Ask) => {
@@ -94,7 +120,7 @@ export function Confirms({ children }: { children: ReactNode }) {
     setWhy("");
     let signed: Awaited<ReturnType<typeof sign>>;
     try {
-      signed = await sign(a.wish, me);
+      signed = await sign(a.fill ? a.fill.into(values) : a.wish, me);
     } catch {
       move("SIGN_FAILED");
       setWhy("没有通过通行密钥验证，什么都没改");
@@ -141,6 +167,7 @@ export function Confirms({ children }: { children: ReactNode }) {
   const [said, say] = useState<Ask | null>(null);
   if (ask && said !== ask) say(ask);
   const it = ask ?? said;
+  const fits = Object.entries(it?.fill?.of ?? {}).every(([k, p]) => inRange(p, values[k]));
   const passkey = it !== null && needsPasskey(it.wish.kind);
   const sheet = useSheet({
     asked: ask !== null,
@@ -164,6 +191,20 @@ export function Confirms({ children }: { children: ReactNode }) {
           )}
           {it && (
             <>
+              {it.fill && (
+                <div key={it.nth} className="-mx-1 pb-1">
+                  {Object.entries(it.fill.of).map(([name, p]) => (
+                    <Filled
+                      key={name}
+                      p={p}
+                      was={it.fill!.was?.[name]}
+                      value={values[name] ?? ""}
+                      set={(v) => setValues((all) => ({ ...all, [name]: v }))}
+                      disabled={state !== "asking"}
+                    />
+                  ))}
+                </div>
+              )}
               {why && <Why>{why}</Why>}
               {offline && toEngine(it.wish.kind) && state !== "undelivered" && (
                 <p role="status" className="px-4 pb-1 text-center text-sm text-warning">
@@ -193,7 +234,7 @@ export function Confirms({ children }: { children: ReactNode }) {
                       size="lg"
                       className="flex-1"
                       {...(passkey && { icon: <Fingerprint />, iconPosition: "start" })}
-                      disabled={state !== "asking"}
+                      disabled={state !== "asking" || !fits}
                       onClick={() => void go(it)}
                     >
                       {state === "asking"
