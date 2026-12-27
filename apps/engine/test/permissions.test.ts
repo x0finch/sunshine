@@ -137,3 +137,22 @@ test("which addresses are the internet's", () => {
   ])
     expect([a, isPublic(a)]).toEqual([a, false]);
 });
+
+play("one strategy reads the account and an outside address, and proposes on both", async (s) => {
+  await s.open();
+  const permissions = {
+    ...okx("market", "account", "trade"),
+    ...web({ query: { instId: "BTC-USD" } }),
+  };
+  const on = `{ look(state, action, ctx) {
+    const held = ctx.okx.get("/api/v5/account/positions").length;
+    const outside = ctx.web.site.get().data.length;
+    if (held === 0 && outside === 1) ctx.okx.propose("open", order("buy", "1"), "两边都看过", 10);
+  } }`;
+  await s.put(doer({ permissions, on }));
+  expect(await s.press("look")).toMatchObject({ ok: true, text: "已提出 #1001，还要你签名" });
+  const order = await s.order("waiting");
+  expect(order.why).toBe("两边都看过");
+  expect(await s.sign(order)).toMatchObject({ ok: true });
+  await s.order("filled");
+});
