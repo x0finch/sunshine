@@ -13,7 +13,7 @@ import { methodsOf } from "@sunshine/shared/capabilities";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";
-import { asked, direct, type Capabilities } from "./capabilities.ts";
+import { asked, runDirect, type Capabilities } from "./capabilities.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
@@ -525,7 +525,7 @@ export class Runs {
           const { method, input } = asked(permissions, given[0], given[1]);
           if (!method.needsApproval) {
             this.#counted(id);
-            return await direct(this.#capabilities, permissions, method, input, () =>
+            return await runDirect(this.#capabilities, permissions, method, input, () =>
               this.#keys.readKey(keys.read),
             );
           }

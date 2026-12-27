@@ -14,7 +14,7 @@ import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
 import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
-import { Client, resolve, Web, type Http, type Resolve } from "./client.ts";
+import { Exchange, resolve, Web, type Http, type Resolve } from "./client.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -53,7 +53,7 @@ export class Engine {
     this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
     this.capabilities = capabilitiesFor(
-      (id, trading) => new Client(id, trading, config, http, now, signal),
+      (id, trading) => new Exchange(id, trading, config, http, now, signal),
       new Web(config, http, now, signal, find),
     );
     const { store, capabilities } = this;

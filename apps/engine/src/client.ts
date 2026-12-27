@@ -5,13 +5,19 @@ import type { Site } from "@sunshine/shared/capabilities";
 import { MOMENT, SECONDS_IN } from "@sunshine/shared/fields";
 import {
   urlOf,
+  type Intent,
+  type KeyInfo,
+  type OrderRequest,
+  type OrderStatus,
+  type OrderSummary,
   type Query,
   type Signed,
   type SignedOrderRequest,
   type SignedQuery,
+  type SubmitResult,
   type ExchangeKey,
 } from "@sunshine/exchanges/request";
-import type { Trading } from "@sunshine/exchanges/trading";
+import { plain, type Trading } from "@sunshine/exchanges/trading";
 import type { Config } from "./config.ts";
 import { iso, nameOf, NoAnswer, Refused } from "./util.ts";
 
@@ -174,10 +180,23 @@ export class Web {
   }
 }
 
-/** To one exchange. */
-export class Client {
+export interface Built {
+  request: OrderRequest;
+  /** What it comes to, which the request does not say. */
+  estimate: [label: string, words: string][];
+  /** What the position becomes. */
+  position: string;
+}
+/** One exchange's client: all that is ever asked of it or sent to it. orders.ts and keys.ts decide
+ * which comes next. */
+export class Exchange {
   readonly id: string;
-  readonly trading: Trading;
+  readonly name: string;
+  /** Seconds a signature stays valid. */
+  readonly signatureSeconds: number;
+  /** Days without use after which it stops a trade key that is bound to no IP. */
+  readonly idleDays: number;
+  readonly #trading: Trading;
   readonly #config: Config;
   readonly #http: Http;
   readonly #now: () => Date;
@@ -192,7 +211,10 @@ export class Client {
     stop: AbortSignal,
   ) {
     this.id = id;
-    this.trading = trading;
+    this.name = trading.name;
+    this.signatureSeconds = trading.signatureSeconds;
+    this.idleDays = trading.idleDays;
+    this.#trading = trading;
     this.#config = config;
     this.#http = http;
     this.#now = now;
@@ -201,42 +223,105 @@ export class Client {
 
   /** Whether a path is read with a key: its answer is about the owner's account. */
   isPrivate(path: string): boolean {
-    return plainPath(path) && this.trading.privatePaths.includes(path);
+    return plainPath(path) && this.#trading.privatePaths.includes(path);
+  }
+  async read(query: Query, key: ExchangeKey | null): Promise<unknown[]> {
+    return this.#trading.parseRead(await this.#fetch(query, key));
+  }
+
+  // An order.
+
+  /** Raises Refused when it cannot be done exactly as it is meant. */
+  async build(intent: Intent, id: string, key: ExchangeKey | null): Promise<Built> {
+    const data: Record<string, unknown> = {};
+    for (const [name, query] of Object.entries(this.#trading.buildPreTradeQueries(intent)))
+      data[name] = await this.#fetch(query, key);
+    const request = this.#trading.buildOrderRequest(intent, id, data);
+    const estimate = this.#trading.estimateOrder(request, data);
+    const position = intent.kind === "close" ? await this.closes(request, key) : "开仓";
+    return { request, estimate, position };
+  }
+  /** What the position becomes. Raises when the order would do more than close it. */
+  async closes(request: OrderRequest, key: ExchangeKey | null): Promise<string> {
+    const change = this.#trading.calculatePositionChange(request);
+    const answer = await this.#fetch(this.#trading.buildPositionQuery(request), key);
+    const held = this.#trading.parsePosition(request, answer);
+    if (held === null) throw new Refused("读不到现在的持仓");
+    if (
+      held.isZero() ||
+      change.isZero() ||
+      held.gt(0) === change.gt(0) ||
+      change.abs().gt(held.abs())
+    )
+      throw new Refused(`平仓数量超过了现在的持仓（${plain(held)}）`);
+    return `${plain(held)} → ${plain(held.plus(change))}`;
+  }
+  /** What the request says; null when any of it is not understood. */
+  describe(request: OrderRequest): OrderSummary | null {
+    return this.#trading.summarizeOrder(request);
+  }
+  /** The id of the key that signed; null unless it is exactly this request. */
+  signer(request: OrderRequest, signed: unknown, at: string): string | null {
+    return this.#trading.readSigner(request, signed, at);
+  }
+  /** Sends what the phone signed, once. Raises NoAnswer when it may have arrived. */
+  async submit({ method, url, headers, body }: SignedOrderRequest): Promise<SubmitResult> {
+    // A connection of its own: on a used one that the exchange just closed, a client may send again
+    // by itself.
+    const how = { method, body, keepalive: false };
+    const typed = { "content-type": "application/json", ...headers };
+    return this.#trading.parseSubmitResult(await this.#ask({ url, headers: typed }, how));
+  }
+  async lookup(request: OrderRequest, key: ExchangeKey | null): Promise<OrderStatus> {
+    const query = this.#trading.buildOrderStatusQuery(request);
+    return this.#trading.parseOrderStatus(await this.#fetch(query, key));
+  }
+
+  // A key.
+
+  /** The id of a key as it was typed; null when it is not of the right form. */
+  keyId(key: unknown): string | null {
+    const names = (of: string[]): string => of.sort().join();
+    const given = names(Object.keys((key ?? {}) as ExchangeKey));
+    const wanted = names(this.#trading.keyFields.map((f) => f.name));
+    return given === wanted ? (key as ExchangeKey).key! : null;
+  }
+  /** Whose it is and what it may do. */
+  async keyInfo(key: ExchangeKey): Promise<KeyInfo> {
+    const query = this.#trading.buildKeyInfoQuery();
+    return this.#trading.parseKeyInfo(await this.#fetch(query, key));
+  }
+  /** The id of the key that signed that question on the phone; null unless it is exactly that one. */
+  keyInfoSigner(signed: unknown, at: string): string | null {
+    return this.#trading.readSigner(this.#trading.buildKeyInfoQuery(), signed, at);
+  }
+  /** The same asked with what the phone signed. */
+  async signedKeyInfo({ url, headers }: SignedQuery): Promise<KeyInfo> {
+    return this.#trading.parseKeyInfo(await this.#ask({ url, headers }));
   }
 
   /** A GET of what may be read; what is private with this read-only key. */
-  async fetchQuery(query: Query, key: ExchangeKey | null): Promise<unknown> {
+  async #fetch(query: Query, key: ExchangeKey | null): Promise<unknown> {
     const { path } = query;
-    const { hosts, publicPaths } = this.trading;
+    const { hosts, publicPaths } = this.#trading;
     const own = this.isPrivate(path);
     if (!own && !under(path, publicPaths)) throw new Refused(`reading ${path} is not allowed`);
     if (!own) return this.#ask({ url: urlOf(hosts, query), headers: {} });
     if (key === null) throw new Refused(`no read-only key to read ${path} with`);
-    return this.fetchSigned(await this.trading.signQuery(query, key, iso(this.#now())));
-  }
-
-  fetchSigned({ url, headers }: SignedQuery): Promise<unknown> {
+    const { url, headers } = await this.#trading.signQuery(query, key, iso(this.#now()));
     return this.#ask({ url, headers });
-  }
-
-  /** Sends what the phone signed, once. Raises NoAnswer when it may have arrived. */
-  submitOrder({ method, url, headers, body }: SignedOrderRequest): Promise<unknown> {
-    // A connection of its own: on a used one that the exchange just closed, a client may send again
-    // by itself.
-    const how = { method, body, keepalive: false };
-    return this.#ask({ url, headers: { "content-type": "application/json", ...headers } }, how);
   }
 
   /** Nothing goes anywhere but to the exchange's own hosts; a rehearsal has a stand-in for them. */
   #where(url: string): string {
     const { origin } = new URL(url);
-    if (!Object.values(this.trading.hosts).includes(origin))
+    if (!Object.values(this.#trading.hosts).includes(origin))
       throw new Refused(`${origin} is not ${this.id}`);
     return (this.#config.standIns[this.id] ?? origin) + url.slice(origin.length);
   }
 
   async #ask({ url, headers }: Signed, how: BunFetchRequestInit = {}): Promise<unknown> {
-    const demo = this.#config.demo ? this.trading.demoHeaders : {};
+    const demo = this.#config.demo ? this.#trading.demoHeaders : {};
     return ask(this.#http, this.#stop, {
       ...{ of: this.id, url: this.#where(url), how },
       headers: { ...headers, ...demo },

@@ -9,7 +9,8 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import type { Capabilities, Keyed } from "./capabilities.ts";
+import { exchangeOf, type Capabilities } from "./capabilities.ts";
+import type { Exchange } from "./client.ts";
 import type { Notices } from "./notify.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
@@ -90,8 +91,8 @@ export class Keys {
     return why;
   }
 
-  #keyed(k: Key): Keyed | null {
-    return this.#capabilities.get(k.data.capability)?.keyed ?? null;
+  #client(k: Key): Exchange | null {
+    return exchangeOf(this.#capabilities, k.data.capability);
   }
 
   /** Whose key it is, or that the exchange refuses it for good. Anything else is no answer. */
@@ -111,28 +112,28 @@ export class Keys {
   /** Why it may not come in, or what the exchange says of it. */
   async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<Checked> {
     const { role } = k.data;
-    const keyed = this.#keyed(k);
-    if (keyed === null) return ["引擎不认识这个交易所", {}];
+    const client = this.#client(k);
+    if (client === null) return ["引擎不认识这个交易所", {}];
     let opened: unknown;
     try {
       opened = await this.#seal.open(sealed!, await this.#binding(k));
     } catch {
       return ["密钥的内容打不开，请重新添加", {}];
     }
-    const id = role === "read" ? keyed.idOf(opened) : keyed.signer(opened, r.signed_at);
+    const id = role === "read" ? client.keyId(opened) : client.keyInfoSigner(opened, r.signed_at);
     if (id === null) return [`${role === "read" ? "密钥" : "签名"}的格式不对，请重新添加`, {}];
     const said = this.#who(
       role === "read"
-        ? await keyed.about(opened as ExchangeKey)
-        : await keyed.answer(opened as SignedQuery),
+        ? await client.keyInfo(opened as ExchangeKey)
+        : await client.signedKeyInfo(opened as SignedQuery),
     );
     if (said.kind === "refused") return [said.reason, {}];
     const may = new Set(said.can);
     if (role === "read" && !(may.size === 1 && may.has("read")))
       return ["这把密钥有别的权限，请换一把只有读取权限的", {}];
     if (role === "trade") {
-      if (may.has("withdraw")) return [`这把密钥可以提币，请在 ${keyed.name} 去掉提币权限`, {}];
-      if (!may.has("trade")) return [`这把密钥没有交易权限，请在 ${keyed.name} 打开`, {}];
+      if (may.has("withdraw")) return [`这把密钥可以提币，请在 ${client.name} 去掉提币权限`, {}];
+      if (!may.has("trade")) return [`这把密钥没有交易权限，请在 ${client.name} 打开`, {}];
     }
     const mark = fingerprint(id);
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
@@ -301,8 +302,8 @@ export class Keys {
   /** Passes on the one question the phone signed with a trade key, which counts as a use. */
   async use(r: UseKey, sealed: Sealed | null): Promise<string> {
     const k = this.#store.get("exchange_key", r.target);
-    const keyed = k && this.#keyed(k);
-    if (!k || !keyed || k.state !== "usable" || k.data.role !== "trade")
+    const client = k && this.#client(k);
+    if (!k || !client || k.state !== "usable" || k.data.role !== "trade")
       return "这把交易密钥不能用了";
     let opened: unknown;
     try {
@@ -310,11 +311,11 @@ export class Keys {
     } catch {
       return "签名的内容打不开，请再试一次";
     }
-    const signer = keyed.signer(opened, r.signed_at);
+    const signer = client.keyInfoSigner(opened, r.signed_at);
     if (signer === null || !this.signs(k.id, signer)) return "签名用的不是这把密钥";
     let said: Said;
     try {
-      said = this.#who(await keyed.answer(opened as SignedQuery));
+      said = this.#who(await client.signedKeyInfo(opened as SignedQuery));
     } catch (e) {
       log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
       return "交易所没有回应，请再试一次";
@@ -332,7 +333,7 @@ export class Keys {
     const store = this.#store;
     for (const use of store.all("key_use", "recent")) {
       const k = store.the("exchange_key", use.id);
-      const most = this.#keyed(k)?.idleDays;
+      const most = this.#client(k)?.idleDays;
       if (k.state !== "usable" || most === undefined) continue;
       const days = Math.floor((store.now().getTime() - Date.parse(use.data.used_at)) / DAY);
       if (days < most - DAYS_LEFT) continue;
@@ -372,9 +373,9 @@ export class Keys {
       let said: Said;
       try {
         const key = await this.readKey(k.id);
-        const keyed = this.#keyed(k);
-        if (key === null || keyed === null) continue;
-        said = this.#who(await keyed.about(key));
+        const client = this.#client(k);
+        if (key === null || client === null) continue;
+        said = this.#who(await client.keyInfo(key));
       } catch (e) {
         log.warn(`key ${k.id}: ${nameOf(e)}`);
         continue;

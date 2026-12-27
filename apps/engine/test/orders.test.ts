@@ -5,7 +5,8 @@ import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/reques
 import { okx } from "@sunshine/exchanges/trading";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Config } from "../src/config.ts";
-import { Client } from "../src/client.ts";
+import type { Approved } from "../src/capabilities.ts";
+import { Exchange } from "../src/client.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
@@ -94,9 +95,9 @@ for (const arrived of [true, false])
     await s.trading();
     const o = await s.buy();
     const reached = Promise.withResolvers<void>();
-    const okx = s.engine.capabilities.get("okx")!.approved!;
-    const real = okx.send.bind(okx);
-    okx.send = async (...args) => {
+    const propose = s.engine.capabilities.get("okx")!.methods.propose as Approved;
+    const real = propose.execute.bind(propose);
+    propose.execute = async (...args) => {
       if (arrived) await real(...args);
       reached.resolve();
       return new Promise(() => {});
@@ -248,13 +249,13 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
-  const exchange = new Client("okx", okx, config, http, () => at, stop);
+  const exchange = new Exchange("okx", okx, config, http, () => at, stop);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
   const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());
-  await exchange.submitOrder(signed);
+  await exchange.submit(signed);
   const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
-  await expect(exchange.submitOrder(elsewhere)).rejects.toThrow("is not okx");
+  await expect(exchange.submit(elsewhere)).rejects.toThrow("is not okx");
   expect(seen).toHaveLength(1);
   const headers = seen[0]![1].headers as Record<string, string>;
   expect(seen[0]![0]).toBe("https://www.okx.com/api/v5/trade/order");

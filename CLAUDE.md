@@ -146,8 +146,9 @@ are submitted and approved like any other.
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - What a strategy may be permitted is a capability, and all have the same fields. `capabilities.ts` in
   `packages/shared` says what its manifest may ask for, how the owner reads that and which methods it gives,
-  each with whether it needs his approval; `capabilities.ts` in the engine does them, and an exchange's client
-  is behind it. No other code of the engine names a capability or knows that an exchange is there. The page
+  each with whether it needs his approval; `capabilities.ts` in the engine gives each its `execute`, and
+  names the client that does it. No other code of the engine names a capability or an exchange: it has
+  the client's steps before and after a signature by the capability's name. The page
   that signs finds who reads and signs a request in `SIGNERS`, by the capability's name.
 - An exchange's folder in `packages/exchanges` alone knows how that exchange writes things, and the
   engine's `client.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or

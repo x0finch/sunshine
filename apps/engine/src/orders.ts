@@ -19,7 +19,8 @@ import {
   type ExchangeKey,
 } from "@sunshine/exchanges/request";
 import { Decimal } from "@sunshine/exchanges/trading";
-import type { Approved, Capabilities, Written } from "./capabilities.ts";
+import { exchangeOf, runSigned, type Capabilities } from "./capabilities.ts";
+import type { Built, Exchange } from "./client.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
@@ -88,15 +89,15 @@ export class Orders {
     this.#capabilities = capabilities;
   }
 
-  /** What it was proposed with. */
-  #by(o: Stored): Approved {
-    const approved = this.#capabilities.get(o.data.shown.capability)?.approved;
-    if (!approved) throw new Error(`nothing here sends an order of ${o.data.shown.capability}`);
-    return approved;
+  #client(o: Stored): Exchange {
+    const { capability } = o.data.shown;
+    const client = exchangeOf(this.#capabilities, capability);
+    if (client === null) throw new Error(`nothing here sends an order of ${capability}`);
+    return client;
   }
   #summary(o: Stored): OrderSummary | null {
     const { capability, request } = o.data.shown;
-    return this.#capabilities.get(capability)?.approved?.summary(request) ?? null;
+    return exchangeOf(this.#capabilities, capability)?.describe(request) ?? null;
   }
 
   /** The key it was proposed with, or another of that account once that one is gone. */
@@ -135,8 +136,8 @@ export class Orders {
   ): Promise<OrderData> {
     const store = this.#store;
     const { manifest, keys: chosen, version } = store.the("strategy_run", strategy).data;
-    const approved = this.#capabilities.get(capability)?.approved;
-    if (!approved) throw new Refused("这个策略没有下单权限");
+    const client = exchangeOf(this.#capabilities, capability);
+    if (client === null) throw new Refused("这个策略没有下单权限");
     if (kind !== "open" && kind !== "close") throw new Refused('kind is "open" or "close"');
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused("上一张单还没有结束，一次只能有一张");
@@ -147,9 +148,9 @@ export class Orders {
     const reader = await this.#keys.readKey(chosen.read);
     const trade = chosen.trade!;
     const at_exchange = `sun${randomBytes(10).toString("hex")}`;
-    let written: Written;
+    let built: Built;
     try {
-      written = await approved.write(kind, order, at_exchange, reader);
+      built = await client.build({ kind, order }, at_exchange, reader);
     } catch (e) {
       if (e instanceof Refused) throw e;
       if (e instanceof NoAnswer) throw new Refused(`交易所没有回应：${messageOf(e)}`);
@@ -157,14 +158,14 @@ export class Orders {
       throw new Refused("交易所的回答看不懂，没有提单");
     }
     // The phone would refuse to sign what it cannot read.
-    const { request, estimate, position } = written;
-    if (approved.summary(request) === null) throw new Refused("这张单写不成能看懂的请求");
+    const { request, estimate, position } = built;
+    if (client.describe(request) === null) throw new Refused("这张单写不成能看懂的请求");
     const now = store.now();
     const keep = Math.min(Math.max(minutes || 0, 2), LONGEST_MINUTES);
     const id = String(store.next("order"));
     const shown: ShownOrder = {
       id,
-      capability: capability,
+      capability,
       key: trade,
       account: this.#keys.accountName(trade),
       strategy: manifest.name,
@@ -281,7 +282,7 @@ export class Orders {
     if (o.data.signed_by === request.id) return "";
     if (!UNSIGNED.includes(o.state)) return `这张单现在是“${label("order", o.state)}”，不能签名`;
     if (request.hash !== o.data.hash) return "签名的内容和引擎的建议单不一样，没有发送";
-    const approved = this.#by(o);
+    const client = this.#client(o);
     const { request: proposed } = o.data.shown;
     let signed: SignedOrderRequest;
     try {
@@ -290,13 +291,13 @@ export class Orders {
     } catch {
       return "签名的内容打不开，没有发送";
     }
-    const signer = approved.signer(proposed, signed, request.signed_at);
+    const signer = client.signer(proposed, signed, request.signed_at);
     if (signer === null) return "签名的格式不对，没有发送";
     if (!this.#keys.signs(o.data.shown.key, signer))
       return "签名用的不是这个策略的交易密钥，没有发送";
     if (o.data.kind === "close")
       try {
-        await approved.closes(proposed, await this.#reader(o));
+        await client.closes(proposed, await this.#reader(o));
       } catch (e) {
         log.warn(`order ${o.id}: ${messageOf(e)}`);
         return "现在的持仓和这张平仓单对不上，没有发送";
@@ -304,7 +305,7 @@ export class Orders {
     // Reading the position took a while; it is judged as it is now, and nothing below waits.
     o = store.the("order", o.id);
     const signedAt = new Date(request.signed_at);
-    const why = this.#refusal(o, signedAt, approved.seconds);
+    const why = this.#refusal(o, signedAt, client.signatureSeconds);
     if (why) {
       this.#move(o, "SIGNED", { acceptable: false }, { note: why });
       return why;
@@ -315,7 +316,7 @@ export class Orders {
       { acceptable: true },
       {
         ...{ note: "", signed_by: request.id },
-        window_ends: iso(plus(signedAt, approved.seconds)),
+        window_ends: iso(plus(signedAt, client.signatureSeconds)),
       },
     );
     if (!effects.includes("send_request")) return "这张单已经不能签名";
@@ -340,7 +341,7 @@ export class Orders {
   async #send(o: Stored, signed: SignedOrderRequest): Promise<void> {
     let result: SubmitResult = { kind: "unknown", reason: "" };
     try {
-      result = await this.#by(o).send(signed);
+      result = await runSigned(this.#capabilities, o.data.shown.capability, signed);
     } catch (e) {
       // Whatever failed here, the request may have arrived.
       const what = e instanceof NoAnswer ? messageOf(e) : nameOf(e);
@@ -379,7 +380,7 @@ export class Orders {
     const closed = this.#store.now().getTime() > ends;
     let status: OrderStatus = { kind: "unknown" };
     try {
-      status = await this.#by(o).lookup(o.data.shown.request, await this.#reader(o));
+      status = await this.#client(o).lookup(o.data.shown.request, await this.#reader(o));
     } catch (e) {
       log.warn(`order ${o.id}: looking it up failed: ${nameOf(e)}`);
     }

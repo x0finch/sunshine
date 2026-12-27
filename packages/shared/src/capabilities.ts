@@ -64,6 +64,15 @@ const Exchange = z.strictObject({
 });
 export type Exchange = z.infer<typeof Exchange>;
 
+/** What the engine's capabilities.ts puts an `execute` to. */
+export const EXCHANGE = {
+  scope: Exchange,
+  methods: {
+    get: { input: z.tuple([z.string(), Query]), needsApproval: false },
+    propose: { input: Proposal, needsApproval: true },
+  },
+} as const;
+
 /** Every exchange is one, the same way. */
 function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
   const { name, publicPaths, privatePaths } = SIGNERS[id];
@@ -75,16 +84,15 @@ function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
   const type = id[0]!.toUpperCase() + id.slice(1);
   return {
     keyed: true,
-    scope: Exchange,
+    scope: EXCHANGE.scope,
     describe: ({ access, why }) => access.map((a) => ({ says: says[a], more: [], why })),
     methods: ({ access }) => [
       {
-        ...{ path: ["get"], needsApproval: false, fills: [] },
-        input: z.tuple([z.string(), Query]),
+        ...{ path: ["get"], ...EXCHANGE.methods.get, fills: [] },
         reveals: access.includes("account"),
       },
       ...(access.includes("trade")
-        ? [{ path: ["propose"], input: Proposal, needsApproval: true, reveals: true, fills: [] }]
+        ? [{ path: ["propose"], ...EXCHANGE.methods.propose, reveals: true, fills: [] }]
         : []),
     ],
     types: ({ access }) => `${type}Reads${access.includes("trade") ? ` & ${type}Trades` : ""}`,
@@ -118,9 +126,14 @@ const Site = z.strictObject({
 export type Site = z.infer<typeof Site>;
 export type Sites = Record<string, Site>;
 
+export const WEB = {
+  scope: few(20, z.record(field, Site)),
+  methods: { get: { input: z.tuple([Query]), needsApproval: false } },
+} as const;
+
 const web: Capability<Sites> = {
   keyed: false,
-  scope: few(20, z.record(field, Site)),
+  scope: WEB.scope,
   describe: (sites) =>
     Object.values(sites).map((s) => ({
       says: `读 ${s.url}`,
@@ -132,8 +145,7 @@ const web: Capability<Sites> = {
     })),
   methods: (sites) =>
     Object.entries(sites).map(([name, { vary }]) => ({
-      ...{ path: [name, "get"], needsApproval: false, reveals: false },
-      input: z.tuple([Query]),
+      ...{ path: [name, "get"], ...WEB.methods.get, reveals: false },
       fills: vary,
     })),
   types: (sites) =>

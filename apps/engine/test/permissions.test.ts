@@ -7,7 +7,7 @@ import {
   type Permissions,
 } from "@sunshine/shared/capabilities";
 import { capabilitiesFor } from "../src/capabilities.ts";
-import { isPublic, MAX_ANSWER, type Client, type Web } from "../src/client.ts";
+import { isPublic, MAX_ANSWER, type Exchange as Client, type Web } from "../src/client.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
 
@@ -51,14 +51,16 @@ test("whatever a manifest may be granted, the engine does", () => {
   const access: Exchange["access"] = ["market", "account", "trade"];
   const all: Required<Permissions> = { okx: { access, why: "试" }, web: { site } };
   const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
+  for (const of of engine.values()) expect(Object.keys(of)).toEqual(["scope", "client", "methods"]);
   expect([...engine.keys()]).toEqual(Object.keys(CAPABILITIES));
   const methods = methodsOf(all);
   expect(methods.map((m) => m.path.join("."))).toEqual(["okx.get", "okx.propose", "web.site.get"]);
   for (const { path, needsApproval } of methods) {
-    const { direct, approved } = engine.get(path[0]!)!;
-    expect([path, needsApproval ? approved !== null : path.at(-1)! in direct]).toEqual([
+    const method = engine.get(path[0]!)!.methods[path.at(-1)!]!;
+    expect([path, method.needsApproval, typeof method.execute]).toEqual([
       path,
-      true,
+      needsApproval,
+      "function",
     ]);
   }
 });
