@@ -41,6 +41,7 @@ export function typesOf(m: Manifest): string {
   );
   const permitted = granted(m.permissions, (of, scope, id) => [`${id}: ${of.types(scope)};`]);
   const actions = [
+    "start: {};",
     ...Object.entries(m.actions).map(([name, a]) =>
       a.from ? `${name}: Told;` : `${name}: ${fields(a.input)};`,
     ),

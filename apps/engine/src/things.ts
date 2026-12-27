@@ -9,8 +9,9 @@ export type Role = "trade" | "read";
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
   id: string;
-  state: string;
   kind: "open" | "close";
+  /** The state it ended in. */
+  result: string;
   order: Order;
   fill: string;
 }
@@ -24,13 +25,18 @@ export interface OrderData {
   order: Order;
   why: string;
   shown: ShownOrder;
+  title: string;
+  lines: string[];
+  signature_seconds: number;
   hash: string;
   created_at: string;
   note: string;
   fill: string;
   window_ends: string | null;
-  /** Its id at the exchange. */
-  at_exchange: string;
+  /** When it was signed last. */
+  since: string | null;
+  /** Whether the owner was told that it takes long. */
+  reminded: boolean;
   signed_by?: string;
 }
 

@@ -323,6 +323,7 @@ play("a strategy that fails every time is said once", async (s) => {
 
 play("a fault of the engine's own restarts the strategy and is said", async (s) => {
   await s.trading();
+  await s.until(() => s.trader.report.starts === 1);
   const { runs } = s.engine;
   const real = runs.store.bind(runs);
   runs.store = () => {

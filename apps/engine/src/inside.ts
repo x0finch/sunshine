@@ -11,29 +11,24 @@ function contextOf(given: Json, did: unknown[][]): Json {
   const does = (what: string, ...args: unknown[]): void =>
     void did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
   const permitted: Json = {};
-  for (const { path, needsApproval } of given.methods as {
-    path: string[];
-    needsApproval: boolean;
-  }[]) {
+  for (const path of given.methods as string[][]) {
     let at = permitted;
     for (const name of path.slice(0, -1)) {
       if (!Object.hasOwn(at, name)) at[name] = {};
       at = at[name];
     }
-    at[path.at(-1)!] = (...args: unknown[]): unknown => {
-      const answer = ask("use", path, args);
-      if (needsApproval) did.push(["propose", answer]);
-      return answer;
-    };
-    if (needsApproval)
-      Object.assign(at, {
-        opens: given.opens,
-        withdraw: (id: string): void => does("withdraw", String(id)),
-        pauseOpens(reason: string): void {
-          at.opens = false;
-          does("pause", String(reason));
-        },
-      });
+    at[path.at(-1)!] = (...args: unknown[]): unknown => ask("use", path, args);
+  }
+  if (given.trades !== null) {
+    const at = permitted[given.trades];
+    Object.assign(at, {
+      opens: given.opens,
+      withdraw: (id: string): void => does("withdraw", String(id)),
+      pauseOpens(reason: string): void {
+        at.opens = false;
+        does("pause", String(reason));
+      },
+    });
   }
   return {
     now: new Date(given.now),

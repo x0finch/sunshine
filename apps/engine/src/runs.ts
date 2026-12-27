@@ -3,6 +3,7 @@ import {
   buttonsOf,
   heard,
   inRange,
+  keyedBy,
   kindOf,
   type Manifest,
   paramsOf,
@@ -13,14 +14,14 @@ import { methodsOf } from "@sunshine/shared/capabilities";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";
-import { asked, runDirect, type Capabilities } from "./capabilities.ts";
+import { use, type Capabilities, type Tools } from "./capabilities.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
-import type { Orders } from "./orders.ts";
+import { NO_KEY, type Orders } from "./orders.ts";
 import type { Store } from "./store.ts";
-import type { Action, EndedOrder, OrderData, Thing, Todo } from "./things.ts";
+import type { Action, Thing, Todo } from "./things.ts";
 import {
   Bell,
   Failed,
@@ -55,8 +56,14 @@ export const MOST_READS = 300;
 const MOST_POINTS = 10_000;
 /** Longest it sleeps in one go: the clock may be set meanwhile. */
 const LONGEST_SLEEP = 30;
+const START = "start";
 const ENDED = "order_ended";
+/** What is sent again until the strategy took it: its orders hang on it. */
+const INSISTS = [START, ENDED];
 const FAULTY = "它的代码出错了，日志里有详情";
+
+/** What a move does that brings its process up. */
+const STARTS = ["start_process", "replace_process", "start_backoff"];
 
 type Run = Thing<"strategy_run">;
 interface Live {
@@ -202,13 +209,38 @@ export class Runs {
 
   restarted(): void {
     for (const run of this.#store.all("strategy_run"))
-      if (!writtenIn(run.data.manifest).readable) this.#unreadable(run);
-      // Still a draft: the version became current just before the engine went down.
-      else
-        this.#act(
-          run.id,
-          this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
-        );
+      if (!writtenIn(run.data.manifest).readable) {
+        this.#unreadable(run);
+        this.#followFor(run.id);
+      } else {
+        // Still a draft: the version became current just before the engine went down.
+        const event = run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED";
+        const effects = this.#move(run.id, event);
+        this.#act(run.id, effects);
+        if (!effects.some((e) => STARTS.includes(e))) this.#followFor(run.id);
+      }
+  }
+
+  /** One that does not run cannot follow its orders again itself, and one of them may be at the
+   * exchange. */
+  #followFor(id: string): void {
+    for (const o of this.#orders.live(id)) {
+      const order = this.#orders.call(id);
+      const scope = null;
+      const tools = { scope, path: [], order, ...this.#tools(id) };
+      void this.#capabilities.get(o.data.shown.capability)?.methods.follow?.execute([o.id], tools);
+      order.follow();
+    }
+  }
+  #tools(id: string): Omit<Tools, "order"> {
+    return {
+      openKey: async () => {
+        const key = await this.#keys.readKey(this.#the(id).data.keys.read);
+        if (key === null) throw new Refused(NO_KEY);
+        return key;
+      },
+      tell: (action) => this.#tell(id, action),
+    };
   }
 
   /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it
@@ -294,6 +326,14 @@ export class Runs {
     this.#act(id, this.#move(id, "BACKOFF_ENDED"));
   }
 
+  /** The first it is sent in every process, whatever waits. */
+  #greet(id: string): void {
+    const run = this.#the(id);
+    const rest = run.data.todo.filter(([action]) => action.type !== START);
+    run.data.todo = [[{ type: START }, 0], ...rest];
+    this.#store.save(run);
+  }
+
   /** One process from its start to its end. */
   async #life(id: string, live: Live): Promise<void> {
     const signal = live.end.signal;
@@ -311,6 +351,7 @@ export class Runs {
       live.box = await unless(signal, starting);
       this.#move(id, "HEARTBEAT");
       this.#wind(id, m);
+      this.#greet(id);
       const seconds = (): number => performance.now() / 1000;
       const began = seconds();
       for (;;) {
@@ -425,18 +466,14 @@ export class Runs {
     const now = iso(this.#store.now());
     return {
       ...{ now, opens, state: { ...d.memory, ...d.params } },
-      ...{
-        methods: methodsOf(m.permissions).map((x) => ({
-          path: x.path,
-          needsApproval: x.needsApproval,
-        })),
-      },
+      methods: methodsOf(m.permissions).map((x) => x.path),
+      trades: trades(m) ? keyedBy(m) : null,
     };
   }
 
   /** Counts a try before it is made: what brings the process down is not tried for ever. A command
-   * is run once at most, what comes at a time of day up to three times. How an order ended is told
-   * until it was taken in, ever more seldom. */
+   * is run once at most, what comes at a time of day up to three times. That it started and how an
+   * order ended is told until it was taken in, ever more seldom. */
   #tryFirst(id: string, next: Todo): boolean {
     const run = this.#the(id);
     const { todo } = run.data;
@@ -446,7 +483,7 @@ export class Runs {
       1,
     ) as [Todo];
     todo.unshift(first);
-    if (first[0].type === ENDED) {
+    if (INSISTS.includes(first[0].type)) {
       const rest = Math.min(300, 2 ** first[1]);
       first[2] ??= null;
       first[3] = iso(plus(this.#store.now(), rest));
@@ -460,7 +497,7 @@ export class Runs {
     return true;
   }
 
-  /** It raised. How an order ended stays and is told again. */
+  /** It raised. What it is to take in stays and is told again. */
   #failFirst(id: string, why: string): void {
     if (this.#the(id).data.todo[0]![3] === undefined) this.#dropFirst(id, why);
   }
@@ -512,34 +549,17 @@ export class Runs {
   /** `first`: this is the first thing of the strategy's list, crossed off with the answer. */
   async #call(id: string, live: Live, action: Action, first = false): Promise<void> {
     const run = this.#the(id);
-    const { keys } = run.data;
-    const manifest = run.data.manifest;
-    const { permissions } = manifest;
+    const { manifest } = run.data;
     // The owner may change one while it works: it is held to what it was given.
     const given = { ...run.data.params };
-    let prepared: OrderData | null = null;
+    const order = this.#orders.call(id);
+    const tools = { ...this.#tools(id), order };
 
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
       try {
         if (what === "use") {
-          const { method, input } = asked(permissions, given[0], given[1]);
-          if (!method.needsApproval) {
-            this.#counted(id);
-            return await runDirect(this.#capabilities, permissions, method, input, () =>
-              this.#keys.readKey(keys.read),
-            );
-          }
-          if (prepared !== null) throw new Refused("one live order at a time");
-          const [kind, order, why, minutes] = input;
-          prepared = await this.#orders.prepare(
-            id,
-            method.path[0]!,
-            kind,
-            order,
-            String(why),
-            Number(minutes),
-          );
-          return prepared.id;
+          this.#counted(id);
+          return await use(this.#capabilities, manifest.permissions, given[0], given[1], tools);
         }
         if (what === "history") {
           const [field, since] = given;
@@ -563,7 +583,8 @@ export class Runs {
       }),
     );
     try {
-      this.store(id, said, prepared, first, given);
+      this.store(id, said, order, first, given);
+      order.follow();
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       this.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
@@ -585,7 +606,7 @@ export class Runs {
   store(
     id: string,
     said: Said,
-    prepared: OrderData | null,
+    order: ReturnType<Orders["call"]>,
     first: boolean,
     given: Run["data"]["params"],
   ): void {
@@ -603,10 +624,11 @@ export class Runs {
       d.memory = memory;
       d.worked_at = iso(store.now());
       if (first) {
-        const made = prepared?.id;
+        const made = order.made();
         this.#ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
       }
-      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, prepared, withdrawn);
+      order.store();
+      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, withdrawn);
       this.#keep(run, m);
       store.save(run);
       const health = store.get("strategy_health", id);
@@ -662,7 +684,7 @@ export class Runs {
   }
 
   /** One thing a strategy did. */
-  #do(run: Run, did: unknown[], prepared: OrderData | null, withdrawn: Withdrawn[]): void {
+  #do(run: Run, did: unknown[], withdrawn: Withdrawn[]): void {
     const d = run.data;
     const [what, a, b] = did;
     if (what === "notify" && typeof a === "string") {
@@ -675,8 +697,6 @@ export class Runs {
         open: { label: "看策略", path: `/strategies/${run.id}` },
       });
     } else if (what === "log" && typeof a === "string") this.write(run.id, "info", a);
-    else if (what === "propose" && prepared !== null && a === prepared.id)
-      this.#orders.commit(prepared);
     else if (what === "pause" && typeof a === "string") this.#pauses(run, a, withdrawn);
     else if (what === "withdraw" && typeof a === "string")
       withdrawn.push({ id: a, why: "策略收回了它" });
@@ -704,11 +724,14 @@ export class Runs {
 
   // What comes from outside.
 
-  orderEnded(id: string, order: EndedOrder): void {
+  /** What a capability has for a strategy. How an order ended it may say twice, once as it ended and
+   * once more when the strategy starts anew and asks. */
+  #tell(id: string, action: Action): void {
     const run = this.#get(id);
     if (run === null || !this.#versions.readable(run.data.version)) return;
-    const { state: result, ...rest } = order;
-    this.#give(id, { type: ENDED, order: { ...rest, result } });
+    const same = JSON.stringify(action);
+    if (run.data.todo.some(([waits]) => JSON.stringify(waits) === same)) return;
+    this.#give(id, action);
   }
 
   /** A command the owner signed: whether it was done, and what there is to say of it. */

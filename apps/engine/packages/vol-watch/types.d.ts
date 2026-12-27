@@ -9,6 +9,7 @@ declare module "sunshine" {
     okx: OkxReads;
   }
   interface Actions {
+    start: {};
     look: {};
     set: { changed: (keyof Owned)[] };
   }

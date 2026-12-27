@@ -11,6 +11,7 @@ declare module "sunshine" {
     okx: OkxReads & OkxTrades;
   }
   interface Actions {
+    start: {};
     idea: Told;
     value: {};
     set: { changed: (keyof Owned)[] };

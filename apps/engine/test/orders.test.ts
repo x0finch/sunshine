@@ -5,7 +5,6 @@ import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/reques
 import { okx } from "@sunshine/exchanges/trading";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Config } from "../src/config.ts";
-import type { Approved } from "../src/capabilities.ts";
 import { Exchange } from "../src/client.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
@@ -92,16 +91,14 @@ for (const [mode, end] of [
 
 for (const arrived of [true, false])
   play(`a crash after recording looks up and never sends again: ${arrived}`, async (s) => {
-    await s.trading();
-    const o = await s.buy();
     const reached = Promise.withResolvers<void>();
-    const propose = s.engine.capabilities.get("okx")!.methods.propose as Approved;
-    const real = propose.execute.bind(propose);
-    propose.execute = async (...args) => {
-      if (arrived) await real(...args);
+    s.onOrder(async (go) => {
+      if (arrived) await go();
       reached.resolve();
       return new Promise(() => {});
-    };
+    });
+    await s.trading();
+    const o = await s.buy();
     const [request, assertion, sealed] = await s.signature(o);
     s.front.requests.push({ request, assertion, sealed });
     await reached.promise;

@@ -6,7 +6,7 @@ import {
   type Exchange,
   type Permissions,
 } from "@sunshine/shared/capabilities";
-import { capabilitiesFor } from "../src/capabilities.ts";
+import { capabilitiesFor, exchangesFor } from "../src/capabilities.ts";
 import { isPublic, MAX_ANSWER, type Exchange as Client, type Web } from "../src/client.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
@@ -50,18 +50,22 @@ test("whatever a manifest may be granted, the engine does", () => {
   const site = { url: SITE, query: {}, vary: [], why: "试" };
   const access: Exchange["access"] = ["market", "account", "trade"];
   const all: Required<Permissions> = { okx: { access, why: "试" }, web: { site } };
-  const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
-  for (const of of engine.values()) expect(Object.keys(of)).toEqual(["scope", "client", "methods"]);
+  const engine = capabilitiesFor(
+    exchangesFor(() => ({}) as Client),
+    {} as Web,
+  );
+  for (const of of engine.values()) expect(Object.keys(of)).toEqual(["scope", "methods"]);
   expect([...engine.keys()]).toEqual(Object.keys(CAPABILITIES));
   const methods = methodsOf(all);
-  expect(methods.map((m) => m.path.join("."))).toEqual(["okx.get", "okx.propose", "web.site.get"]);
-  for (const { path, needsApproval } of methods) {
+  expect(methods.map((m) => m.path.join("."))).toEqual([
+    "okx.get",
+    "okx.propose",
+    "okx.follow",
+    "web.site.get",
+  ]);
+  for (const { path } of methods) {
     const method = engine.get(path[0]!)!.methods[path.at(-1)!]!;
-    expect([path, method.needsApproval, typeof method.execute]).toEqual([
-      path,
-      needsApproval,
-      "function",
-    ]);
+    expect([path, ...Object.keys(method)]).toEqual([path, "input", "execute"]);
   }
 });
 
@@ -72,6 +76,7 @@ play("code that goes around ctx is refused what its manifest does not say", asyn
   const market = okx("market");
   const order = ["use", ["okx", "propose"], ["open", {}, "试", 10]];
   expect(await looked(s, market, at(...order))).toContain("它的 manifest 没有写要用");
+  expect(await looked(s, market, at("use", ["okx", "follow"], ["1001"]))).toContain("没有写要用");
   for (const path of [["web", "site", "get"], ["okx", "constructor"], ["okx"], "okx.get", null])
     expect(await looked(s, market, at("use", path, []))).toContain("它的 manifest 没有写要用");
   const account = at("use", ["okx", "get"], ["/api/v5/account/positions", null]);

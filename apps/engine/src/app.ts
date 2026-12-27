@@ -13,7 +13,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
+import { capabilitiesFor, exchangesFor, type Capabilities } from "./capabilities.ts";
 import { Exchange, resolve, Web, type Http, type Resolve } from "./client.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -52,15 +52,15 @@ export class Engine {
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
-    this.capabilities = capabilitiesFor(
+    const exchanges = exchangesFor(
       (id, trading) => new Exchange(id, trading, config, http, now, signal),
-      new Web(config, http, now, signal, find),
     );
+    this.capabilities = capabilitiesFor(exchanges, new Web(config, http, now, signal, find));
     const { store, capabilities } = this;
     this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, capabilities);
+    this.keys = new Keys(store, this.#seal, this.notices, exchanges);
     this.versions = new Versions(store, config, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, capabilities);
+    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys);
     this.runs = new Runs(
       store,
       config,
@@ -94,7 +94,6 @@ export class Engine {
     };
     this.keys.used = (id, going) => this.#keyUsed(id, going);
     this.keys.changed = (id) => this.runs.keyChanged(id);
-    this.orders.ended = (id, order) => this.runs.orderEnded(id, order);
     this.orders.changed = () => this.report();
   }
 
@@ -177,7 +176,6 @@ export class Engine {
     if (this.store.get("emergency_stop", "engine") === null)
       this.store.create("emergency_stop", "engine", {});
     this.report();
-    this.orders.restarted();
     this.keys.restarted();
     this.versions.restarted();
     this.runs.restarted();
@@ -229,6 +227,7 @@ export class Engine {
     await this.begin();
     void this.#tasks.run("sync", () => this.#keepSyncing());
     this.#every(1, "expire", () => this.orders.expire());
+    this.#every(1, "late", () => this.orders.remind());
     this.#every(300, "remind", () => this.keys.remind());
     this.#every(300, "recheck", () => this.keys.recheck());
     this.#every(60, "beat", () => this.beat());

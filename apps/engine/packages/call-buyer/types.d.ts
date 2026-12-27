@@ -12,6 +12,7 @@ declare module "sunshine" {
     okx: OkxReads & OkxTrades;
   }
   interface Actions {
+    start: {};
     look: {};
     close: { share: number };
     set: { changed: (keyof Owned)[] };

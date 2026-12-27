@@ -17,16 +17,16 @@ export interface Method {
   path: string[];
   /** What it is called with, one after the other. */
   input: z.ZodType<unknown[]>;
-  /** Nothing of it leaves before the owner has signed exactly that. */
-  needsApproval: boolean;
-  /** What it gives says what the owner has. */
-  reveals: boolean;
   /** What the strategy's own code fills in and a stranger reads. */
   fills: string[];
 }
 export interface Capability<Scope> {
   /** Whether it opens with the owner's keys. */
   keyed: boolean;
+  /** Whether it reads what the owner has. */
+  reads(scope: Scope): boolean;
+  /** Whether it asks the owner to sign orders. */
+  trades(scope: Scope): boolean;
   /** What manifest.json says of it. */
   scope: z.ZodType<Scope>;
   /** That in the owner's words. */
@@ -68,8 +68,9 @@ export type Exchange = z.infer<typeof Exchange>;
 export const EXCHANGE = {
   scope: Exchange,
   methods: {
-    get: { input: z.tuple([z.string(), Query]), needsApproval: false },
-    propose: { input: Proposal, needsApproval: true },
+    get: { input: z.tuple([z.string(), Query]) },
+    propose: { input: Proposal },
+    follow: { input: z.tuple([z.unknown().transform(String)]) },
   },
 } as const;
 
@@ -86,15 +87,12 @@ function exchange(id: keyof typeof SIGNERS): Capability<Exchange> {
     keyed: true,
     scope: EXCHANGE.scope,
     describe: ({ access, why }) => access.map((a) => ({ says: says[a], more: [], why })),
-    methods: ({ access }) => [
-      {
-        ...{ path: ["get"], ...EXCHANGE.methods.get, fills: [] },
-        reveals: access.includes("account"),
-      },
-      ...(access.includes("trade")
-        ? [{ path: ["propose"], ...EXCHANGE.methods.propose, reveals: true, fills: [] }]
-        : []),
-    ],
+    reads: ({ access }) => access.includes("account"),
+    trades: ({ access }) => access.includes("trade"),
+    methods: ({ access }) =>
+      (access.includes("trade") ? (["get", "propose", "follow"] as const) : (["get"] as const)).map(
+        (name) => ({ path: [name], ...EXCHANGE.methods[name], fills: [] }),
+      ),
     types: ({ access }) => `${type}Reads${access.includes("trade") ? ` & ${type}Trades` : ""}`,
     typeNames: [`${type}Reads`, `${type}Trades`],
     guide: `permissions.${id} {access, why}: access is a list of
@@ -128,11 +126,13 @@ export type Sites = Record<string, Site>;
 
 export const WEB = {
   scope: few(20, z.record(field, Site)),
-  methods: { get: { input: z.tuple([Query]), needsApproval: false } },
+  methods: { get: { input: z.tuple([Query]) } },
 } as const;
 
 const web: Capability<Sites> = {
   keyed: false,
+  reads: () => false,
+  trades: () => false,
   scope: WEB.scope,
   describe: (sites) =>
     Object.values(sites).map((s) => ({
@@ -145,8 +145,7 @@ const web: Capability<Sites> = {
     })),
   methods: (sites) =>
     Object.entries(sites).map(([name, { vary }]) => ({
-      ...{ path: [name, "get"], ...WEB.methods.get, reveals: false },
-      fills: vary,
+      ...{ path: [name, "get"], ...WEB.methods.get, fills: vary },
     })),
   types: (sites) =>
     `{ ${Object.entries(sites)

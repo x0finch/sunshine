@@ -39,8 +39,8 @@ actions {name: {...}}: what the engine sends the reducer
   label                  a button. The owner confirms it with a passkey. danger: true paints it red; input holds
                          what it takes, {name: {label, unit, default, and options or min, max, step}}
   from: "agent"          you send it with tell_strategy; it has from (your name) and message
-Two come without an entry: order_ended {order}, with "trade", and set {changed}, after the owner
-changed parameters.
+Three come without an entry: start, first of all whenever your code starts, after a restart of the
+engine too; order_ended {order}, with "trade"; and set {changed}, after the owner changed parameters.
 
 ### strategy.ts: a reducer
 
@@ -51,7 +51,7 @@ It exports
                                Without it the state goes on as it is, and fields it lacks come from initial
 Unlike Redux's it changes the state it is given, reads and proposes. What one call did, the state, the
 orders and the messages, is stored whole when it returns, and none of it when it throws. An
-order_ended that throws comes again until it is taken. State is JSON, 200 KB at most, and survives
+start or an order_ended that throws comes again until it is taken. State is JSON, 200 KB at most, and survives
 restarts. Whoever may open the strategy's page can read all of it.
 
 How you write it is yours. A few ifs do for one that only watches. One that trades does better as a
@@ -81,8 +81,11 @@ fill: "all" fills whole or not at all.
 The platform works out no risk: the owner sees the contract, side, size and price, and your words as
 yours, unchecked. So why says for every opening order what can be lost and from where on, in a sentence
 such as 到期价低于 95,000 开始亏，跌得越多亏得越多. The owner signs every order by hand, so propose
-rarely, in 400 characters at most, and leave time to answer. Keep in the state what you proposed and do
-not propose it again.
+rarely, in 400 characters at most, and leave time to answer.
+Keep the id that propose gives in the state, with the state you are in, and do not propose it again. On
+start, when you still wait for that order, call ctx.okx.follow(id): the engine has forgotten that you do.
+Until you did, the order can be neither signed nor looked up, and you hear nothing of it. If it ended
+meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
 
 ctx.notify(what, more): what is said right after the strategy's name as one line, so leave the name
 out: at most 40 characters, "接管了现有仓位"; more has the details. Web addresses are taken out.

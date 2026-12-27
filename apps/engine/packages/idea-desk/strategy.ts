@@ -13,7 +13,7 @@ interface Held {
   worth: string | null;
 }
 interface State {
-  asked: { do: "buy" | "sell"; instrument: string; size: string; cost: string } | null;
+  asked: { id: string; do: "buy" | "sell"; instrument: string; size: string; cost: string } | null;
   held: Record<string, Held>;
   banked: string;
   ideas: { why: string; result: string }[];
@@ -30,6 +30,10 @@ export const initial: State = {
 const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
 
 export const reducer: Reducer<State> = (state, action, ctx) => {
+  if (action.type === "start") {
+    if (state.asked) ctx.okx.follow(state.asked.id);
+    return;
+  }
   const day = ctx.now.toISOString().slice(0, 10);
   if (state.count.day !== day) state.count = { day, orders: 0 };
   if (action.type === "idea") hear(state, action.from, action.message, ctx);
@@ -68,15 +72,16 @@ function answer(state: Now, message: Record<string, unknown>, why: string, ctx: 
     return `要花 ${plain(cost)} BTC，超过你设的 ${state.budget} BTC`;
   const order: OkxOrder = { instrument, side: what, size: many, price: plain(price) };
   const id = ctx.okx.propose(what === "buy" ? "open" : "close", order, why, 30);
-  state.asked = { do: what, instrument, size: many, cost: plain(cost) };
+  state.asked = { id, do: what, instrument, size: many, cost: plain(cost) };
   state.count.orders += 1;
   return `提了 #${id}`;
 }
 
 function ended(state: Now, order: EndedOrder): void {
   const { asked, held } = state;
+  if (asked?.id !== order.id) return;
   state.asked = null;
-  if (order.result !== "filled" || asked === null) return;
+  if (order.result !== "filled") return;
   const had = held[asked.instrument] ?? { size: "0", cost: "0", worth: null };
   const [size, cost] = [new Decimal(had.size), new Decimal(had.cost)];
   if (asked.do === "buy") {

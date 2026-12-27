@@ -14,8 +14,8 @@ interface Held {
 }
 interface State {
   status: "watching" | "opening" | "holding" | "closing";
-  /** What the order that is out would bring or give away. */
-  asked: Held | null;
+  /** The order that is out, and what it would bring or give away. */
+  asked: (Held & { id: string }) | null;
   held: Held | null;
   /** What it could be sold for now, in BTC; null without a quote. */
   worth: string | null;
@@ -40,6 +40,10 @@ const expiryOf = (day: string): number =>
   Date.UTC(2000 + Number(day.slice(0, 2)), Number(day.slice(2, 4)) - 1, Number(day.slice(4)), 8);
 
 export const reducer: Reducer<State> = (state, action, ctx) => {
+  if (action.type === "start") {
+    if (state.asked) ctx.okx.follow(state.asked.id);
+    return;
+  }
   if (action.type === "look") {
     const instrument = readMarket(state, ctx);
     // It ended while it was held; what it was worth last is what it made.
@@ -107,14 +111,14 @@ function maybeBuy(state: Now, ctx: Context, instrument: string | null): void {
   const lots = new Decimal(state.budget).div(price.mul(unit).mul(made!.lotSz)).floor();
   if (lots.lt(1)) return;
   const size = lots.mul(made!.lotSz);
-  ctx.okx.propose(
+  const id = ctx.okx.propose(
     "open",
     { instrument, side: "buy", size: plain(size), price: plain(price) },
     `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`,
     30,
   );
   const cost = plain(price.mul(size).mul(unit));
-  state.asked = { instrument, size: plain(size), unit: plain(unit), cost };
+  state.asked = { id, instrument, size: plain(size), unit: plain(unit), cost };
   state.status = "opening";
 }
 
@@ -134,19 +138,23 @@ function sell(state: Now, ctx: Context, why: string, share: number): void {
   // A part of it is whole contracts, and one at least.
   const part = Decimal.max(1, new Decimal(size).mul(share).div(100).floor());
   const sold = plain(Decimal.min(part, size));
-  ctx.okx.propose("close", { instrument, side: "sell", size: sold, price: plain(price) }, why, 15);
-  state.asked = { instrument, size: sold, unit, cost: plain(price.mul(sold).mul(unit)) };
+  const order = { instrument, side: "sell" as const, size: sold, price: plain(price) };
+  const id = ctx.okx.propose("close", order, why, 15);
+  state.asked = { id, instrument, size: sold, unit, cost: plain(price.mul(sold).mul(unit)) };
   state.status = "closing";
 }
 
 function ended(state: Now, order: EndedOrder, ctx: Context): void {
   const { asked, held } = state;
-  if (asked === null) return;
+  if (asked?.id !== order.id) return;
   const filled = order.result === "filled";
   state.asked = null;
   state.quiet_until = ctx.now.getTime() + 3_600_000;
   if (order.kind === "open") {
-    if (filled) state.held = asked;
+    if (filled) {
+      const { id: _, ...bought } = asked;
+      state.held = bought;
+    }
     state.status = filled ? "holding" : "watching";
     return;
   }

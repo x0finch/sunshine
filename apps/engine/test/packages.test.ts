@@ -52,6 +52,9 @@ play("the buyer buys low, sells half when asked to and then the rest", async (s)
   expect(buy.why).toBe("平值波动率 53%，低于你设的 55%。最多亏掉付的权利金。");
   expect(await press(s, "call-buyer", "close", { share: 100 })).toMatchObject(DONE);
   await s.told("BTC 看涨期权 没有平仓\n现在没有可以平的仓位");
+  // It follows its order again after a restart.
+  await s.crash();
+  await s.up();
   expect(await s.sign(buy)).toMatchObject(DONE);
   await s.until(() => run().report.held && run().report.summary === "持仓中");
   const had = Number(run().report.held.size);
@@ -84,6 +87,8 @@ play("the desk keeps an agent to what the owner set", async (s) => {
   await tell({ do: "buy", why: "再来一张", instrument, size: "1" });
   await s.until(() => run().report.ideas[0].result === "上一张单还没有结束");
   expect(s.okx.sent).toEqual([]);
+  await s.crash();
+  await s.up();
   expect(await s.sign(o)).toMatchObject(DONE);
   await s.until(() => run().report.held[instrument]?.worth);
   await tell({ do: "sell", why: "赚够了", instrument, size: "1" });

@@ -103,12 +103,12 @@ const keyed = (m: Manifest): string[] =>
 export const keyedBy = (m: Manifest): string | null => keyed(m)[0] ?? null;
 /** Whether it asks the owner to sign anything. */
 export const trades = (m: Manifest): boolean =>
-  methodsOf(m.permissions).some((x) => x.needsApproval);
+  granted(m.permissions, (of, scope) => [of.trades(scope)]).includes(true);
 /** Whether it reads the account itself. */
 export const reads = (m: Manifest): boolean =>
-  methodsOf(m.permissions).some((x) => x.reveals && !x.needsApproval);
+  granted(m.permissions, (of, scope) => [of.reads(scope)]).includes(true);
 /** What it stores may hold what the owner has, so nothing it writes itself may go out. */
-export const personal = (m: Manifest): boolean => methodsOf(m.permissions).some((x) => x.reveals);
+export const personal = (m: Manifest): boolean => reads(m) || trades(m);
 /** Whether its code fills in anything that a stranger reads. */
 export const varies = (m: Manifest): boolean =>
   methodsOf(m.permissions).some((x) => x.fills.length > 0);
@@ -152,7 +152,7 @@ export function fundsOf(m: Manifest): { metric: string; coin: string } | null {
 export const MOST_ON_OVERVIEW = 3;
 function manifestProblems(m: Manifest): string[] {
   const out: string[] = [];
-  const taken = [...Object.keys(PLATFORM_COMMANDS), "order_ended", "set"];
+  const taken = [...Object.keys(PLATFORM_COMMANDS), "start", "order_ended", "set"];
   for (const name of Object.keys(m.actions))
     if (taken.includes(name)) out.push(`manifest.json actions.${name}: the name is taken`);
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)

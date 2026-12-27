@@ -9,7 +9,7 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import { exchangeOf, type Capabilities } from "./capabilities.ts";
+import type { Exchanges } from "./capabilities.ts";
 import type { Exchange } from "./client.ts";
 import type { Notices } from "./notify.ts";
 import type { Seal } from "./seal.ts";
@@ -40,17 +40,17 @@ export class Keys {
   readonly #store: Store;
   readonly #seal: Seal;
   readonly #notices: Notices;
-  readonly #capabilities: Capabilities;
+  readonly #exchanges: Exchanges;
   /** Why a key cannot go, with those that go too: what still uses it. Set by the engine. */
   used: (id: string, going: Set<string>) => string = () => "";
   /** Tells the strategies on a key that it changed, and gives their names. Set by the engine. */
   changed: (id: string) => string[] = () => [];
 
-  constructor(store: Store, seal: Seal, notices: Notices, capabilities: Capabilities) {
+  constructor(store: Store, seal: Seal, notices: Notices, exchanges: Exchanges) {
     this.#store = store;
     this.#seal = seal;
     this.#notices = notices;
-    this.#capabilities = capabilities;
+    this.#exchanges = exchanges;
   }
 
   #report(k: Key): void {
@@ -92,7 +92,7 @@ export class Keys {
   }
 
   #client(k: Key): Exchange | null {
-    return exchangeOf(this.#capabilities, k.data.capability);
+    return this.#exchanges.get(k.data.capability) ?? null;
   }
 
   /** Whose key it is, or that the exchange refuses it for good. Anything else is no answer. */

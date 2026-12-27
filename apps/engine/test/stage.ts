@@ -32,17 +32,21 @@ const OKX = SIGNERS.okx;
 const TRADER = `
 import { inspect } from "node:util";
 const born = Math.random();
-export const initial = { status: "flat", starts: 0, ended: [], funds: 0.02 };
+export const initial = { status: "flat", starts: 0, ended: [], funds: 0.02, asked: null };
 const does = {
+  start(state, action, ctx) {
+    if (state.asked) ctx.okx.follow(state.asked);
+  },
   tick(state) {
     if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
   },
   order_ended(state, { order }) {
     state.ended.push([order.id, order.result]);
+    if (order.id === state.asked) state.asked = null;
     if (order.result === "filled") state.status = order.kind === "open" ? "holding" : "flat";
   },
-  buy: (state, action, ctx) => void ctx.okx.propose("open", order(action), "测试", 10),
-  sell: (state, action, ctx) => void ctx.okx.propose("close", order(action), "测试", 10),
+  buy(state, action, ctx) { state.asked = ctx.okx.propose("open", order(action), "测试", 10); },
+  sell(state, action, ctx) { state.asked = ctx.okx.propose("close", order(action), "测试", 10); },
   exit: () => process.exit(3),
   hang() { for (;;); },
   raise(state) {
@@ -319,6 +323,15 @@ export class Stage {
   }
   /** How the engine reaches out, and what a name leads to. */
   http: Http = fetch;
+  /** From the next start on, does this with an order on its way to OKX; `go` lets it through. */
+  onOrder(work: (go: () => Promise<Response>) => Promise<Response>): void {
+    this.http = (url, init) => {
+      const go = (): Promise<Response> => fetch(url, init);
+      return String(url).endsWith("/api/v5/trade/order") && init?.method === "POST"
+        ? work(go)
+        : go();
+    };
+  }
   find: Resolve = (host) => Promise.reject(new Error(`no address of ${host}`));
   now = (): Date => new Date(Date.now() + this.#shift * 1000);
   later(seconds: number): string {
@@ -350,6 +363,14 @@ export class Stage {
         throw new Error(`did not happen in ${seconds}s: ${String(what)}`);
       await Bun.sleep(30);
     }
+  }
+
+  /** Ends the engine and starts it again, until the trader is there anew. */
+  async restart(): Promise<void> {
+    const { starts } = this.trader.report;
+    await this.crash();
+    await this.up();
+    await this.until(() => this.trader.report.starts > starts);
   }
 
   // The agent.

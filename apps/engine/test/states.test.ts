@@ -2,7 +2,6 @@
 // strategy and the exchange see of it is what counts.
 import type { Message } from "@sunshine/shared/records";
 import { expect } from "bun:test";
-import type { Approved } from "../src/capabilities.ts";
 import { play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
@@ -72,16 +71,14 @@ play("no answer and a canceled order asks for nothing", async (s) => {
 });
 
 play("the emergency stop during sending looks up what may have arrived", async (s) => {
-  await s.trading();
-  const o = await s.buy();
-  const propose = s.engine.capabilities.get("okx")!.methods.propose as Approved;
-  const real = propose.execute.bind(propose);
   const [reached, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
-  propose.execute = async (...args) => {
+  s.onOrder(async (send) => {
     reached.resolve();
     await go.promise;
-    return real(...args);
-  };
+    return send();
+  });
+  await s.trading();
+  const o = await s.buy();
   const signed = s.sign(o);
   await reached.promise;
   expect(await s.ask("stop", "engine")).toMatchObject(DONE);

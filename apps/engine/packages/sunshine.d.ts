@@ -38,6 +38,9 @@ declare module "sunshine" {
     readonly opens: boolean;
     /** Asks the owner for one order; gives its id, or throws with why not. */
     propose(kind: "open" | "close", order: OkxOrder, why: string, minutes?: number): string;
+    /** Has how that order ends told to this strategy, now if it has ended. What propose gave is
+     * followed until the strategy starts anew. */
+    follow(id: string): void;
     /** Takes back what is not signed yet. */
     withdraw(id: string): void;
     /** Stops this strategy from opening until the owner lets it go on. */
