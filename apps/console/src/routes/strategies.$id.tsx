@@ -3,17 +3,19 @@ import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import {
   buttonsOf,
+  declared,
   manifestIn,
   every,
   paramsOf,
   PLATFORM_COMMANDS,
   trades,
+  writtenIn,
   type Manifest,
 } from "@sunshine/shared/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import type { Board, StrategyPage as Data } from "@sunshine/shared/views";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import {
   CirclePause,
@@ -36,35 +38,29 @@ import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { OwnPage } from "@/parts/own-page";
-import { StrategyUI } from "@/parts/strategy-ui";
 import type { Value } from "@/parts/value";
 import { ago, isStopped, STANDING, standing } from "@/words";
 
-/** What its charts show at first. */
-const DAYS = 30;
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
     tab: z.enum(["versions", "logs", "keys"]).optional().catch(undefined),
   }),
-  loader: ({ context: { client }, params: { id } }) => {
-    void client.prefetchQuery(queries.strategy(id));
-    void client.prefetchQuery(queries.metrics(id, DAYS));
-  },
+  loader: ({ context: { client }, params: { id } }) =>
+    void client.prefetchQuery(queries.strategy(id)),
   component: Strategy,
 });
 
 function Strategy() {
   const { id } = Route.useParams();
   const { tab } = Route.useSearch();
-  const [days, setDays] = useState(DAYS);
   const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
-  const figures = useQuery({ ...queries.metrics(id, days), placeholderData: keepPreviousData });
   const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
   const source = data?.manifest ?? null;
-  const manifest = useMemo(() => (source ? manifestIn(source) : null), [source]);
+  const read = useMemo(() => (source ? writtenIn(source) : null), [source]);
+  const manifest = useMemo(() => read && declared(read.manifest), [read]);
   const command = useCallback(
     (name: string, given: Record<string, Value> = {}, page = false) => {
       const of = PLATFORM_COMMANDS[name] ? {} : buttonsOf(manifest!)[name]!.input;
@@ -119,7 +115,7 @@ function Strategy() {
     });
   };
   if (error && !data) return <Failed error={error} />;
-  if (!data || !manifest || figures.isPending) {
+  if (!data || !read || !manifest) {
     const listed = board?.strategies.find((s) => s.id === id);
     if (!listed) return <Loading title="策略" back="/" />;
     return (
@@ -142,7 +138,10 @@ function Strategy() {
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
   const readOnly = !owner || !s || s.state === "off";
-  const orders = trades(manifest) && <Orders id={id} signed={board?.signed ?? []} />;
+  // One that is no longer read says nothing of itself, and may have traded.
+  const orders = (trades(manifest) || !read.readable) && (
+    <Orders id={id} signed={board?.signed ?? []} />
+  );
   return (
     <>
       <Thing
@@ -166,7 +165,7 @@ function Strategy() {
             )}
             {/* What its own page may hide or leave out is always here. */}
             {!readOnly &&
-              Object.entries(manifest.old ? {} : buttonsOf(manifest)).map(([name, b]) => (
+              Object.entries(buttonsOf(manifest)).map(([name, b]) => (
                 <Item key={name} icon={Hand} danger={b.danger} onSelect={() => command(name)}>
                   {b.label}
                 </Item>
@@ -223,7 +222,7 @@ function Strategy() {
             </Warn>
           </div>
         )}
-        {s && !manifest.old ? (
+        {s && read.readable ? (
           <OwnPage
             s={s}
             manifest={manifest}
@@ -235,22 +234,11 @@ function Strategy() {
           >
             {orders}
           </OwnPage>
-        ) : s && data.page && manifest.old ? (
-          <StrategyUI
-            data={data}
-            metrics={figures.data ?? {}}
-            manifest={manifest.old}
-            command={command}
-            change={change}
-            readOnly={readOnly}
-            days={days}
-            setDays={setDays}
-          >
-            {orders}
-          </StrategyUI>
         ) : (
           <>
-            <p className="px-5 pt-6 text-sm text-dim">还没有上线</p>
+            <p className="px-5 pt-6 text-sm text-dim">
+              {s ? "它的写法已经不支持了，请换上新写法的版本" : "还没有上线"}
+            </p>
             {orders}
           </>
         )}
@@ -266,13 +254,10 @@ function Strategy() {
 
 /** The seconds between two of its calls, whatever else calls it. */
 const beat = (m: Manifest): number =>
-  m.old?.every ??
   Math.min(86_400, ...Object.values(m.actions).flatMap((a) => (a.every ? [every(a.every)] : [])));
-/** Where it stands, in its own word: a state of the older form, or what it puts on the overview. */
+/** Where it stands, in its own words: what it puts on the overview. */
 const saysOf = (s: StrategyRecord): string[] =>
-  s.own_label
-    ? [s.own_label]
-    : s.overview.flatMap((o) => (typeof o.value === "string" && o.value ? [o.value] : []));
+  s.overview.flatMap((o) => (typeof o.value === "string" && o.value ? [o.value] : []));
 const pausedNow = (s: StrategyRecord, board: Board | undefined) =>
   s.state === "running" && standing(s, isStopped(board)) === "paused";
 const RunChip = ({ s, paused }: { s: StrategyRecord; paused: boolean }) => (

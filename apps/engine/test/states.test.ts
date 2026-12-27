@@ -127,27 +127,20 @@ play("a version rejected never runs", async (s) => {
   expect(s.trader.version).toBe("trader@1");
 });
 
-play("no way back to a version that cannot go on from here", async (s) => {
-  await s.trading();
-  const states = {
-    initial: "idle",
-    labels: { idle: "空闲", done: "完成" },
-    transitions: [{ from: ["idle"], on: "bought", to: "done" }],
-  };
-  const id = await s.submit(trader({ states, carries: { flat: "idle", holding: "done" } }));
-  await s.done(s.approve(id));
-  await became(s, "running");
-  expect((await s.approve("trader@1", "roll_back")).text).toContain("怎么接着");
-  expect(s.front.record("version", "trader@1").state).toBe("retired");
-  expect(s.trader.version).toBe(id);
-});
-
 // A strategy's process.
 
-const starting = (work: string): Json => ({
-  code: `\nStrategy.prototype.start = async () => { ${work} };\n`,
+/** Does this when it starts, once so many seconds went by: approving it tries it out before. */
+const starting = (work: string, seconds = 5): Json => ({
+  code: `\nif (Date.now() > ${Date.now() + seconds * 1000}) { ${work} }\n`,
 });
 const SLOW = "await new Promise((done) => setTimeout(done, 20_000));";
+/** The trader on such a version, about to start again. */
+async function startsWith(s: Stage, work: string): Promise<void> {
+  await s.trading();
+  await s.put(trader(starting(work)));
+  await Bun.sleep(5000);
+  await s.askAndGo("exit");
+}
 
 const meanwhile: Record<string, (s: Stage, when: string) => Promise<unknown>> = {
   async "a new version"(s) {
@@ -171,9 +164,13 @@ const meanwhile: Record<string, (s: Stage, when: string) => Promise<unknown>> = 
 for (const when of ["starting", "restarting"])
   for (const [what, happens] of Object.entries(meanwhile))
     play(`while a strategy is ${when}: ${what}`, async (s) => {
-      await s.trading();
-      if (when === "starting") await s.done(s.approve(await s.submit(trader(starting(SLOW)))));
-      else await s.askAndGo("exit");
+      if (when === "starting") {
+        await startsWith(s, SLOW);
+        await became(s, "restarting");
+      } else {
+        await s.trading();
+        await s.askAndGo("exit");
+      }
       await became(s, when);
       await happens(s, when);
     });
@@ -182,18 +179,17 @@ for (const fault of ["process.exit(3)", "for (;;);", "await new Promise(() => {}
   play(
     `a strategy that cannot start is said and tried again: ${fault}`,
     async (s) => {
-      await s.trading();
-      await s.done(s.approve(await s.submit(trader(starting(fault)))));
+      await startsWith(s, fault);
       await s.told("挂了");
       // Up to fall again: it is tried more than once.
       const falls = (): number =>
         s.front.of("transition").filter((t) => t.id === "trader" && t.to === "restarting").length;
-      await s.until(() => falls() >= 2, 40);
+      await s.until(() => falls() >= 3, 40);
       // The way back is open all the same.
       await s.done(s.approve("trader@1", "roll_back"));
       await became(s, "running");
     },
-    { pace: { call: 2 } },
+    { pace: { call: 2, load: 2 } },
   );
 
 play(

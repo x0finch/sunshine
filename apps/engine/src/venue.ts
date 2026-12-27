@@ -147,7 +147,7 @@ export class Web {
     if (site === undefined) throw new Refused(`它的 manifest 没有写要读这个网址：${name}`);
     const { url, query, vary } = site;
     for (const word of Object.keys(given))
-      if (vary !== null && !vary.includes(word))
+      if (!vary.includes(word))
         throw new Refused(`manifest 的 ${name} 没有写 ${word} 可以由代码填`);
     const { host, hostname, origin } = new URL(url);
     const words = new URLSearchParams([

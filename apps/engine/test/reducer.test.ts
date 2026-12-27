@@ -1,6 +1,6 @@
 // A strategy as a reducer: what the engine sends it, what it keeps of it and what it lets it change.
 import { expect } from "bun:test";
-import { doer, play, trader, type Stage } from "./stage.ts";
+import { doer, play, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -11,7 +11,7 @@ play("it is sent what happens, and its state is shown as it left it", async (s) 
   await s.trading(doer());
   await s.until(() => report(s).ticks >= 2);
   expect(s.trader).toMatchObject({
-    ...{ kind: "agent", trades: true, params: { size: 1 }, own: "" },
+    ...{ kind: "agent", trades: true, params: { size: 1 } },
     funds: { metric: "funds", coin: "BTC", now: 0.02 },
     overview: [
       { label: "权益", value: 0.02, unit: "BTC" },
@@ -212,29 +212,6 @@ play("a version takes the state on, and one that cannot run is not put on", asyn
   expect(seen(s)).toEqual([2, 3]);
   expect(s.trader.params).toEqual({ size: 3 });
 });
-
-play(
-  "one of the older form gives way once no order is open, and can be gone back to",
-  async (s) => {
-    await s.trading(trader());
-    const o = await s.buy();
-    await s.sign(o);
-    await s.until(() => s.trader.own === "holding");
-    await s.buy();
-    const next = await s.submit(doer());
-    expect((await s.approve(next)).text).toContain("还有订单没有结束");
-    await s.ask("reject_order", (await s.order("waiting")).id);
-    await s.until(() => (report(s).ended as unknown[]).length === 2);
-    await s.done(s.approve(next));
-    await s.until(() => report(s).ticks >= 1 && s.trader.version === next);
-    expect(report(s)).not.toHaveProperty("ended");
-    expect(s.trader.params).toEqual({ size: 1 });
-    expect(await s.approve("trader@1", "roll_back")).toMatchObject(DONE);
-    await s.until(() => s.trader.version === "trader@1" && s.trader.state === "running");
-    await s.until(() => (report(s).ended as unknown[])?.length === 2);
-    expect(s.trader).toMatchObject({ own: "holding", own_label: "持仓中" });
-  },
-);
 
 play("one that keeps falling is started again and its order is not forgotten", async (s) => {
   await s.trading(doer());

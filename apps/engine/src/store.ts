@@ -223,6 +223,10 @@ export class Store {
     return true;
   }
 
+  dropPoints(strategy: string): void {
+    this.#run("DELETE FROM points WHERE strategy = ?", strategy);
+  }
+
   /** The newest since then, at most so many, the oldest first. */
   points(strategy: string, field: string, since: string, most: number): [string, number][] {
     return this.#rows<{ at: string; value: number }>(

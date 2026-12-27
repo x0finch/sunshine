@@ -3,20 +3,18 @@ import { join } from "node:path";
 import { hashOf, hex } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import {
-  type AnyManifest,
   CODE,
   declared,
   fundsOf,
   inRange,
   type Manifest,
-  NewManifest,
-  OldManifest,
   PAGE,
-  type PageSpec,
   paramsOf,
   personal,
   readPackage,
   varies,
+  writtenIn,
+  type Written,
 } from "@sunshine/shared/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { Box } from "./box.ts";
@@ -43,23 +41,12 @@ function syntaxFault(files: Record<string, string>): string {
   return line ? `${CODE} 第 ${line} 行有语法错误` : "";
 }
 
-/** The page of the older form; null for a page of its own. */
-const pageOf = (files: Record<string, string>): PageSpec | null =>
-  files["ui.json"] === undefined ? null : (JSON.parse(files["ui.json"]) as PageSpec);
-
-/** The metrics such a page draws. */
-const metricsOf = (page: PageSpec | null): string[] =>
-  Object.values(page?.elements ?? {})
-    .filter((e) => e.type === "LineChart" || e.type === "Funds")
-    .map((e) => String(e.props.metric));
-
 /** How often a new version's state is worked out again because the strategy went on meanwhile. */
 const TRIES = 5;
 const MOST_BYTES = 200_000;
 type State = RunData["memory"];
-/** What a version starts from: its state, or for one of the older form where it stands. */
+/** What a version starts from. */
 interface Start {
-  own: string;
   memory: State;
   /** What the strategy was when this was worked out of it. */
   had: RunData | undefined;
@@ -91,13 +78,20 @@ export class Versions {
     if (p === null) throw new Error(`no version ${id}`);
     return p.files;
   }
-  #written(id: string): AnyManifest {
+  #written(id: string): ReturnType<typeof writtenIn> {
     // The rest was read when it came in: a rule made since must not stop what the owner approved.
-    const source = JSON.parse(this.files(id)["manifest.json"]!) as object;
-    return ("type" in source ? OldManifest : NewManifest).parse(source);
+    try {
+      return writtenIn(JSON.parse(this.files(id)["manifest.json"] ?? "null"));
+    } catch {
+      return writtenIn(null);
+    }
+  }
+  /** Not one written for an engine that ran them otherwise. */
+  readable(id: string): boolean {
+    return this.#written(id).readable;
   }
   manifest(id: string): Manifest {
-    return declared(this.#written(id));
+    return declared(this.#written(id).manifest);
   }
 
   things(name: string): Version[] {
@@ -116,7 +110,7 @@ export class Versions {
     if (t.data.fault) return t.data.fault;
     // Taken before strategies were written in TypeScript, or a package for an exchange.
     if (!(CODE in this.files(t.id))) return `它没有 ${CODE}`;
-    if (t.data.unread) return "引擎读不懂它的 manifest.json";
+    if (!this.readable(t.id)) return "引擎不支持它的 manifest.json 写法";
     if (varies(this.manifest(t.id)) && this.#sawAccount(t.data.package))
       return "它以前的版本能看账户或下单，所以它读外部网站时不能自己填参数";
     return "";
@@ -127,7 +121,6 @@ export class Versions {
     return this.things(name).some(
       (t) =>
         this.#store.history("package_version", t.id).some(([, to]) => to === "current") &&
-        CODE in this.files(t.id) &&
         personal(this.manifest(t.id)),
     );
   }
@@ -146,8 +139,7 @@ export class Versions {
     const store = this.#store;
     if (hex(await hashOf(p.files)) !== p.hash)
       return log.error(`version ${p.id} does not match its hash; not taken`);
-    // One of the older form may still be on its way here from before; the back end takes none now.
-    const read = readPackage(p.files, { old: true });
+    const read = readPackage(p.files);
     const fault = read.ok ? syntaxFault(p.files) : "";
     store.tx(() => {
       if (!store.addPackage(p)) return;
@@ -156,7 +148,7 @@ export class Versions {
           store.move(t, "NEWER_SUBMITTED");
           this.report(t);
         }
-      const data = { package: p.package, result: null, fault, ...(!read.ok && { unread: true }) };
+      const data = { package: p.package, result: null, fault };
       const t = store.create("package_version", p.id, data);
       if (read.ok) this.submitted(p.id, `${read.manifest.name} 第 ${p.n} 版`, p.author, p.note);
       else {
@@ -168,21 +160,6 @@ export class Versions {
   }
 
   // What the owner decides on.
-
-  /** The own state one of the older form would continue in, empty for a reducer, which has none the
-   * engine knows of; null when the version cannot say. */
-  continues(t: Version): string | null {
-    const run = this.#store.get("strategy_run", t.data.package);
-    const m = this.manifest(t.id).old;
-    if (m === null) return "";
-    if (run === null) return m.states.initial;
-    // After a reducer it goes on from where the older form was left.
-    const own = declared(run.data.manifest).old ? run.data.own : run.data.older?.own;
-    if (own === undefined) return m.states.initial;
-    if (Object.hasOwn(m.carries, own)) return m.carries[own]!;
-    // A version written before this state cannot map it, but may have had it already.
-    return t.state === "retired" && Object.hasOwn(m.states.labels, own) ? own : null;
-  }
 
   /** Present values where still in range, defaults for the rest, and which those are. */
   parameters(t: Version): { values: Params; dropped: string[] } {
@@ -199,14 +176,10 @@ export class Versions {
   }
 
   report(t: Version): void {
-    let blocked = this.fault(t);
+    const blocked = this.fault(t);
     let dropped: string[] = [];
     const choice = t.state === "submitted" || t.state === "retired";
     if (!blocked && choice) {
-      if (this.continues(t) === null) {
-        const { own_label } = this.#store.the("strategy_run", t.data.package).data;
-        blocked = `它没有说明怎么接着“${own_label}”继续，现在不能切换`;
-      }
       dropped = this.parameters(t).dropped;
     }
     const { result } = t.data;
@@ -226,41 +199,28 @@ export class Versions {
 
   /** Loads a version that the owner approved and has it say what it starts from. Nothing of what
    * runs is touched: when this fails, that goes on. */
-  async #start(t: Version, own: string): Promise<Start> {
+  async #start(t: Version): Promise<Start> {
     const name = t.data.package;
-    if (this.manifest(t.id).old) {
-      const had = this.#store.get("strategy_run", name)?.data;
-      const was = had && declared(had.manifest).old;
-      const older = was || !had ? had?.memory : had.older?.memory;
-      return { own, memory: older ?? {}, had };
-    }
     const box = await Box.start(this.files(t.id), this.#config);
     try {
       // Read only once its code is loaded, which takes longer than some strategies rest.
       const run = this.#store.get("strategy_run", name);
-      const was = run && declared(run.data.manifest).old;
-      // What one of the older form remembered is no state of a reducer.
-      const old = run === null || was ? null : { ...run.data.memory, ...run.data.params };
+      // Of one it cannot read nothing is kept.
+      const none = run === null || !this.readable(run.data.version);
+      const old = none ? null : { ...run.data.memory, ...run.data.params };
       const said = await box.call("begin", [old], { seconds: this.#config.pace.call });
       const memory = said.memory as State;
       for (const name of Object.keys(paramsOf(this.manifest(t.id)))) delete memory[name];
       if (Buffer.byteLength(JSON.stringify(memory)) > MOST_BYTES)
         throw new Failed(`the state is an object of at most ${MOST_BYTES} bytes`);
-      return { own, memory, had: run?.data };
+      return { memory, had: run?.data };
     } finally {
       await box.stop();
     }
   }
 
-  /** Whether an order is open or how one ended has not been taken in yet. */
-  #unsettled(name: string): boolean {
-    const told = this.#store.get("strategy_run", name)?.data.todo ?? [];
-    return (
-      this.#store.all("order", ...OPEN).some((o) => o.data.strategy === name) ||
-      told.some(
-        ([method, [a]]) => method === "order" || (a as { type?: string })?.type === "order_ended",
-      )
-    );
+  #orderOf(name: string): boolean {
+    return this.#store.all("order", ...OPEN).some((o) => o.data.strategy === name);
   }
 
   /** Approves or rolls back, on these keys or those it has. Returns why not, or nothing. */
@@ -294,24 +254,22 @@ export class Versions {
     const fault = this.fault(t);
     if (fault) return `${fault}，不能切换`;
     const name = t.data.package;
-    const own = this.continues(t);
     const had = store.get("strategy_run", name)?.data;
+    // What becomes of that order is told nobody, and the new one would not know what it is.
+    if (had && !this.readable(had.version) && this.#orderOf(name))
+      return "旧版本还有订单没有结束，等它结束再换";
     const chosen = given ?? had?.keys ?? NO_KEYS;
     const problem = this.#keys.problem(this.manifest(id), chosen);
     if (problem) return problem;
-    const other = had !== undefined && !declared(had.manifest).old !== !this.manifest(id).old;
-    const off = store.get("strategy_run", name)?.state === "off";
-    const unsettled = `还有订单没有结束，或者结果还没处理完，${off ? "先启动它，" : ""}等它结束再换`;
-    if (other && this.#unsettled(name)) return unsettled;
     const keys = (d?: RunData): string => JSON.stringify([d?.keys.trade, d?.keys.read]);
     // On other keys it is another strategy to the venue, and starts anew.
     const display = this.#display(t) && keys(had) === JSON.stringify([chosen.trade, chosen.read]);
     // Asked before any code of it runs: only a version that may still become current is tried out.
-    const may = store.step("package_version", t.state, event, { state_maps: own !== null });
+    const may = store.step("package_version", t.state, event);
     let start: Start | null = null;
-    if (may?.effects.includes("switch_run") && own !== null && !display)
+    if (may?.effects.includes("switch_run") && !display)
       try {
-        start = await this.#start(t, own);
+        start = await this.#start(t);
       } catch (e) {
         if (!(e instanceof Failed || e instanceof Gone)) throw e;
         this.failed(name, `${id}: ${messageOf(e)}`);
@@ -327,14 +285,9 @@ export class Versions {
         JSON.stringify([a?.memory, a?.params]) === JSON.stringify([b?.memory, b?.params]);
       if (had?.version !== now?.version || keys(had) !== keys(now)) return null;
       if (!same(start ? start.had : had, now)) return null;
-      if (other && this.#unsettled(name)) return unsettled;
-      const effects = store.move(t, event, { state_maps: own !== null });
+      const effects = store.move(t, event);
       if (effects === null)
         return `这个版本现在是“${label("package_version", before)}”，不能这样做`;
-      if (effects.includes("tell_owner_missing_state")) {
-        this.report(t);
-        return "它没有说明怎么接着现在的状态继续，不能切换";
-      }
       if (effects.includes("retire_current")) this.#retire(t, display);
       if (effects.includes("switch_run")) {
         if (display) this.#redraw(t);
@@ -365,40 +318,25 @@ export class Versions {
       }
   }
 
-  #takeOver(t: Version, { own, memory }: Start, chosen: Chosen): void {
+  #takeOver(t: Version, { memory }: Start, chosen: Chosen): void {
     const store = this.#store;
     const id = t.data.package;
-    const manifest = this.#written(t.id);
-    const m = declared(manifest);
-    const page = pageOf(this.files(t.id));
+    const manifest: Written = this.#written(t.id).manifest;
     const changes = {
-      ...{ version: t.id, manifest, own, own_label: m.old?.states.labels[own] ?? "" },
+      ...{ version: t.id, manifest },
       params: this.parameters(t).values,
       keys: { trade: chosen.trade, read: chosen.read },
-      ...{ metrics: metricsOf(page), funds: fundsOf(m, page) },
-      ...{ memory, failures: 0 },
+      ...{ funds: fundsOf(declared(manifest)), memory, failures: 0 },
     };
     const run = store.get("strategy_run", id);
     if (run === null) {
-      const blank = { report: {}, has: null, began: null, todo: [] };
+      const blank = { has: null, began: null, todo: [] };
       store.create("strategy_run", id, { ...changes, ...blank });
       store.create("opens_switch", id, {});
       store.create("strategy_health", id, {});
       return;
     }
-    const d = run.data;
-    delete d.timers;
-    const wasOlder = declared(d.manifest).old;
-    if (Boolean(wasOlder) !== Boolean(m.old)) {
-      if (wasOlder) d.older = { own: d.own, memory: d.memory, report: d.report };
-      d.report = d.older && m.old ? d.older.report : {};
-      if (m.old) delete d.older;
-      // What waited was written for the other form.
-      for (const [, , , request] of d.todo)
-        if (request) d.came_of = { ...d.came_of, [request]: [false, "策略换了版本，没有执行"] };
-      d.todo = [];
-    }
-    if (run.data.own !== own) store.record("strategy_own", id, "CARRIED", run.data.own, own);
+    delete run.data.timers;
     const health = store.get("strategy_health", id);
     if (health) store.move(health, "NEW_VERSION");
     // What it has goes on, unless it is counted in another coin now.

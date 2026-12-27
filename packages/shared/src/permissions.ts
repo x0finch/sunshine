@@ -25,11 +25,7 @@ export function permissionsOf(m: Manifest): Permission[] {
       says: `读 ${s.url}`,
       more: [
         ...Object.entries(s.query).map(([k, v]) => `${k} 固定为 ${v}`),
-        ...(s.vary === null
-          ? ["参数由它自己填"]
-          : s.vary.length
-            ? [`${s.vary.join("、")} 由它自己填`]
-            : []),
+        ...(s.vary.length ? [`${s.vary.join("、")} 由它自己填`] : []),
       ],
       why: s.why,
     })),
@@ -71,7 +67,7 @@ export function typesOf(m: Manifest): string {
       ? [
           `web: { ${Object.entries(web)
             .map(([name, s]) => {
-              const vary = (s.vary ?? []).map((v) => JSON.stringify(v)).join(" | ");
+              const vary = s.vary.map((v) => JSON.stringify(v)).join(" | ");
               return `${name}: WebSource${vary && `<${vary}>`}`;
             })
             .join("; ")} };`,

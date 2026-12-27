@@ -1,6 +1,6 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
 import type { MachineName } from "@sunshine/shared/machine";
-import type { AnyManifest } from "@sunshine/shared/package";
+import type { Written } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
@@ -34,28 +34,19 @@ export interface OrderData {
   signed_by?: string;
 }
 
-/** What waits for a strategy: the method, its arguments, how often it was tried and, for a
- * command, the request that asked for it; how an order ended also until when it rests after a try
- * that failed. */
-export type Todo = [
-  method: string,
-  args: unknown[],
-  tries: number,
-  request?: string | null,
-  rests?: string,
-];
+/** What the engine sends a strategy: what happened, by its name, and what belongs to it. */
+export type Action = { type: string } & Record<string, unknown>;
+/** What waits for a strategy: the action, how often it was tried and, for a button, the request that
+ * asked for it; how an order ended also until when it rests after a try that failed. */
+export type Todo = [action: Action, tries: number, request?: string | null, rests?: string];
 export interface RunData {
   version: string;
-  manifest: AnyManifest;
-  own: string;
-  own_label: string;
+  manifest: Written;
   params: Record<string, string | number>;
   keys: Keys;
-  metrics: string[];
   funds: { metric: string; coin: string } | null;
-  /** Of a reducer: its state, less what only the owner changes, which is `params`. */
+  /** Its state, less what only the owner changes, which is `params`. */
   memory: Record<string, unknown>;
-  report: Record<string, unknown>;
   /** What it has now, and what it had when this version took over. */
   has: number | null;
   began: number | null;
@@ -66,13 +57,9 @@ export interface RunData {
   told_faulty_at?: string;
   /** When each of its timed actions is due next; made when it starts. */
   timers?: Record<string, string>;
-  /** Where it stood when a reducer took over from the older form, for going back. */
-  older?: Pick<RunData, "own" | "memory" | "report">;
 }
 
 export interface VersionData {
-  /** Its manifest is none this engine can read. */
-  unread?: boolean;
   package: string;
   result: number | null;
   fault: string;

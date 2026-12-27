@@ -14,7 +14,7 @@ const APP = ["app", "looks", "moves", "opening"];
 const KEYS = ["keys", "rekeyed"];
 const MACHINES = ["questions", "signing"];
 const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
-const STRATEGIES = ["agents", "asks", "hung", "older", "pages", "strategies"];
+const STRATEGIES = ["agents", "asks", "hung", "pages", "strategies"];
 
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
@@ -29,7 +29,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, [...KEYS, "versions", ...APP]],
   [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, [...ORDERS, ...APP]],
   [
-    /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|own-page|sandbox|value|charts|areas))/,
+    /^apps\/console\/src\/(routes\/strategies|parts\/(own-page|sandbox|value|areas))/,
     [...STRATEGIES, ...APP],
   ],
   [

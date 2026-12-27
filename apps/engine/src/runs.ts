@@ -9,6 +9,7 @@ import {
   paramsOf,
   reads,
   trades,
+  writtenIn,
 } from "@sunshine/shared/package";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
@@ -19,7 +20,7 @@ import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
 import type { Orders } from "./orders.ts";
 import type { Store } from "./store.ts";
-import type { EndedOrder, OrderData, Thing, Todo } from "./things.ts";
+import type { Action, EndedOrder, OrderData, Thing, Todo } from "./things.ts";
 import {
   Bell,
   Failed,
@@ -55,7 +56,6 @@ export const MOST_READS = 300;
 const MOST_POINTS = 10_000;
 /** Longest it sleeps in one go: the clock may be set meanwhile. */
 const LONGEST_SLEEP = 30;
-const REDUCE = "reduce";
 const ENDED = "order_ended";
 const FAULTY = "它的代码出错了，日志里有详情";
 
@@ -74,12 +74,6 @@ const object = (v: unknown): v is Record<string, unknown> =>
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 
 type Withdrawn = { id?: string; kind?: "open"; why: string };
-type Action = { type: string } & Record<string, unknown>;
-const asTick: [string, unknown[]] = ["tick", []];
-const asAction = (type: string, more: object = {}): [string, [Action]] => [
-  REDUCE,
-  [{ ...more, type }],
-];
 /** What stands on the overview is one word or figure; anything else is not for it. */
 const shownOf = (v: unknown): string | number | boolean | null =>
   typeof v === "string"
@@ -135,8 +129,7 @@ export class Runs {
     const d = run.data;
     const m = declared(d.manifest);
     const { name } = m;
-    const { own, own_label, version, params, keys } = d;
-    const report = m.old ? d.report : d.memory;
+    const { version, params, keys } = d;
     this.#store.report("strategy", {
       id: run.id,
       state: run.state,
@@ -144,7 +137,7 @@ export class Runs {
       health: this.#store.get("strategy_health", run.id)?.state ?? "well",
       updated_at: d.worked_at ?? "",
       ...{ name, kind: kindOf(m), trades: trades(m) },
-      ...{ own, own_label, version, params, report, keys },
+      ...{ version, params, report: d.memory, keys },
       overview: Object.entries(m.state).flatMap(([field, { overview, label, unit }]) =>
         overview ? [{ label, unit, value: shownOf(d.memory[field] ?? d.params[field]) }] : [],
       ),
@@ -213,11 +206,37 @@ export class Runs {
 
   restarted(): void {
     for (const run of this.#store.all("strategy_run"))
+      if (!writtenIn(run.data.manifest).readable) this.#unreadable(run);
       // Still a draft: the version became current just before the engine went down.
-      this.#act(
-        run.id,
-        this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
-      );
+      else
+        this.#act(
+          run.id,
+          this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
+        );
+  }
+
+  /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it
+   * is taken off and the owner told, who has to look after what it holds. */
+  #unreadable(run: Run): void {
+    const { id, data: d } = run;
+    const { manifest } = writtenIn(d.manifest);
+    Object.assign(d, { manifest, memory: {}, params: {}, todo: [], funds: null, has: null });
+    Object.assign(d, { began: null, failures: 0 });
+    delete d.timers;
+    this.#store.tx(() => {
+      this.#store.save(run);
+      this.#store.dropPoints(id);
+    });
+    if (this.#move(id, "TAKEN_OFF").length) {
+      this.#orders.withdraw({ strategy: id }, "策略下线了");
+      const what = "下线了，引擎不再支持它的写法";
+      const lines = ["它的持仓现在没有策略盯着", "要继续，请换上新写法的版本"];
+      this.#trouble(id, { what, of: manifest.name, lines });
+    }
+    // No process of it was started since the engine is up, so there is none to wind down.
+    this.#move(id, "RESTARTED");
+    this.report(this.#the(id));
+    this.#versions.reportAll(id);
   }
 
   #takeOff(id: string): string {
@@ -294,7 +313,6 @@ export class Runs {
         () => {},
       );
       live.box = await unless(signal, starting);
-      if (m.old) await this.#call(id, live, "start", []);
       this.#move(id, "HEARTBEAT");
       this.#wind(id, m);
       const seconds = (): number => performance.now() / 1000;
@@ -311,8 +329,8 @@ export class Runs {
         }
         const todo = typeof next !== "string";
         try {
-          if (!todo) await this.#call(id, live, ...(m.old ? asTick : asAction(next)));
-          else if (this.#tryFirst(id, next)) await this.#call(id, live, next[0], next[1], true);
+          if (!todo) await this.#call(id, live, { type: next });
+          else if (this.#tryFirst(id, next)) await this.#call(id, live, next[0], true);
         } catch (e) {
           if (!(e instanceof Failed)) throw e;
           if (todo) this.#failFirst(id, e.said ?? FAULTY);
@@ -336,10 +354,10 @@ export class Runs {
     this.#act(id, this.#move(id, event));
   }
 
-  /** Sets its timers when it was just put on. One of the older form starts them anew each time. */
+  /** Sets its timers when it was just put on. */
   #wind(id: string, m: Manifest): void {
     const run = this.#the(id);
-    if (run.data.timers !== undefined && !m.old) return;
+    if (run.data.timers !== undefined) return;
     run.data.timers = firstTimes(m, this.#store.now());
     this.#store.save(run);
   }
@@ -357,17 +375,17 @@ export class Runs {
     for (const [name, t] of Object.entries(timers))
       if ("at" in t && left(times[name]!) <= 0) {
         times[name] = nextTime(t, new Date(times[name]!), now);
-        todo.push([...asAction(name), 0]);
+        todo.push([{ type: name }, 0]);
         changed = true;
       }
     if (changed) store.save(run);
-    const ready = todo.find((t) => t[4] === undefined || left(t[4]) <= 0);
+    const ready = todo.find((t) => t[3] === undefined || left(t[3]) <= 0);
     if (ready) return ready;
     const [soonest] = Object.keys(timers).sort((a, b) => left(times[a]!) - left(times[b]!));
     if (soonest === undefined || left(times[soonest]!) > 0)
       return Math.min(
         LONGEST_SLEEP,
-        ...todo.map((t) => left(t[4]!)),
+        ...todo.map((t) => left(t[3]!)),
         ...(soonest === undefined ? [] : [left(times[soonest]!)]),
       );
     times[soonest] = nextTime(timers[soonest]!, new Date(times[soonest]!), now);
@@ -409,55 +427,41 @@ export class Runs {
     const m = declared(d.manifest);
     const opens = this.#store.get("opens_switch", run.id)?.state !== "paused";
     const now = iso(this.#store.now());
-    if (!m.old)
-      return {
-        ...{ now, opens, state: { ...d.memory, ...d.params } },
-        ...{ access: m.permissions.access, web: Object.keys(m.permissions.web) },
-      };
     return {
-      params: d.params,
-      memory: d.memory,
-      state: d.own,
-      ...{ now, opens },
-      transitions: m.old.states.transitions,
-      orders: Object.fromEntries(
-        this.#orders
-          .live(run.id)
-          .map((o) => [o.id, { state: o.state, kind: o.data.kind, order: o.data.order }]),
-      ),
+      ...{ now, opens, state: { ...d.memory, ...d.params } },
+      ...{ access: m.permissions.access, web: Object.keys(m.permissions.web) },
     };
   }
 
   /** Counts a try before it is made: what brings the process down is not tried for ever. A command
-   * is run once at most, what comes at a time of day up to three times. How an order ended is told a
-   * reducer until it took it, ever more seldom; one of the older form three times. */
+   * is run once at most, what comes at a time of day up to three times. How an order ended is told
+   * until it was taken in, ever more seldom. */
   #tryFirst(id: string, next: Todo): boolean {
     const run = this.#the(id);
     const { todo } = run.data;
+    const m = declared(run.data.manifest);
     const [first] = todo.splice(
       todo.findIndex((t) => JSON.stringify(t) === JSON.stringify(next)),
       1,
     ) as [Todo];
     todo.unshift(first);
-    const lasts = first[0] === REDUCE && (first[1][0] as Action).type === ENDED;
-    const command = Boolean(first[3]) || first[0] === "command" || first[0] === "hear";
-    if (lasts) {
-      const rest = Math.min(300, 2 ** first[2]);
-      first[3] ??= null;
-      first[4] = iso(plus(this.#store.now(), rest));
-    } else if (first[2] >= (command ? 1 : 3)) {
-      this.write(id, "error", `given up: ${first[0]} ${JSON.stringify(first[1]).slice(0, 200)}`);
+    if (first[0].type === ENDED) {
+      const rest = Math.min(300, 2 ** first[1]);
+      first[2] ??= null;
+      first[3] = iso(plus(this.#store.now(), rest));
+    } else if (first[1] >= (first[2] || heard(m).includes(first[0].type) ? 1 : 3)) {
+      this.write(id, "error", `given up: ${JSON.stringify(first[0]).slice(0, 200)}`);
       this.#dropFirst(id, "它执行到一半挂了");
       return false;
     }
-    first[2] += 1;
+    first[1] += 1;
     this.#store.save(run);
     return true;
   }
 
   /** It raised. How an order ended stays and is told again. */
   #failFirst(id: string, why: string): void {
-    if (this.#the(id).data.todo[0]![4] === undefined) this.#dropFirst(id, why);
+    if (this.#the(id).data.todo[0]![3] === undefined) this.#dropFirst(id, why);
   }
 
   #dropFirst(id: string, why: string): void {
@@ -469,7 +473,7 @@ export class Runs {
   /** Crosses the first thing off. What came of a command is kept for who asked, across a restart
    * too, so that asking again never runs it again. */
   #ended(run: Run, ok: boolean, text: string): void {
-    const request = run.data.todo.shift()?.[3];
+    const request = run.data.todo.shift()?.[2];
     if (!request) return;
     const came = Object.entries({
       ...run.data.came_of,
@@ -493,12 +497,11 @@ export class Runs {
   }
 
   /** Something for the strategy to do, kept until it has done it, across restarts too. */
-  #give(id: string, method: string, args: unknown[], request?: string): void {
+  #give(id: string, action: Action, request?: string): void {
     const run = this.#get(id);
-    // How an order ended is all that a reducer hears of it: it waits until the strategy is on again.
-    const ended = method === REDUCE && (args[0] as Action).type === ENDED;
-    if (run === null || (run.state === "off" && !ended)) return;
-    const todo: Todo = [method, args, 0];
+    // How an order ended is all that it hears of it: that waits until the strategy is on again.
+    if (run === null || (run.state === "off" && action.type !== ENDED)) return;
+    const todo: Todo = [action, 0];
     if (request !== undefined) todo.push(request);
     run.data.todo.push(todo);
     this.#store.save(run);
@@ -506,13 +509,7 @@ export class Runs {
   }
 
   /** `first`: this is the first thing of the strategy's list, crossed off with the answer. */
-  async #call(
-    id: string,
-    live: Live,
-    method: string,
-    args: unknown[],
-    first = false,
-  ): Promise<void> {
+  async #call(id: string, live: Live, action: Action, first = false): Promise<void> {
     const run = this.#the(id);
     const { keys } = run.data;
     const manifest = declared(run.data.manifest);
@@ -530,9 +527,7 @@ export class Runs {
       // The platform's own key for it to look orders up with is not the strategy's to use.
       if (own && !reads(manifest))
         throw new Refused(
-          manifest.old
-            ? `它没有声明要看账户（manifest 的 keys 里没有 read），不能读 ${path}`
-            : `它没有声明要看账户（permissions.okx.access 里没有 account），不能读 ${path}`,
+          `它没有声明要看账户（permissions.okx.access 里没有 account），不能读 ${path}`,
         );
       if (!own && !access.includes("market"))
         throw new Refused(
@@ -547,10 +542,8 @@ export class Runs {
     };
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
       try {
-        if (what === "read" || what === "okx" || what === "web") {
+        if (what === "okx" || what === "web") {
           this.#counted(id);
-          if (what === "read" && manifest.old)
-            return await (at === null ? site : okx)(given[0], given[1]);
           if (what === "web") return await site(given[0], given[1]);
           const answer = await okx(given[0], given[1]);
           return this.#venues[at!].trading.parseRead(answer);
@@ -576,7 +569,7 @@ export class Runs {
 
     const said = await unless(
       live.end.signal,
-      live.box!.call(method, args, {
+      live.box!.call("reduce", [action], {
         context: this.#context(run),
         answers,
         seconds: this.#config.pace.call,
@@ -586,7 +579,7 @@ export class Runs {
       this.store(id, said, prepared, first, given);
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
-      this.write(id, "error", `what ${method} did was not stored: ${e.message}`);
+      this.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
       this.#faulty(id);
       if (first) this.#failFirst(id, FAULTY);
     }
@@ -617,7 +610,7 @@ export class Runs {
     if (!Array.isArray(said.did) || !said.did.every(Array.isArray))
       throw new Refused("what it did is no list");
     const m = declared(d.manifest);
-    const memory = m.old ? said.memory : this.#mine(m, said.memory, given);
+    const memory = this.#mine(m, said.memory, given);
     const withdrawn: Withdrawn[] = [];
     store.tx(() => {
       d.memory = memory;
@@ -627,9 +620,7 @@ export class Runs {
         this.#ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
       }
       for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, prepared, withdrawn);
-      if (!m.old) this.#keep(run, m);
-      if (bytes(d.report) > MOST_BYTES)
-        throw new Refused(`a report is at most ${MOST_BYTES} bytes`);
+      this.#keep(run, m);
       store.save(run);
       const health = store.get("strategy_health", id);
       if (health?.state === "failing") store.move(health, "WORKED");
@@ -649,7 +640,7 @@ export class Runs {
       this.#orders.withdraw({ strategy: id, ...which }, why);
   }
 
-  /** What is left of a reducer's state without what only the owner changes. */
+  /** What is left of its state without what only the owner changes. */
   #mine(
     m: Manifest,
     state: Record<string, unknown>,
@@ -687,14 +678,9 @@ export class Runs {
   #do(run: Run, did: unknown[], prepared: OrderData | null, withdrawn: Withdrawn[]): void {
     const d = run.data;
     const [what, a, b] = did;
-    if (what === "move" && typeof a === "string") this.#own(run, a);
-    else if (what === "report" && object(a)) Object.assign(d.report, a);
-    else if (what === "metric" && typeof a === "string" && typeof b === "number") {
-      if (!d.metrics.includes(a)) throw new Refused(`ui.json shows no metric ${a}`);
-      this.#figure(run, a, b);
-    } else if (what === "notify" && typeof a === "string") {
+    if (what === "notify" && typeof a === "string") {
       const more = typeof b === "string" ? b : "";
-      // One that says it all in one text, as versions before could only, has no first line.
+      // One that says it all in one long text has no first line.
       const [first, rest] = more || a.length <= FIRST_LINE ? [a, more] : ["有消息", a];
       this.#notices.say("alert", {
         ...{ tone: "says", what: first.slice(0, FIRST_LINE), of: d.manifest.name, lines: [] },
@@ -723,19 +709,6 @@ export class Runs {
     withdrawn.push({ kind: "open", why: "策略暂停了开仓" });
   }
 
-  #own(run: Run, event: string): void {
-    const d = run.data;
-    const { transitions, labels } = declared(d.manifest).old!.states;
-    const t = transitions.find((x) => x.on === event && x.from.includes(d.own));
-    if (t === undefined) throw new Refused(`${event} from ${d.own} is not declared`);
-    this.#store.record("strategy_own", run.id, event, d.own, t.to);
-    d.own = t.to;
-    d.own_label = labels[t.to]!;
-    this.#store.save(run);
-    // Whether another version could take over depends on this state.
-    this.#versions.reportAll(run.id);
-  }
-
   write(id: string, level: "info" | "warning" | "error", text: string): void {
     const version = this.#get(id)?.data.version ?? "";
     const at = iso(this.#store.now());
@@ -746,10 +719,9 @@ export class Runs {
 
   orderEnded(id: string, order: EndedOrder): void {
     const run = this.#get(id);
-    if (run === null) return;
+    if (run === null || !this.#versions.readable(run.data.version)) return;
     const { state: result, ...rest } = order;
-    if (declared(run.data.manifest).old) this.#give(id, "order", [order]);
-    else this.#give(id, ...asAction(ENDED, { order: { ...rest, result } }));
+    this.#give(id, { type: ENDED, order: { ...rest, result } });
   }
 
   /** A command the owner signed: whether it was done, and what there is to say of it. */
@@ -765,16 +737,10 @@ export class Runs {
     if (run !== null && m !== null && Object.hasOwn(buttons, name)) {
       const asked =
         Object.hasOwn(run.data.came_of ?? {}, request) ||
-        run.data.todo.some((t) => t[3] === request);
+        run.data.todo.some((t) => t[2] === request);
       if (!asked) {
         if (run.state !== "running") return [false, "它现在没有运行，不能执行"];
-        // The older form took one value and declared none.
-        if (m.old) {
-          this.#give(id, "command", [name, value], request);
-          return this.cameOf(id, request);
-        }
         const input = value ?? {};
-        if (typeof input !== "object") return [false, "这个按钮的内容要写明名字"];
         const wants = buttons[name]!.input;
         for (const word of new Set([...Object.keys(wants), ...Object.keys(input)])) {
           if (!Object.hasOwn(wants, word)) return [false, `这个按钮不要 ${word}`];
@@ -782,7 +748,7 @@ export class Runs {
           if (!inRange(wants[word]!, input[word]))
             return [false, `“${wants[word]!.label}”的这个值不在允许的范围里`];
         }
-        this.#give(id, ...asAction(name, input), request);
+        this.#give(id, { ...input, type: name }, request);
       }
       return this.cameOf(id, request);
     }
@@ -827,7 +793,7 @@ export class Runs {
     });
     const labels = Object.keys(given).map((name) => `“${params[name]!.label}”`);
     this.#orders.withdraw({ strategy: id }, `你改了参数${labels.join("、")}`);
-    if (!m.old) this.#give(id, ...asAction("set", { changed: Object.keys(given) }));
+    this.#give(id, { type: "set", changed: Object.keys(given) });
     return "";
   }
 
@@ -861,16 +827,14 @@ export class Runs {
     const run = this.#get(id);
     if (run === null || run.state !== "running") return "this strategy is not running";
     const m = declared(run.data.manifest);
-    if (m.old && m.old.kind !== "agent") return "only a strategy of kind agent hears an agent";
-    if (!m.old && !heard(m).includes(action)) {
+    if (!heard(m).includes(action)) {
       const may = heard(m).join(", ");
       return may
         ? `it hears an agent only by these actions: ${may}`
         : "this strategy hears no agent";
     }
     if (run.data.todo.length >= 20) return "it has not caught up with what it was told before";
-    if (m.old) this.#give(id, "hear", [sender, message]);
-    else this.#give(id, ...asAction(action, { from: sender, message }));
+    this.#give(id, { type: action, from: sender, message });
     return "";
   }
 

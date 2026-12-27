@@ -13,15 +13,16 @@ import {
 } from "../src/package.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
 import { MAX_PAGE_BYTES } from "../src/page.ts";
-import { looker, watcher } from "./samples.ts";
+import { looker } from "./samples.ts";
 
-const read = (edit: (m: any) => void = () => {}, files = looker()) => {
+const read = (edit: (m: any) => void = () => {}) => {
+  const files = looker();
   const m = JSON.parse(files["manifest.json"]!);
   edit(m);
-  return readPackage({ ...files, "manifest.json": JSON.stringify(m) }, { old: "type" in m });
+  return readPackage({ ...files, "manifest.json": JSON.stringify(m) });
 };
-const manifest = (edit?: (m: any) => void, files?: Record<string, string>): Manifest => {
-  const r = read(edit, files);
+const manifest = (edit?: (m: any) => void): Manifest => {
+  const r = read(edit);
   if (!r.ok) throw new Error(r.problems.join("\n"));
   return declared(r.manifest);
 };
@@ -51,8 +52,8 @@ describe("a package", () => {
     expect(heard(m)).toEqual(["idea"]);
     expect(kindOf(m)).toBe("agent");
     expect(keysOf(m)).toEqual(["trade", "read"]);
-    expect(fundsOf(m, null)).toEqual({ metric: "funds", coin: "BTC" });
-    expect(fundsOf(manifest(), null)).toBeNull();
+    expect(fundsOf(m)).toEqual({ metric: "funds", coin: "BTC" });
+    expect(fundsOf(manifest())).toBeNull();
   });
   it.each([
     ["a permission nobody knows", (v: any) => v.permissions.okx.access.push("withdraw"), "access"],
@@ -123,7 +124,7 @@ describe("a package", () => {
       (v: any) => (v.actions.look.input = { n: { label: "数", default: 1 } }),
       "定时的 action 没有 input",
     ],
-    ["a field of the older form", (v: any) => (v.states = {}), "states"],
+    ["a field there is not", (v: any) => (v.states = {}), "states"],
   ])("is refused with %s", (_, edit, says) => {
     expect(why(edit)).toContain(says);
   });
@@ -178,11 +179,7 @@ describe("what a package may do", () => {
       [["currency 固定为 ETH"]],
     );
     expect(added(manifest(), before)).toEqual([]);
-    // One of the older form reads the same market.
-    expect(added(manifest(), manifest(undefined, watcher()))).toEqual([]);
-    expect(added(manifest(trading), manifest(undefined, watcher())).map((p) => p.says)).toEqual([
-      "能请你签订单",
-    ]);
+    expect(added(manifest(trading), manifest()).map((p) => p.says)).toEqual(["能请你签订单"]);
   });
   it("gives the types its code is written against", () => {
     const types = typesOf(manifest(web({ vary: ["instrument_name"] })));
@@ -199,4 +196,14 @@ it("a manifest read as its file has it says the same as one that was checked", (
   expect(read.ok && manifestIn(JSON.parse(files["manifest.json"]!))).toEqual(
     read.ok && declared(read.manifest),
   );
+});
+
+it("a manifest of a time with other rules has its name and may do nothing", () => {
+  const old = { type: "strategy", id: "old-one", name: "旧策略", keys: ["trade"], venue: "okx" };
+  const m = manifestIn(old);
+  expect(m).toMatchObject({ id: "old-one", name: "旧策略", state: {}, actions: {} });
+  expect([keysOf(m), permissionsOf(m), fundsOf(m)]).toEqual([[], [], null]);
+  expect(manifestIn(null).name).toBe("");
+  const r = readPackage({ ...looker(), "manifest.json": JSON.stringify(old) });
+  expect(r.ok).toBe(false);
 });

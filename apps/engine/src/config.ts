@@ -15,6 +15,7 @@ export const PACE = {
   poll: 2,
   /** The longest a strategy may take over one call. */
   call: 60,
+  load: 60,
   /** How long the owner is kept waiting for what a command came to. */
   command: 15,
 };

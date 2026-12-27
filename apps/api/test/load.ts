@@ -109,7 +109,6 @@ export async function fill(w: h.Worker) {
         id: `strategy-${s}`,
         name: `策略 ${s}`,
         state: "running",
-        own: "holding",
         version: `strategy-${s}@99`,
         funds: { metric: "funds", coin: "BTC", now: 0.03 },
         params: { capital: 0.02, budget: 0.001, buy_below: 55, take_profit: 50 },

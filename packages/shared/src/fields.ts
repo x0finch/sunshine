@@ -1,4 +1,4 @@
-// What the manifests of both forms are made of.
+// What a manifest is made of.
 import { z } from "zod";
 
 export const slug = z

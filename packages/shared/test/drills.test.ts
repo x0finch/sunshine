@@ -37,7 +37,6 @@ it("every drill named by a rule is there", () => {
       "looks",
       "moves",
       "offline",
-      "older",
       "opening",
       "orders",
       "pages",

@@ -122,8 +122,8 @@ Call check_package, fix everything it lists, compile, then submit_package with a
 changed and why. When only page.html changed the owner is told so, and the strategy is not restarted.
 Your code is first loaded once the owner approved it: when that fails, or migrate does, the version
 before stays and its logs say why. Read the logs after it goes live.
-Some strategies are still of the older form, with ui.json and a class. They go on running; a new
-version of one is written as above, and starts from initial with no order open.
+A version with ui.json and a class is of a form that no longer runs: write it anew as above. The new
+one starts from initial, with no order of the old one open and no parameter of it kept.
 
 ## A whole example
 ${files}

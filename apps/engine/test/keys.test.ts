@@ -3,7 +3,7 @@ import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ACCOUNT, READ, TRADE, typed } from "./okx.ts";
-import { play, trader, type Stage } from "./stage.ts";
+import { INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
 const OTHER = typed("read-2", "secret-2", "pass-2");
 const off = async (s: Stage): Promise<void> => {
@@ -140,24 +140,33 @@ play("a strategy that trades needs both keys of one account", async (s) => {
 
 play("a strategy gets the keys it declared and no others", async (s) => {
   await s.open();
-  const reads = await s.submit(trader({ keys: ["read"] }));
+  const reads = await s.submit(trader({ access: ["market", "account"] }));
   const { hash } = s.front.packages.at(-1)!;
   expect((await s.ask("approve", reads, { hash, keys: s.keys })).text).toBe(
     "这个策略不需要交易密钥",
   );
   await s.done(s.approve(reads));
-  await s.command("try", 'ctx.read("/api/v5/account/config").data[0].uid');
+  await s.run('ctx.okx.get("/api/v5/account/config")[0].uid');
   await s.logged(`'${ACCOUNT}'`);
-  await s.command("buy");
+  await s.press("buy", { size: 1 });
+  await s.logged("propose is not a function");
+  // Nor does it help to ask the engine behind the back of `ctx`.
+  const order = { instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05" };
+  const forged = JSON.stringify({ ask: "propose", args: ["open", order, "测试", 10] });
+  await s.run(`load("node:fs").then((fs) => {
+    fs.writeSync(4, ${JSON.stringify(`${forged}\n`)});
+    const answer = Buffer.alloc(1000);
+    return answer.toString("utf8", 0, fs.readSync(3, answer));
+  })`);
   await s.logged("没有下单权限");
   // One that only trades has a read-only key too, but it is the platform's.
   await s.done(s.approve(await s.submit(trader())));
-  await s.command("try", 'ctx.read("/api/v5/account/config").data[0].uid');
+  await s.run('ctx.okx.get("/api/v5/account/config")[0].uid');
   await s.logged("没有声明要看账户");
-  await s.command("try", 'ctx.read("/api/v5/market/index-tickers", { instId: "BTC-USD" }).code');
-  await s.logged("'0'");
+  await s.run('ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }).length');
+  await s.logged("1");
   // One that needs none gets none.
-  const none = await s.submit(trader({ keys: [] }));
+  const none = await s.submit(trader({ access: ["market"] }));
   const asked = { hash: s.front.packages.at(-1)!.hash, keys: { trade: null, read: s.keys.read } };
   expect((await s.ask("approve", none, asked)).text).toBe("这个策略不需要只读密钥");
   await s.done(s.approve(none));
@@ -239,7 +248,7 @@ play("a key deleted at the venue is seen, said and replaced", async (s) => {
     s.front.said.some((t) => t.includes("不能用了") && t.includes("试单 要换一把")),
   );
   expect(s.trader.trouble).toContain("只读密钥不能用");
-  await s.command("buy");
+  await s.press("buy", { size: 1 });
   await s.logged("密钥不能用了");
   // A new key of the same account takes its place, and the strategy goes on.
   s.okx.add(OTHER, s.okx.keys[READ.key!]!);

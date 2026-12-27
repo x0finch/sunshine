@@ -19,7 +19,6 @@ import type {
   VersionRecord,
 } from "@sunshine/shared/records";
 import type { Locked } from "@sunshine/shared/requests";
-import type { AnyManifest, PageSpec } from "@sunshine/shared/package";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { messageOf, type Said } from "./messages.ts";
 import { sweep } from "./state.ts";
@@ -159,15 +158,6 @@ export async function order(env: Env, id: string): Promise<OrderPage> {
 
 const VERSION_ROW = (env: Env, where: string, ...values: unknown[]) =>
   env.DB.prepare(`SELECT ${VERSION} FROM versions WHERE ${where}`).bind(...values);
-const parse = (files: string) => {
-  const f = JSON.parse(files) as Record<string, string>;
-  return {
-    files: f,
-    manifest: JSON.parse(f["manifest.json"]!) as AnyManifest,
-    page: f["ui.json"] ? (JSON.parse(f["ui.json"]) as PageSpec) : null,
-  };
-};
-
 /** `days` of each metric in at most 300 points: the last value of each equal stretch of time. */
 export async function metrics(env: Env, id: string, days: number): Promise<Metrics> {
   // Without MATERIALIZED SQLite works out the stretch again for every row.
@@ -190,15 +180,10 @@ export async function metrics(env: Env, id: string, days: number): Promise<Metri
 export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   await sweep(env.DB);
   const db = env.DB;
-  const [s, versions, history, switched, params] = await db.batch([
+  const [s, versions, history, params] = await db.batch([
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' AND id = ?").bind(id),
     VERSION_ROW(env, "package = ? ORDER BY n DESC LIMIT 100", id),
     steps(env, "strategy_run", id),
-    db
-      .prepare(
-        "SELECT at, id AS version FROM transitions WHERE machine = 'package_version' AND to_state = 'current' AND id LIKE ? || '@%' ORDER BY at",
-      )
-      .bind(id),
     db
       .prepare(
         `SELECT created_at at, j.key name, json_quote(j.value) value FROM requests, json_each(request, '$.params') j
@@ -209,22 +194,18 @@ export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   const rows = (versions!.results as VersionRow[]).map(version);
   if (rows.length === 0) throw new Refusal(404, "没有这个策略");
   const shown = rows.find((v) => v.state === "current") ?? rows[0]!;
-  const files = parse(
+  const manifest = JSON.parse(
     (await db
       // Its page comes apart: this is asked for every three seconds.
-      .prepare(
-        `SELECT json_remove(files, '$."page.html"', '$."strategy.ts"') files FROM versions WHERE id = ?`,
-      )
+      .prepare(`SELECT files ->> '$."manifest.json"' manifest FROM versions WHERE id = ?`)
       .bind(shown.id)
-      .first<string>("files"))!,
-  );
+      .first<string>("manifest"))!,
+  ) as unknown;
   return {
     strategy: data<StrategyRecord>(s!.results as { data: string }[]).map(whole)[0] ?? null,
-    manifest: files.manifest,
-    page: files.page,
+    manifest,
     versions: rows,
     steps: history!.results as Transition[],
-    switches: switched!.results as StrategyPage["switches"],
     params: (params!.results as { at: string; name: string; value: string }[]).map((p) => ({
       ...p,
       value: JSON.parse(p.value) as unknown,
@@ -232,7 +213,7 @@ export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   };
 }
 
-/** The page a version brings, which never changes. Null for one of the older form. */
+/** The page a version brings, which never changes. Null where it has none, as one of a time with other rules. */
 export async function versionHtml(env: Env, id: string): Promise<{ html: string | null }> {
   const v = await env.DB.prepare(`SELECT files ->> '$."page.html"' html FROM versions WHERE id = ?`)
     .bind(id)

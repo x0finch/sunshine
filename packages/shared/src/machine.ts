@@ -1,6 +1,5 @@
 import agent from "../../../contracts/machines/agent.json" with { type: "json" };
 import app_start from "../../../contracts/machines/app_start.json" with { type: "json" };
-import chart_touch from "../../../contracts/machines/chart_touch.json" with { type: "json" };
 import command from "../../../contracts/machines/command.json" with { type: "json" };
 import confirm_dialog from "../../../contracts/machines/confirm_dialog.json" with { type: "json" };
 import emergency_stop from "../../../contracts/machines/emergency_stop.json" with { type: "json" };
@@ -35,7 +34,6 @@ export interface Machine {
 export const MACHINES = {
   agent,
   app_start,
-  chart_touch,
   command,
   confirm_dialog,
   emergency_stop,
@@ -63,7 +61,6 @@ export const MACHINES = {
 export type MachineName =
   | "agent"
   | "app_start"
-  | "chart_touch"
   | "command"
   | "confirm_dialog"
   | "emergency_stop"

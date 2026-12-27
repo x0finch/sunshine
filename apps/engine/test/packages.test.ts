@@ -72,6 +72,7 @@ play("the buyer buys low, sells half when asked to and then the rest", async (s)
 play("the desk keeps an agent to what the owner set", async (s) => {
   await s.open();
   const run = await put(s, "idea-desk");
+  await s.told("Agent 期权分析师 第 1 版 待审核");
   const tell = (message: Json): Promise<Json> =>
     s.send(s.request("tell", "idea-desk", { action: "idea", message, from: "claude" }), null);
   const instrument = INSTRUMENT;

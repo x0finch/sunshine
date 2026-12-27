@@ -2,12 +2,10 @@
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
 import type { VenueId } from "@sunshine/venues/request";
-import { address, inRange, key, Param, PLATFORM_COMMANDS, text } from "./fields.ts";
-import { OldManifest, oldManifestProblems, oldPageProblems, where, type PageSpec } from "./old.ts";
+import { address, inRange, key, Param, PLATFORM_COMMANDS, slug, text } from "./fields.ts";
 import { MAX_PAGE_BYTES, webPageProblems } from "./page.ts";
 
 export { inRange, PLATFORM_COMMANDS, type Param } from "./fields.ts";
-export { OldManifest, type PageSpec } from "./old.ts";
 
 const field = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "小写字母开头，字母、数字和下划线");
 /** A query's name as sites have them. */
@@ -107,9 +105,10 @@ export const every = (said: string): number =>
 
 const few = <T>(most: number, r: z.ZodType<T>) =>
   r.refine((v) => Object.keys(v as object).length <= most, `最多 ${most} 个`);
-export const NewManifest = z.strictObject({
-  id: OldManifest.shape.id,
-  name: OldManifest.shape.name,
+/** As it stands in the file. */
+export const Written = z.strictObject({
+  id: slug,
+  name: z.string().max(40).regex(/\S/, "名字不能是空的"),
   permissions: z.strictObject({
     okx: Exchange.optional(),
     web: few(20, z.record(field, Site)).default({}),
@@ -117,73 +116,34 @@ export const NewManifest = z.strictObject({
   state: few(60, z.record(field, Field)).default({}),
   actions: few(30, z.record(key, Act)).default({}),
 });
-export type NewManifest = z.infer<typeof NewManifest>;
-/** As it stands in the file, in either form. */
-export type AnyManifest = NewManifest | OldManifest;
+export type Written = z.infer<typeof Written>;
 
-type Declared = Omit<NewManifest, "permissions"> & {
+/** What a package declares. */
+export interface Manifest extends Omit<Written, "permissions"> {
   permissions: {
     /** The one exchange it reads and trades on, or null. */
     venue: VenueId | null;
     access: Access[];
     why: string;
-    /** `vary` is null where the code may fill in what it likes, as the older form could. */
-    web: Record<string, Omit<z.infer<typeof Site>, "vary"> & { vary: string[] | null }>;
-  };
-};
-/** What a package declares, whichever form it was written in. */
-export interface Manifest extends Declared {
-  /** The older form itself, for what only it has; null for a reducer. */
-  old: OldManifest | null;
-}
-
-/** One reading of both forms, so that nothing beyond it asks which a package is. */
-export function declared(m: AnyManifest): Manifest {
-  if (!("type" in m)) {
-    const { okx, web } = m.permissions;
-    const venue = okx ? ("okx" as const) : null;
-    return {
-      ...m,
-      permissions: { venue, access: okx?.access ?? [], why: okx?.why ?? "", web },
-      old: null,
-    };
-  }
-  // A version from before `keys` declares none and proposes nothing.
-  const keys = m.keys ?? [];
-  const open = m.venue === "public";
-  const access: Access[] = open
-    ? []
-    : ["market", ...(keys.includes("read") ? (["account"] as const) : [])];
-  if (keys.includes("trade")) access.push("trade");
-  const plain = { history: false, overview: false };
-  return {
-    id: m.id,
-    name: m.name,
-    permissions: {
-      venue: m.venue === "public" ? null : m.venue,
-      access,
-      why: "",
-      web: Object.fromEntries(
-        (open ? m.urls : []).map((url) => [url, { url, query: {}, vary: null, why: "" }]),
-      ),
-    },
-    state: Object.fromEntries(
-      Object.entries(m.params).map(([name, p]) => [name, { ...plain, ...p, edit: "owner" }]),
-    ),
-    actions: Object.fromEntries(
-      Object.entries(m.commands).map(([name, c]) => [name, { ...c, input: {} }]),
-    ),
-    old: m,
+    web: Record<string, z.infer<typeof Site>>;
   };
 }
+export function declared(m: Written): Manifest {
+  const { okx, web } = m.permissions;
+  const venue = okx ? ("okx" as const) : null;
+  return { ...m, permissions: { venue, access: okx?.access ?? [], why: okx?.why ?? "", web } };
+}
 
-/** The same of one as its file has it, where what is left out is not filled in yet. */
-export const manifestIn = (source: unknown): Manifest =>
-  declared(
-    typeof source === "object" && source !== null && "type" in source
-      ? OldManifest.parse(source)
-      : NewManifest.parse(source),
-  );
+/** One read from its file. What cannot be read, such as a version of a time with other rules, has its
+ * name and may do nothing. */
+export function writtenIn(source: unknown): { readable: boolean; manifest: Written } {
+  const read = Written.safeParse(source);
+  if (read.success) return { readable: true, manifest: read.data };
+  const { id = "", name = "" } = (source ?? {}) as Record<string, unknown>;
+  const nothing = { permissions: { web: {} }, state: {}, actions: {} };
+  return { readable: false, manifest: { id: String(id), name: String(name || id), ...nothing } };
+}
+export const manifestIn = (source: unknown): Manifest => declared(writtenIn(source).manifest);
 
 /** Whether it proposes orders. */
 export const trades = (m: Manifest): boolean => m.permissions.access.includes("trade");
@@ -193,7 +153,7 @@ export const reads = (m: Manifest): boolean => m.permissions.access.includes("ac
 export const personal = (m: Manifest): boolean => trades(m) || reads(m);
 /** Whether its code fills in anything of an outside address. */
 export const varies = (m: Manifest): boolean =>
-  Object.values(m.permissions.web).some((s) => s.vary === null || s.vary.length > 0);
+  Object.values(m.permissions.web).some((s) => s.vary.length > 0);
 
 /** The keys the owner picks for it. An order takes both, whatever the strategy itself reads: the
  * platform looks orders and positions up with the read-only one. */
@@ -220,18 +180,11 @@ export const heard = (m: Manifest): string[] =>
   Object.keys(m.actions).filter((name) => m.actions[name]!.from === "agent");
 /** What it is, in one word: who decides, or that nobody trades. */
 export const kindOf = (m: Manifest): "code" | "agent" | "monitor" =>
-  m.old?.kind ?? (heard(m).length ? "agent" : trades(m) ? "code" : "monitor");
+  heard(m).length ? "agent" : trades(m) ? "code" : "monitor";
 
 /** Which figure is all it has, and in which coin: the first of its overview that is counted in a coin
  * and whose history is kept. The platform draws that one over time and adds strategies up by it. */
-export function fundsOf(
-  m: Manifest,
-  page: PageSpec | null,
-): { metric: string; coin: string } | null {
-  if (m.old) {
-    const props = Object.values(page?.elements ?? {}).find((e) => e.type === "Funds")?.props;
-    return props ? { metric: props.metric as string, coin: props.coin as string } : null;
-  }
+export function fundsOf(m: Manifest): { metric: string; coin: string } | null {
   const found = Object.entries(m.state).find(
     ([, f]) => f.history && f.overview && /^[A-Z][A-Z0-9]{1,9}$/.test(f.unit),
   );
@@ -239,7 +192,7 @@ export function fundsOf(
 }
 
 export const MOST_ON_OVERVIEW = 3;
-function manifestProblems(m: NewManifest): string[] {
+function manifestProblems(m: Written): string[] {
   const out: string[] = [];
   const d = declared(m);
   const taken = [...Object.keys(PLATFORM_COMMANDS), "order_ended", "set"];
@@ -265,15 +218,12 @@ export const CODE = "strategy.ts";
 export const PAGE = "page.html";
 export const MAX_PACKAGE_BYTES = 128 * 1024;
 const FILES = [CODE, "manifest.json", PAGE];
-const OLD_FILES = [CODE, "manifest.json", "ui.json"];
 export const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
 
-/** The files of a package read and checked; every problem at once, so an agent fixes them in one go.
- * One of the older form is read only where it was approved long ago, never where it comes in. */
+/** The files of a package read and checked; every problem at once, so an agent fixes them in one go. */
 export function readPackage(
   files: Record<string, string>,
-  { old = false } = {},
-): { ok: true; manifest: AnyManifest } | { ok: false; problems: string[] } {
+): { ok: true; manifest: Written } | { ok: false; problems: string[] } {
   const no = (...problems: string[]) => ({ ok: false as const, problems });
   const { [PAGE]: page, ...rest } = files;
   if (Object.values(rest).reduce((n, f) => n + bytesOf(f), 0) > MAX_PACKAGE_BYTES)
@@ -290,25 +240,22 @@ export function readPackage(
     }
   };
   try {
-    const source = parse("manifest.json");
-    const older = typeof source === "object" && source !== null && "type" in source;
-    if (older && !old)
-      return no(
-        `this is the older form, with ui.json and a tick; a new version exports a reducer and brings ${PAGE}. Call guide`,
-      );
-    const m = (older ? OldManifest : NewManifest).safeParse(source);
+    const m = Written.safeParse(parse("manifest.json"));
     if (!m.success)
-      return no(...m.error.issues.map((i) => `manifest.json ${where(i.path)}${i.message}`));
-    const manifest: AnyManifest = m.data;
-    const problems =
-      "type" in manifest ? oldManifestProblems(manifest) : manifestProblems(manifest);
+      return no(
+        ...m.error.issues.map((i) =>
+          i.path.length
+            ? `manifest.json ${i.path.map(String).join(".")}: ${i.message}`
+            : `manifest.json ${i.message}`,
+        ),
+      );
+    const problems = manifestProblems(m.data);
     if (!files[CODE]?.trim()) problems.push(`${CODE} is missing`);
     for (const f of Object.keys(files))
-      if (!(older ? OLD_FILES : FILES).includes(f)) problems.push(`${f} is not part of a package`);
-    if ("type" in manifest) problems.push(...oldPageProblems(parse("ui.json"), manifest));
-    else if (!page?.trim()) problems.push(`${PAGE} is missing`);
+      if (!FILES.includes(f)) problems.push(`${f} is not part of a package`);
+    if (!page?.trim()) problems.push(`${PAGE} is missing`);
     else problems.push(...webPageProblems(page));
-    return problems.length ? { ok: false, problems } : { ok: true, manifest };
+    return problems.length ? { ok: false, problems } : { ok: true, manifest: m.data };
   } catch (e) {
     return no((e as Error).message);
   }

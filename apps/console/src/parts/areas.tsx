@@ -3,11 +3,10 @@ import type { StrategyRecord } from "@sunshine/shared/records";
 import { amount, daily, dayOf, decimals, hourly, hoursOf, together } from "@sunshine/shared/funds";
 import { cn } from "@sunshine/kit/utils";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { queries } from "@/api";
 import { dayBack, hour } from "@/words";
 
-const STEPS = 180;
 const SPANS = [7, 30, 60];
 const WEEK = 7;
 const H = 124;
@@ -263,62 +262,5 @@ export function FundsOf({ s, hue }: { s: StrategyRecord; hue: Hue }) {
       </div>
       <History of={h} label="资金历史" />
     </section>
-  );
-}
-
-/** One figure over the hours, drawn like the funds: over it the latest, or the one pointed at. */
-export function FigureOf(p: {
-  name: string;
-  unit: string;
-  at: string[];
-  value: number[];
-  span: number;
-  setSpan: (n: number) => void;
-  /** What ran at that moment. */
-  version: (at: number) => string;
-}) {
-  const [back, setBack] = useState<number | null>(null);
-  const { steps, times } = useMemo(() => {
-    const at = p.at.map((t) => Date.parse(t));
-    const [first, last] = [at[0]!, at.at(-1)!];
-    // Equal steps of time, each with the last figure known by then.
-    const n = Math.min(STEPS, Math.round((last - first) / 3_600_000) + 1);
-    const times = Array.from(
-      { length: n },
-      (_, i) => last - ((last - first) * (n - 1 - i)) / Math.max(1, n - 1),
-    );
-    return {
-      times,
-      steps: times.map(
-        (t) =>
-          p.value[
-            Math.max(
-              0,
-              at.findLastIndex((x) => x <= t),
-            )
-          ]!,
-      ),
-    };
-  }, [p.at, p.value]);
-  const time = back === null ? null : times.at(-1 - back);
-  const say = (n: number) => `${n}${p.unit}`;
-  return (
-    <div>
-      <div className="flex flex-wrap items-baseline gap-x-3 px-5 tabular-nums">
-        <span className="text-[1.0625rem] leading-7 text-title">
-          {say(steps.at(-1 - (back ?? 0)) ?? steps.at(-1)!)}
-        </span>
-        <span className="text-[0.8125rem] text-dim">
-          {time === null || time === undefined
-            ? `最低 ${say(Math.min(...p.value))}，最高 ${say(Math.max(...p.value))}`
-            : `${hour(time)}，${p.version(time)}`}
-        </span>
-      </div>
-      <Areas
-        lines={[{ hue: ["bg-info", "text-info"], part: rise(steps) }]}
-        label={`${p.name}历史`}
-        {...{ span: p.span, setSpan: p.setSpan, back, setBack }}
-      />
-    </div>
   );
 }

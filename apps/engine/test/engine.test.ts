@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { Config, fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
-import { older, INSTRUMENT, play, trader, type Stage } from "./stage.ts";
+import { folder, play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -15,7 +15,7 @@ const DONE = { ok: true };
 /** What this expression gives inside the strategy's process. */
 async function said(s: Stage, code: string): Promise<string> {
   const before = s.front.log.length;
-  await s.command("try", code);
+  await s.run(code);
   return s.until(() => s.front.log[before]);
 }
 
@@ -63,10 +63,7 @@ if (process.getuid!() === 0)
     "a strategy that takes too much memory falls alone",
     async (s) => {
       await s.trading();
-      await s.command(
-        "try",
-        "(() => { const all = []; for (;;) all.push(new Uint8Array(1e7).fill(1)); })()",
-      );
+      await s.run("(() => { const all = []; for (;;) all.push(new Uint8Array(1e7).fill(1)); })()");
       await s.until(() => s.front.log.some((t) => /memory|process ended/i.test(t)), 60);
       await s.until(() => s.trader.state === "running", 60);
       expect((await s.buy()).state).toBe("waiting");
@@ -77,10 +74,10 @@ if (process.getuid!() === 0)
 for (const how of ["exit", "raise"])
   play(`one strategy failing leaves the other running: ${how}`, async (s) => {
     await s.trading();
-    await s.done(s.approve(await s.submit(older("vol-watch"))));
-    await s.until(() => s.front.find("strategy", "vol-watch")?.report.price);
+    await s.done(s.approve(await s.submit(folder("vol-watch"))));
+    await s.until(() => s.front.find("strategy", "vol-watch")?.report.iv);
     await s.command("pause_open");
-    await s.command(how);
+    await s.press(how);
     if (how === "exit") {
       await s.until(() => s.trader.report.starts === 2);
       await s.told("挂了");
@@ -107,32 +104,28 @@ play("an order that ended while the engine was down reaches the strategy", async
   await s.order("filled");
   await s.until(() => s.trader.report.ended?.length);
   expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
-  expect(s.trader.own).toBe("holding");
+  expect(s.trader.report.status).toBe("holding");
 });
 
 play("versions switch, roll back and keep the state", async (s) => {
   await s.trading();
   await s.ask("set_params", "trader", { params: { size: 3 } });
   await s.until(() => s.trader.funds.now === 0.02);
-  await s.command("earn", "0.0125");
+  await s.press("earn", { made: 0.0125 });
   await s.sign(await s.buy());
-  await s.until(() => s.trader.own === "holding");
+  await s.until(() => s.trader.report.status === "holding");
   expect(s.front.record("version", "trader@1").result).toBe(0.0125);
-  // It cannot say how to go on while holding.
-  const lost = await s.submit(trader({ carries: { flat: "flat" } }));
-  expect((await s.approve(lost)).text).toContain("怎么接着");
-  expect(s.front.record("version", lost).blocked).toContain("持仓中");
   const params = { size: { label: "大小", default: 1, options: [1, 2] } };
   const good = await s.submit(trader({ params, code: "\n// 2\n" }));
-  await s.until(() => s.front.record("version", lost).state === "closed");
+  await s.until(() => s.front.find("version", good));
   expect(s.front.record("version", good).dropped).toEqual(["大小"]);
   await s.done(s.approve(good));
   await s.until(() => s.trader.version === good && s.trader.state === "running");
-  expect(s.trader).toMatchObject({ own: "holding", params: { size: 1 } });
+  expect(s.trader).toMatchObject({ report: { status: "holding" }, params: { size: 1 } });
   expect(s.front.record("version", "trader@1").state).toBe("retired");
   await s.done(s.approve("trader@1", "roll_back"));
   await s.until(() => s.trader.version === "trader@1" && s.trader.state === "running");
-  expect(s.trader.own).toBe("holding");
+  expect(s.trader.report.status).toBe("holding");
   expect(await s.ask("ban", good)).toMatchObject(DONE);
   expect(await s.approve(good, "roll_back")).toMatchObject({ ok: false });
 });
@@ -152,9 +145,7 @@ play(
       data: string;
     };
     const p = JSON.parse(old.data) as { files: Record<string, string> };
-    const page = JSON.parse(p.files["ui.json"]!) as { elements: Record<string, object> };
-    Object.assign(page.elements.f!, { visible: { $state: "/own", equals: "holding" } });
-    p.files["ui.json"] = JSON.stringify(page);
+    p.files["page.html"] = `<p style="color: #ff0000">试单</p>`;
     db.query("UPDATE packages SET data = ? WHERE id = 'trader@1'").run(JSON.stringify(p));
     db.close();
     await s.up();
@@ -162,7 +153,7 @@ play(
     await s.done(s.approve("trader@1", "roll_back"));
     await s.until(() => s.trader.version === "trader@1" && s.trader.state === "running");
     // The same page in a new version is refused.
-    const again = await s.submit({ ...trader(), "ui.json": p.files["ui.json"]! });
+    const again = await s.submit({ ...trader(), "page.html": p.files["page.html"]! });
     await s.until(() => s.front.find("version", again)?.state === "rejected");
   },
 );
@@ -197,7 +188,7 @@ play("a package of the time before TypeScript is taken as history and never runs
   expect(versions.fault(retired)).toBe("它没有 strategy.ts");
   const { hash } = s.front.packages.at(-1)!;
   expect(await versions.decide(retired.id, "ROLL_BACK", hash)).toContain("不能切换");
-  store.move(retired, "APPROVED", { state_maps: true });
+  store.move(retired, "APPROVED");
   store.move(retired, "OTHER_CURRENT");
   await s.crash();
   await s.up();
@@ -211,7 +202,7 @@ play("taken off and put back", async (s) => {
   expect(await s.command("take_off")).toMatchObject(DONE);
   await s.until(() => s.trader.state === "off");
   await s.order("void");
-  expect((await s.command("buy")).text).toContain("没有运行");
+  expect((await s.press("buy", { size: 1 })).text).toContain("没有运行");
   await s.crash();
   await s.up();
   expect(await s.command("start")).toMatchObject(DONE);
@@ -221,7 +212,7 @@ play("taken off and put back", async (s) => {
 play("an outage leaves no gap and nothing twice", async (s) => {
   await s.trading();
   s.front.lose = 3;
-  await s.command("earn", "1");
+  await s.press("earn", { made: 1 });
   s.front.down = true;
   for (const word of ["甲", "乙", "丙"]) s.engine.runs.write("trader", "info", word);
   await s.until(() => s.engine.backoff > 1);
@@ -244,8 +235,8 @@ play("a request past its deadline or out of range does nothing", async (s) => {
   expect(await set({ no: 1 })).toContain("没有参数");
   // What every object has is no parameter and no command.
   expect(await set({ constructor: 1 })).toContain("没有参数");
-  expect((await s.command("drain", 1)).text).toContain("没有这个指令");
-  expect((await s.command("toString", 1)).text).toContain("没有这个指令");
+  expect((await s.press("drain")).text).toContain("没有这个指令");
+  expect((await s.press("toString")).text).toContain("没有这个指令");
   expect((await s.ask("sell_everything", "trader")).text).toBe("引擎不认识这个请求");
   expect(s.trader.params).toEqual({ size: 1 });
 });
@@ -269,31 +260,25 @@ play("parameters signed together change together or not at all", async (s) => {
   expect((await s.order("void")).note).toBe("你改了参数“甲”、“乙”");
 });
 
-play("a metric no page shows is refused", async (s) => {
-  await s.trading();
-  await s.until(() => s.trader.funds.now !== null);
-  expect(s.trader.funds).toEqual({ metric: "funds", coin: "BTC", now: 0.02 });
-  await s.command("try", 'ctx.metric("other", 1)');
-  await s.logged("no metric other");
-});
-
 play("the example strategy buys and sells with two signatures", async (s) => {
   await s.open();
-  const fast = older("call-buyer");
-  fast["manifest.json"] = JSON.stringify({ ...JSON.parse(fast["manifest.json"]!), every: 1 });
+  const fast = folder("call-buyer");
+  const manifest = JSON.parse(fast["manifest.json"]!) as { actions: Json };
+  manifest.actions.look.every = "1s";
+  fast["manifest.json"] = JSON.stringify(manifest);
   await s.done(s.approve(await s.submit(fast)));
   let o = await s.order("waiting");
   expect(titleOfOrder(o.shown as ShownOrder)).toContain("买入 BTC 看涨期权，行权价 100,000");
   expect(await s.sign(o)).toMatchObject(DONE);
   const run = (): Json => s.front.record("strategy", "call-buyer");
-  await s.until(() => run().own === "holding");
+  await s.until(() => run().report.summary === "持仓中");
   s.shift += 2 * 3600;
   s.okx.spot = 108_000;
-  o = await s.order("waiting");
+  o = await s.order("waiting", 60);
   expect(o.why).toContain("止盈");
   expect(o.shown.position).toEndWith("→ 0");
   expect(await s.sign(o)).toMatchObject(DONE);
-  await s.until(() => run().own === "watching");
+  await s.until(() => run().report.summary === "等机会");
   // What it has is what was put in and what it made, in BTC.
   await s.until(() => run().funds.now > 0.02);
   expect(run().funds.coin).toBe("BTC");
@@ -316,33 +301,9 @@ test("live trading takes no shortcuts", () => {
   expect(() => fromEnv({ ...env, DRY_RUN: "yes" })).toThrow("DRY_RUN");
 });
 
-play("an agent drives its strategy and only the owner signs", async (s) => {
-  await s.trading();
-  await s.done(s.approve(await s.submit(older("idea-desk"))));
-  const run = (): Json | undefined => s.front.find("strategy", "idea-desk");
-  await s.until(() => run()?.state === "running");
-  const tell = (message: Json, target = "idea-desk"): Promise<Json> =>
-    s.send(s.request("tell", target, { message, from: "claude" }), null);
-  const instrument = INSTRUMENT;
-
-  expect((await tell({ do: "buy" }, "trader")).text).toContain("only a strategy of kind agent");
-  expect(await tell({ do: "buy", why: "太贵的", instrument, size: "9" })).toMatchObject(DONE);
-  await s.until(() => JSON.stringify(run()!.report.ideas ?? "").includes("超过你设的"));
-  expect(await tell({ do: "buy", why: "波动率偏低", instrument, size: "1" })).toMatchObject(DONE);
-  const o = await s.order("waiting");
-  expect(o).toMatchObject({ strategy: "idea-desk", why: "claude：波动率偏低" });
-  expect(s.okx.sent).toEqual([]);
-  expect(await s.sign(o)).toMatchObject(DONE);
-  await s.until(() => run()!.report.position.length);
-  expect(await tell({ do: "sell", why: "赚够了", instrument, size: "1" })).toMatchObject(DONE);
-  expect(await s.sign(await s.order("waiting"))).toMatchObject(DONE);
-  await s.until(() => !run()!.report.position.length && run()!.own === "listening");
-  await s.told("Agent 期权分析师 第 1 版 待审核");
-});
-
 play("a package with a syntax error cannot be approved and says where", async (s) => {
   await s.up();
-  const files = older("vol-watch");
+  const files = folder("vol-watch");
   files["strategy.ts"] = "const a = 1;\n\nfunction (\n";
   const bad = await s.submit(files);
   await s.until(() =>
@@ -354,7 +315,7 @@ play("a package with a syntax error cannot be approved and says where", async (s
 
 play("a strategy that fails every time is said once", async (s) => {
   await s.trading();
-  for (let i = 0; i < 4; i++) await s.command("raise");
+  for (let i = 0; i < 4; i++) await s.press("raise");
   await s.until(() => s.front.log.filter((t) => t.includes("坏了")).length >= 4);
   await s.told("代码出错了");
   expect(s.front.said.filter((t) => t.includes("代码出错了"))).toHaveLength(1);
@@ -378,22 +339,25 @@ play("a fault of the engine's own restarts the strategy and is said", async (s) 
 play("a key the venue dropped is noticed when a strategy trips over it", async (s) => {
   await s.trading();
   s.okx.gone.push(READ.key!);
-  await s.command("buy");
+  await s.press("buy", { size: 1 });
   await s.until(() => s.front.record("key", s.keys.read!).state === "dead");
   await s.told("只读密钥“read” 不能用了");
 });
 
 play("a command says what came of it", async (s) => {
   await s.trading();
-  expect(await s.command("buy")).toMatchObject({ ok: true, text: "已提出 #1001，还要你签名" });
-  const again = await s.command("buy");
+  expect(await s.press("buy", { size: 1 })).toMatchObject({
+    ok: true,
+    text: "已提出 #1001，还要你签名",
+  });
+  const again = await s.press("buy", { size: 1 });
   expect(again.ok).toBe(false);
   expect(again.text).toContain("上一张单还没有结束");
-  expect((await s.command("raise")).text).toContain("代码出错了");
-  expect((await s.command("exit")).text).toContain("挂了");
+  expect((await s.press("raise")).text).toContain("代码出错了");
+  expect((await s.press("exit")).text).toContain("挂了");
   await s.until(() => s.trader.state === "running");
   // Nothing to say when it did what was asked and proposed nothing.
-  expect(await s.command("earn", "1")).toMatchObject({ ok: true, text: "" });
+  expect(await s.press("earn", { made: 1 })).toMatchObject({ ok: true, text: "" });
 });
 
 play("a command cut off by a restart is not run twice", async (s) => {
@@ -404,7 +368,7 @@ play("a command cut off by a restart is not run twice", async (s) => {
     reached.resolve();
     return new Promise(() => {});
   };
-  const asked = s.command("buy");
+  const asked = s.press("buy", { size: 1 });
   await reached.promise;
   await s.order("waiting");
   await s.crash();
@@ -429,7 +393,7 @@ play("a strategy says what became of it, and the details beneath", async (s) => 
   await s.trading();
   const long = "今天没有开仓：".padEnd(60, "很");
   for (const words of [`"接管了现有仓位", "卖出 50 张"`, `"停止开新仓"`, `"${long}"`])
-    await s.command("try", `ctx.notify(${words})`);
+    await s.run(`ctx.notify(${words})`);
   await s.told("今天没有开仓");
   const said = s.front.of("notice").filter((n) => n.message.tone === "says");
   const from = "策略说的，平台没有核对";
@@ -462,7 +426,7 @@ play("a message carries no address but ours", async (s) => {
 play("a strategy that only fails is shown so until a good version comes", async (s) => {
   await s.trading();
   await s.until(() => s.trader.health === "well" && s.trader.updated_at);
-  const code = '\nStrategy.prototype.tick = () => { throw new Error("x"); };\n';
+  const code = '\ndoes.tick = () => { throw new Error("x"); };\n';
   await s.done(s.approve(await s.submit(trader({ code }))));
   await s.until(() => s.trader.health === "failing");
   expect(s.trader.state).toBe("running");

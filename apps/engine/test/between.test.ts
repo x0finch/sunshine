@@ -1,7 +1,7 @@
 // What happens to a strategy while something else is under way: off, at work, or being replaced.
 import { expect } from "bun:test";
 import { READ, typed } from "./okx.ts";
-import { doer, play, trader, type Stage } from "./stage.ts";
+import { doer, play, type Stage } from "./stage.ts";
 
 const DONE = { ok: true };
 const seen = (s: Stage): unknown[] => (s.trader.report as { seen: unknown[] }).seen;
@@ -39,7 +39,9 @@ play("a package it cannot read keeps nothing from the owner", async (s) => {
   files["manifest.json"] = JSON.stringify({ ...JSON.parse(files["manifest.json"]!), extra: 1 });
   const id = await s.submit(files);
   await s.until(() => s.front.find("version", id)?.state === "rejected");
-  expect(s.front.find("version", id)).toMatchObject({ blocked: "引擎读不懂它的 manifest.json" });
+  expect(s.front.find("version", id)).toMatchObject({
+    blocked: "引擎不支持它的 manifest.json 写法",
+  });
   expect(await s.ask("stop", "engine")).toMatchObject(DONE);
 });
 
@@ -84,21 +86,4 @@ play("one that is never idle for long can be replaced by one that loads for long
   await s.trading(doer());
   expect(await s.approve(await s.submit(doer({ code: SLOW })))).toMatchObject(DONE);
   await s.until(() => s.trader.version === "trader@2");
-});
-
-play("one of the older form that is off says how it can be replaced", async (s) => {
-  await s.trading(trader());
-  await s.buy();
-  expect(await s.command("take_off")).toMatchObject(DONE);
-  await s.until(() => s.trader.state === "off");
-  const next = await s.submit(doer());
-  const said = await s.approve(next);
-  expect(said.text).toBe("还有订单没有结束，或者结果还没处理完，先启动它，等它结束再换");
-  expect(await s.command("start")).toMatchObject(DONE);
-  await s.until(() => s.trader.state === "running");
-  for (let n = 0; n < 10 && s.trader.version !== next; n++) {
-    await s.approve(next);
-    await Bun.sleep(500);
-  }
-  expect(s.trader.version).toBe(next);
 });

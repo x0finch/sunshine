@@ -2,7 +2,26 @@ import { expect, it } from "vite-plus/test";
 import { drill, eager } from "../src/drill.ts";
 import { DESK, PHONE } from "../src/people.ts";
 
-const d = drill((d) => d.trading());
+/** A strategy of the time before reducers, as the engine leaves one it can no longer run. */
+const PAST = {
+  manifest: { type: "strategy", id: "past", name: "以前的策略", kind: "code", keys: ["trade"] },
+  record: {
+    ...{ id: "past", name: "以前的策略", kind: "monitor", trades: false, state: "off" },
+    ...{ opens: "open", health: "well", updated_at: "", version: "past@1", trouble: "" },
+    ...{ params: {}, report: {}, overview: [], funds: null, keys: { trade: null, read: null } },
+  },
+};
+const past = (): Promise<string> => {
+  const files = { "strategy.ts": "export class Strategy {}", "ui.json": "{}" };
+  const all = JSON.stringify({ ...files, "manifest.json": JSON.stringify(PAST.manifest) });
+  const at = "2026-12-01T00:00:00.000Z";
+  return Promise.resolve(`
+    INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
+      VALUES ('past@1', 'past', 'strategy', 1, 'x', 'claude', '', '以前的写法', '${all}', '${at}', 'retired');
+    INSERT INTO records (kind, id, rev, state, at, data)
+      VALUES ('strategy', 'past', 0, 'off', '${at}', '${JSON.stringify(PAST.record)}')`);
+};
+const d = drill((d) => d.trading(), past);
 
 it("a version is read in the editor: its changes, its other files, and the list folded away", async () => {
   await d.agent.submit(eager({ name: "看涨期权" }), "换一个名字", "call-buyer@1");
@@ -89,4 +108,14 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.chosen("禁用这个版本", "禁用");
   await d.owner.sees("已禁用");
   expect(await d.owner.page.getByRole("button", { name: /回退到/ }).count()).toBe(0);
+});
+
+it("a strategy written the old way says so, and its version can still be read", async () => {
+  await d.owner.go("/strategies/past");
+  await d.owner.sees("以前的策略");
+  await d.owner.sees("它的写法已经不支持了，请换上新写法的版本");
+  await d.shot(d.owner, "phone-past");
+  await d.owner.go("/versions/past@1");
+  await d.owner.sees("以前的写法");
+  await d.owner.page.getByRole("region", { name: "代码" }).waitFor();
 });

@@ -6,7 +6,6 @@ const DAY = 86_400_000;
 type Timer = { every: number } | { at: string };
 
 export function timersOf(m: Manifest): Record<string, Timer> {
-  if (m.old) return { tick: { every: m.old.every } };
   const out: Record<string, Timer> = {};
   for (const [name, a] of Object.entries(m.actions))
     if (a.every !== undefined) out[name] = { every: every(a.every) };

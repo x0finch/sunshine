@@ -80,7 +80,7 @@ async function tell(
   const id = crypto.randomUUID();
   const deadline = iso(Date.now() + REQUEST_SECONDS * 1000);
   const telling = Telling.parse({
-    ...{ id, kind: "tell", target, from, ...(action && { action }), message, expires_at: deadline },
+    ...{ id, kind: "tell", target, from, action, message, expires_at: deadline },
   });
   await env.DB.prepare(
     "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
@@ -148,8 +148,7 @@ export const TOOLS = {
     },
     run: async (a, env) =>
       a.page
-        ? ((await reads.versionHtml(env, a.version)).html ??
-          "It is of the older form, without one.")
+        ? ((await reads.versionHtml(env, a.version)).html ?? "It has none.")
         : reads.versionPage(env, a.version),
   }),
   read_orders: tool({
@@ -172,11 +171,7 @@ export const TOOLS = {
     text: "Sends a strategy one of the actions its manifest has for an agent: its approved code gets it and decides, for instance whether to propose an order. The owner still signs every order.",
     input: {
       strategy,
-      action: z
-        .string()
-        .max(40)
-        .default("")
-        .describe('An action of its manifest with from: "agent"; empty for one of the older form'),
+      action: z.string().min(1).max(40).describe('An action of its manifest with from: "agent"'),
       message: z
         .record(z.string().max(80), z.json())
         .describe("What that strategy's code understands; read its strategy.ts"),

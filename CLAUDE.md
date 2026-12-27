@@ -128,8 +128,8 @@ its state, and the actions the engine sends it), `strategy.ts` (a `reducer`) and
 reads for it, and only what its permissions name: of one exchange the market, the account or both, and
 outside addresses one by one, without a key, knowing none of those sites itself. One that sees the account
 or trades fills in no part of an outside address, or it could carry what the owner holds away in it.
-Versions of the older form (`ui.json`, a class with `tick`) keep running and none is submitted any more;
-what only they need is in files named `old`. What a strategy does during one call is
+A stored version the engine cannot read, as one of the time before reducers, never runs: the engine takes
+it off when it starts and tells the owner. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
 are submitted and approved like any other.
 

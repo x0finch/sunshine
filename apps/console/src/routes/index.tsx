@@ -43,7 +43,7 @@ const doing = (s: StrategyRecord): [string, bad?: boolean] => {
   if (s.health === "failing") return [label("strategy_health", s.health), true];
   // Its funds stand at the right already.
   const says = s.overview.filter((o) => o.unit !== s.funds?.coin || typeof o.value !== "number");
-  return [s.own_label || says.map(shown).join("，") || label("strategy_run", s.state)];
+  return [says.map(shown).join("，") || label("strategy_run", s.state)];
 };
 /** One of the few things it puts here, in its own words. A sentence needs no name before it. */
 const shown = ({ label: name, value, unit }: StrategyRecord["overview"][number]): string =>

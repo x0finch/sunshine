@@ -23,8 +23,8 @@ const Signed = z.discriminatedUnion("kind", [
     target: name,
     name,
     /** What the button takes, by name, as the owner read it in the platform's question; null when it
-     * takes nothing. One of the older form was given a single value. */
-    value: z.union([z.string().max(200), z.number(), z.boolean(), z.null(), Input]),
+     * takes nothing. */
+    value: Input.nullable(),
   }),
   z.strictObject({ ...base, kind: z.literal("lift"), target: z.literal("engine") }),
   z.strictObject({
@@ -83,8 +83,8 @@ export const Telling = z.strictObject({
   kind: z.literal("tell"),
   target: name,
   from: name,
-  /** Which action of the strategy it is for; one of the older form has but one ear. */
-  action: z.string().max(40).optional(),
+  /** Which action of the strategy it is for. */
+  action: z.string().min(1).max(40),
   message: z.record(z.string().max(80), z.json()),
 });
 export type Telling = z.infer<typeof Telling>;

@@ -10,8 +10,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@json-render/core": "^0.24.0",
-    "@json-render/react": "^0.24.0",
     "@simplewebauthn/browser": "^14.0.0",
     "@sunshine/kit": "workspace:*",
     "@sunshine/page": "workspace:*",
@@ -24,7 +22,6 @@
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
     "diff": "^9.0.0",
-    "echarts": "^6.1.0",
     "lucide-react": "^1.94.0",
     "react": "catalog:",
     "react-dom": "catalog:",
