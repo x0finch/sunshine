@@ -20,6 +20,10 @@
       "label": "重启中",
       "meaning": "Its process ended or went silent; the engine waits before starting it again."
     },
+    "finishing": {
+      "label": "停止中",
+      "meaning": "The owner took it off while an order of it has no end. Its process stays, or comes back, to hear how that ended and nothing else."
+    },
     "stopping": {
       "label": "停止中",
       "meaning": "It is winding down."
@@ -36,7 +40,8 @@
     "BEAT_LOST": "No heartbeat for too long.",
     "BACKOFF_ENDED": "The wait before a restart is over.",
     "TAKEN_OFF": "The owner took it off.",
-    "RESTARTED": "The engine started; every process died with the one before."
+    "RESTARTED": "The engine started; every process died with the one before.",
+    "ORDERS_ENDED": "None of its orders is open any more, and it was told how they ended."
   },
   "transitions": [
     {
@@ -84,8 +89,50 @@
     {
       "from": ["starting", "running", "restarting"],
       "on": "TAKEN_OFF",
+      "when": "order_open",
+      "to": "finishing"
+    },
+    {
+      "from": ["starting", "running", "restarting", "finishing"],
+      "on": "TAKEN_OFF",
       "to": "stopping",
       "do": ["wind_down"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "ORDERS_ENDED",
+      "to": "stopping",
+      "do": ["wind_down"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "VERSION_CURRENT",
+      "to": "starting",
+      "do": ["replace_process"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "EXITED",
+      "to": "finishing",
+      "do": ["notify", "start_backoff"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "BEAT_LOST",
+      "to": "finishing",
+      "do": ["kill_process", "notify", "start_backoff"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "BACKOFF_ENDED",
+      "to": "finishing",
+      "do": ["start_process"]
+    },
+    {
+      "from": ["finishing"],
+      "on": "RESTARTED",
+      "to": "finishing",
+      "do": ["start_process"]
     },
     {
       "from": ["stopping"],

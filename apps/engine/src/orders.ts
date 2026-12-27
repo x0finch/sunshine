@@ -167,9 +167,11 @@ export class Orders {
 
   async #prepare(strategy: string, wanted: Wanted): Promise<OrderData> {
     const store = this.#store;
-    const { manifest, keys: chosen, version } = store.the("strategy_run", strategy).data;
+    const run = store.the("strategy_run", strategy);
+    const { manifest, keys: chosen, version } = run.data;
     const { kind, order, content, title, lines, signatureSeconds } = wanted;
     const why = wanted.why.trim();
+    if (run.state === "finishing") throw new Refused("策略正在下线，不能再提单");
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
     if (this.live(strategy).length) throw new Refused(ONE_AT_A_TIME);
     if (!why || wanted.why.length > 400) throw new Refused("要写明理由，1 到 400 个字");

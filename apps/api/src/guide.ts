@@ -86,6 +86,8 @@ Keep the id that propose gives in the state, with the state you are in, and do n
 start, when you still wait for that order, call ctx.okx.follow(id): the engine has forgotten that you do.
 Until you did, the order can be neither signed nor looked up, and you hear nothing of it. If it ended
 meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
+When the owner takes you off while an order is on its way, you still hear start and order_ended, but
+nothing else, and can propose nothing; then you are ended.
 
 ctx.notify(what, more): what is said right after the strategy's name as one line, so leave the name
 out: at most 40 characters, "接管了现有仓位"; more has the details. Web addresses are taken out.

@@ -1,5 +1,6 @@
 // How the engine does what packages/shared/src/capabilities.ts says that a strategy may be permitted.
-// Every capability has the same two: what may be granted, and the methods a strategy calls. The engine
+// Every capability has the same three: what may be granted, what is said of its keys, and the methods a
+// strategy calls. The engine
 // calls them all alike; what one makes of an order, only that one knows.
 import { randomBytes } from "node:crypto";
 import { linesOf, sizeOf, titleOf } from "@sunshine/exchanges/request";
@@ -17,6 +18,7 @@ import {
   type Sites,
 } from "@sunshine/shared/capabilities";
 import type { Built, Exchange, Web } from "./client.ts";
+import type { KeyCheck } from "./keys.ts";
 import type { OrderTools } from "./orders.ts";
 import type { Action, Order } from "./things.ts";
 import { logger, messageOf, NoAnswer, Refused } from "./util.ts";
@@ -40,13 +42,14 @@ export interface Use<Scope> extends Tools {
 }
 export interface Capability {
   scope: Said<any>["scope"];
+  /** Null when it works without a key. */
+  keys: KeyCheck | null;
   methods: Record<
     string,
     { input: Method["input"]; execute(input: any[], use: Use<any>): unknown }
   >;
 }
 export type Capabilities = ReadonlyMap<string, Capability>;
-export type Exchanges = ReadonlyMap<string, Exchange>;
 
 function fillOf(of: OrderSummary, { price, size }: { price: string; size: string }): string {
   const { product, priceCoin, size: wanted } = of;
@@ -102,6 +105,7 @@ function follow(client: Exchange, id: string, { order, tell }: Tools): void {
 /** Every exchange is one the same way. */
 const exchange = (client: Exchange): Capability => ({
   scope: EXCHANGE.scope,
+  keys: client,
   methods: {
     get: {
       ...EXCHANGE.methods.get,
@@ -141,6 +145,7 @@ const exchange = (client: Exchange): Capability => ({
 
 const web = (client: Web): Capability => ({
   scope: WEB.scope,
+  keys: null,
   methods: {
     get: {
       ...WEB.methods.get,
@@ -150,12 +155,13 @@ const web = (client: Web): Capability => ({
   },
 });
 
-/** Every exchange there is. */
-export const exchangesFor = (connect: (id: string, trading: Trading) => Exchange): Exchanges =>
-  new Map([["okx", connect("okx", okx)]]);
-export const capabilitiesFor = (exchanges: Exchanges, sites: Web): Capabilities =>
+/** Every capability there is; `connect` makes an exchange's client. */
+export const capabilitiesFor = (
+  connect: (id: string, trading: Trading) => Exchange,
+  sites: Web,
+): Capabilities =>
   new Map([
-    ...[...exchanges].map(([id, client]) => [id, exchange(client)] as const),
+    ["okx", exchange(connect("okx", okx))],
     ["web", web(sites)],
   ]);
 

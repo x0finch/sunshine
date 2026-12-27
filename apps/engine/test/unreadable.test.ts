@@ -85,22 +85,23 @@ play("a new version takes its place, starts from nothing, and there is no way ba
   expect(back.text).toBe("引擎不支持它的 manifest.json 写法，不能切换");
 });
 
-play("an order it had on the way is looked up, and nothing takes its place before", async (s) => {
+play("nobody follows an order it had on the way: the owner is told to look himself", async (s) => {
   await s.trading();
   Object.assign(s.okx, { mode: "lost_filled", lookups_fail: true });
   await s.sign(await s.buy());
   await s.order("checking");
+  // Taken off, it still waited for that order.
+  expect(await s.command("take_off")).toMatchObject(DONE);
+  await s.until(() => s.trader.state === "finishing");
   await s.crash();
   age(s);
   await s.up();
   await s.until(() => s.trader.state === "off");
   const next = await s.submit(trader());
-  expect((await s.approve(next)).text).toBe("旧版本还有订单没有结束，等它结束再换");
-  s.okx.lookups_fail = false;
-  await s.order("filled", 30);
-  await s.done(s.approve(next));
-  await s.until(() => s.trader.version === next && s.trader.state === "running");
-  await s.until(() => s.trader.report.starts === 1);
-  // It never proposed that order and hears nothing of it.
-  expect(s.trader.report.ended).toEqual([]);
+  expect((await s.approve(next)).text).toBe(
+    "旧版本还有一张订单没有结果，引擎查不了它。请用另一个 id 提交新策略",
+  );
+  s.shift += 125;
+  await s.told("试单 开仓单一直没有结果");
+  await s.told("请去交易所看一下。引擎不会重发");
 });

@@ -253,9 +253,9 @@ export class Versions {
     if (fault) return `${fault}，不能切换`;
     const name = t.data.package;
     const had = store.get("strategy_run", name)?.data;
-    // What becomes of that order is told nobody, and the new one would not know what it is.
+    // Nobody can follow that order any more, and while it is open the new one could propose none.
     if (had && !this.readable(had.version) && this.#orderOf(name))
-      return "旧版本还有订单没有结束，等它结束再换";
+      return "旧版本还有一张订单没有结果，引擎查不了它。请用另一个 id 提交新策略";
     const chosen = given ?? had?.keys ?? NO_KEYS;
     const problem = this.#keys.problem(this.manifest(id), chosen);
     if (problem) return problem;

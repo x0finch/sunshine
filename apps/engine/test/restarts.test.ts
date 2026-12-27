@@ -163,22 +163,25 @@ play("one that OKX keeps giving no answer on is told while it is looked up", asy
   expect(late(s)).toHaveLength(1);
 });
 
-play("an order of a strategy that is off is looked up all the same", async (s) => {
-  await s.trading();
-  s.okx.lookups_fail = true;
-  const o = await s.buy();
-  await s.sign(o);
-  await s.order("sent");
-  expect(await s.command("take_off")).toMatchObject(DONE);
-  await s.until(() => s.trader.state === "off");
-  await s.crash();
-  await s.up();
-  s.okx.lookups_fail = false;
-  await s.order("filled");
-  expect(await s.command("start")).toMatchObject(DONE);
-  await s.until(() => s.trader.report.ended.length);
-  expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
-});
+play(
+  "one taken off comes back after a restart to hear of its order, and is off then",
+  async (s) => {
+    await s.trading();
+    s.okx.lookups_fail = true;
+    const o = await s.buy();
+    await s.sign(o);
+    await s.order("sent");
+    expect(await s.command("take_off")).toMatchObject(DONE);
+    await s.until(() => s.trader.state === "finishing");
+    await s.crash();
+    await s.up();
+    await s.until(() => s.front.find("strategy", "trader")?.state === "finishing");
+    s.okx.lookups_fail = false;
+    await s.order("filled");
+    await s.until(() => s.trader.state === "off");
+    expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
+  },
+);
 
 play("a strategy follows its own orders and no other", async (s) => {
   await s.trading();

@@ -203,6 +203,52 @@ play(
   { pace: { call: 2 } },
 );
 
+for (const when of ["starting", "restarting"])
+  for (const [fault, work] of Object.entries({ exits: "process.exit(3)", hangs: SLOW }))
+    play(
+      `taken off while ${when} with an order at OKX, and ${fault} for good`,
+      async (s) => {
+        await s.trading();
+        await s.put(trader(starting(work, 12)));
+        const begun = performance.now();
+        s.okx.lookups_fail = true;
+        await s.sign(await s.buy());
+        await s.order("sent");
+        await Bun.sleep(12_000 - (performance.now() - begun));
+        await s.askAndGo("exit");
+        await became(s, "restarting");
+        if (when === "starting") await became(s, "starting");
+        expect(await s.command("take_off")).toMatchObject(DONE);
+        await became(s, "finishing");
+        // It is tried again for as long as the order has no end, and no longer.
+        const falls = (): number =>
+          s.front.log.filter((l) => /process ended|in time/.test(l)).length;
+        const before = falls();
+        await s.until(() => falls() > before, 30);
+        s.okx.lookups_fail = false;
+        await s.order("filled");
+        await s.until(() => s.trader.state === "off", 40);
+      },
+      { pace: { call: 2, load: 2 } },
+    );
+
+play("a new version takes over from one that is taken off, its order too", async (s) => {
+  await s.trading();
+  s.okx.lookups_fail = true;
+  const o = await s.buy();
+  await s.sign(o);
+  await s.order("sent");
+  expect(await s.command("take_off")).toMatchObject(DONE);
+  await became(s, "finishing");
+  await s.put(trader({ code: "\n// good\n" }));
+  await became(s, "running");
+  s.okx.lookups_fail = false;
+  await s.order("filled");
+  await s.until(() => s.trader.report.ended.length);
+  expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
+  expect(s.trader.state).toBe("running");
+});
+
 play("the engine dies while a strategy winds down", async (s) => {
   await s.trading();
   const box = s.engine.runs.box("trader")!;

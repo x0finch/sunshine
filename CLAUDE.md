@@ -154,13 +154,14 @@ are submitted and approved like any other.
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - What a strategy may be permitted is a capability, and all have the same fields. `capabilities.ts` in
   `packages/shared` says what its manifest may ask for, how the owner reads that and which methods it gives;
-  `capabilities.ts` in the engine gives each its `execute`. The engine calls all of them alike, and only the
-  keys go to an exchange's client by its name.
+  `capabilities.ts` in the engine gives each its `execute`. The engine calls all of them alike. What is
+  to be known of a key, its capability says too (`keys`, null for one that has none).
 - The engine gives a capability its orders (`create`, `get`, `on`), and an exchange makes `propose` and
   `follow` of them: what it checks, sends and asks is written there, and when is for `orders.ts` to say,
   which knows no exchange. These callbacks are in memory alone. After a restart a strategy follows its
   order again by what it kept in its own state, at the action `start`, and the order goes on from the
-  state it is in; for a strategy that is off the engine does it.
+  state it is in. Nobody follows it in the strategy's place: one that is taken off while an order may be at
+  the exchange stays, or is started again, until it heard how that ended.
 - The page that signs finds who reads and signs a request in `SIGNERS`, by the capability's name.
 - An exchange's folder in `packages/exchanges` alone knows how that exchange writes things, and the
   engine's `client.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or

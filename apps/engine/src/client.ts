@@ -189,8 +189,8 @@ export interface Built {
   /** What the position becomes. */
   position: string;
 }
-/** One exchange's client: all that is ever asked of it or sent to it. orders.ts and keys.ts decide
- * which comes next. */
+/** One exchange's client: all that is ever asked of it or sent to it. Its capability passes it on,
+ * and orders.ts and keys.ts decide which comes next. */
 export class Exchange {
   readonly id: string;
   readonly name: string;

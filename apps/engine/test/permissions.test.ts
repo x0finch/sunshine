@@ -6,7 +6,7 @@ import {
   type Exchange,
   type Permissions,
 } from "@sunshine/shared/capabilities";
-import { capabilitiesFor, exchangesFor } from "../src/capabilities.ts";
+import { capabilitiesFor } from "../src/capabilities.ts";
 import { isPublic, MAX_ANSWER, type Exchange as Client, type Web } from "../src/client.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
@@ -50,11 +50,11 @@ test("whatever a manifest may be granted, the engine does", () => {
   const site = { url: SITE, query: {}, vary: [], why: "试" };
   const access: Exchange["access"] = ["market", "account", "trade"];
   const all: Required<Permissions> = { okx: { access, why: "试" }, web: { site } };
-  const engine = capabilitiesFor(
-    exchangesFor(() => ({}) as Client),
-    {} as Web,
-  );
-  for (const of of engine.values()) expect(Object.keys(of)).toEqual(["scope", "methods"]);
+  const engine = capabilitiesFor(() => ({}) as Client, {} as Web);
+  for (const [id, of] of engine) {
+    expect(Object.keys(of)).toEqual(["scope", "keys", "methods"]);
+    expect(of.keys !== null).toBe(CAPABILITIES[id as keyof typeof CAPABILITIES].keyed);
+  }
   expect([...engine.keys()]).toEqual(Object.keys(CAPABILITIES));
   const methods = methodsOf(all);
   expect(methods.map((m) => m.path.join("."))).toEqual([

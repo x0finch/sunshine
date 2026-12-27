@@ -62,9 +62,6 @@ const ENDED = "order_ended";
 const INSISTS = [START, ENDED];
 const FAULTY = "它的代码出错了，日志里有详情";
 
-/** What a move does that brings its process up. */
-const STARTS = ["start_process", "replace_process", "start_backoff"];
-
 type Run = Thing<"strategy_run">;
 interface Live {
   task: Promise<void>;
@@ -158,10 +155,10 @@ export class Runs {
     return on.filter((r) => r.state !== "off").map((r) => r.data.manifest.name);
   }
 
-  #move(id: string, event: string): string[] {
+  #move(id: string, event: string, facts: Record<string, boolean> = {}): string[] {
     const run = this.#the(id);
     const effects = this.#store.tx(() => {
-      const found = this.#store.move(run, event) ?? [];
+      const found = this.#store.move(run, event, facts) ?? [];
       this.report(run);
       return found;
     });
@@ -209,29 +206,15 @@ export class Runs {
 
   restarted(): void {
     for (const run of this.#store.all("strategy_run"))
-      if (!writtenIn(run.data.manifest).readable) {
-        this.#unreadable(run);
-        this.#followFor(run.id);
-      } else {
-        // Still a draft: the version became current just before the engine went down.
-        const event = run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED";
-        const effects = this.#move(run.id, event);
-        this.#act(run.id, effects);
-        if (!effects.some((e) => STARTS.includes(e))) this.#followFor(run.id);
-      }
+      if (!writtenIn(run.data.manifest).readable) this.#unreadable(run);
+      // Still a draft: the version became current just before the engine went down.
+      else
+        this.#act(
+          run.id,
+          this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
+        );
   }
 
-  /** One that does not run cannot follow its orders again itself, and one of them may be at the
-   * exchange. */
-  #followFor(id: string): void {
-    for (const o of this.#orders.live(id)) {
-      const order = this.#orders.call(id);
-      const scope = null;
-      const tools = { scope, path: [], order, ...this.#tools(id) };
-      void this.#capabilities.get(o.data.shown.capability)?.methods.follow?.execute([o.id], tools);
-      order.follow();
-    }
-  }
   #tools(id: string): Omit<Tools, "order"> {
     return {
       openKey: async () => {
@@ -268,14 +251,29 @@ export class Runs {
   }
 
   #takeOff(id: string): string {
-    const effects = this.#move(id, "TAKEN_OFF");
+    const { state } = this.#the(id);
+    if (["finishing", "stopping"].includes(state)) return "它正在下线";
+    if (state === "off") return "它已经下线了";
+    this.#act(id, this.#move(id, "TAKEN_OFF", { order_open: this.#hasOrder(id) }));
+    return "";
+  }
+
+  /** Whether one of its orders may still come to something, once what is not signed is withdrawn. */
+  #hasOrder(id: string): boolean {
     this.#orders.withdraw({ strategy: id }, "策略下线了");
-    this.#act(id, effects);
-    return effects.length ? "" : "它已经下线了";
+    return this.#orders.live(id).length > 0;
+  }
+
+  /** Whether one that was taken off has nothing left to hear. What it was told and could not take in
+   * waits until it is on again. */
+  #finished(id: string): boolean {
+    if (this.#the(id).state !== "finishing" || this.#hasOrder(id)) return false;
+    return !this.#the(id).data.todo.some(([a, tries]) => INSISTS.includes(a.type) && !tries);
   }
 
   #start(id: string): string {
     const run = this.#the(id);
+    if (["finishing", "stopping"].includes(run.state)) return "它正在下线，等它停下再启动";
     if (run.state !== "off") return "它已经在运行";
     const fault = this.#versions.fault(this.#store.the("package_version", run.data.version));
     const why = fault || this.#keys.problem(run.data.manifest, run.data.keys);
@@ -323,7 +321,9 @@ export class Runs {
     run.data.failures += 1;
     this.#store.save(run);
     await sleep(Math.min(300, 2 ** run.data.failures), live.end.signal);
-    this.#act(id, this.#move(id, "BACKOFF_ENDED"));
+    // It was there to hear of its order, which has ended: that waits until it is on again.
+    const over = this.#the(id).state === "finishing" && !this.#hasOrder(id);
+    this.#act(id, this.#move(id, over ? "ORDERS_ENDED" : "BACKOFF_ENDED"));
   }
 
   /** The first it is sent in every process, whatever waits. */
@@ -355,6 +355,10 @@ export class Runs {
       const seconds = (): number => performance.now() / 1000;
       const began = seconds();
       for (;;) {
+        if (this.#finished(id)) {
+          event = "ORDERS_ENDED";
+          break;
+        }
         const rung = live.wake.next;
         const next = this.#next(id, timers);
         if (typeof next === "number") {
@@ -408,6 +412,14 @@ export class Runs {
     const { todo, timers: times = {} } = run.data;
     const now = store.now();
     const left = (at: string): number => (Date.parse(at) - now.getTime()) / 1000;
+    if (run.state === "finishing") {
+      const hears = todo.filter(([action]) => INSISTS.includes(action.type));
+      // Not more than a second: that an order is to be signed again is told nobody.
+      return (
+        hears.find((t) => t[3] === undefined || left(t[3]) <= 0) ??
+        Math.min(1, ...hears.map((t) => left(t[3]!)))
+      );
+    }
     let changed = false;
     for (const [name, t] of Object.entries(timers))
       if ("at" in t && left(times[name]!) <= 0) {
@@ -462,7 +474,8 @@ export class Runs {
   #context(run: Run): object {
     const d = run.data;
     const m = d.manifest;
-    const opens = this.#store.get("opens_switch", run.id)?.state !== "paused";
+    const opens =
+      run.state !== "finishing" && this.#store.get("opens_switch", run.id)?.state !== "paused";
     const now = iso(this.#store.now());
     return {
       ...{ now, opens, state: { ...d.memory, ...d.params } },
@@ -537,8 +550,9 @@ export class Runs {
   /** Something for the strategy to do, kept until it has done it, across restarts too. */
   #give(id: string, action: Action, request?: string): void {
     const run = this.#get(id);
-    // How an order ended is all that it hears of it: that waits until the strategy is on again.
-    if (run === null || (run.state === "off" && action.type !== ENDED)) return;
+    // How an order ended is all that one hears that was taken off.
+    if (run === null) return;
+    if (["finishing", "off"].includes(run.state) && action.type !== ENDED) return;
     const todo: Todo = [action, 0];
     if (request !== undefined) todo.push(request);
     run.data.todo.push(todo);

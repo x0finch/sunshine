@@ -13,7 +13,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { capabilitiesFor, exchangesFor, type Capabilities } from "./capabilities.ts";
+import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
 import { Exchange, resolve, Web, type Http, type Resolve } from "./client.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -52,13 +52,13 @@ export class Engine {
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
-    const exchanges = exchangesFor(
+    this.capabilities = capabilitiesFor(
       (id, trading) => new Exchange(id, trading, config, http, now, signal),
+      new Web(config, http, now, signal, find),
     );
-    this.capabilities = capabilitiesFor(exchanges, new Web(config, http, now, signal, find));
     const { store, capabilities } = this;
     this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, exchanges);
+    this.keys = new Keys(store, this.#seal, this.notices, capabilities);
     this.versions = new Versions(store, config, this.keys);
     this.orders = new Orders(store, config, this.#seal, this.notices, this.keys);
     this.runs = new Runs(

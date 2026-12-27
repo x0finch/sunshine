@@ -204,11 +204,14 @@ play("a key in use stays and one that is not goes for good", async (s) => {
   s.okx.lookups_fail = true;
   await s.sign(await s.buy());
   await s.order("checking");
-  await off(s);
+  expect(await s.command("take_off")).toMatchObject({ ok: true });
+  await s.until(() => s.trader.state === "finishing");
   // What became of the order is still asked with it.
-  expect((await s.ask("remove_key", read)).text).toContain("等它们结束");
+  expect((await s.ask("remove_key", read)).text).toContain("试单");
+  expect(s.front.record("key", read).state).toBe("usable");
   s.okx.lookups_fail = false;
   await s.order("filled");
+  await s.until(() => s.trader.state === "off");
   expect(await s.ask("remove_key", read)).toMatchObject({ ok: true });
   expect(s.front.record("key", read).state).toBe("removed");
   // It would run on a key that is gone.

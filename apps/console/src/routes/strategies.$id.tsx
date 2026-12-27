@@ -136,7 +136,7 @@ function Strategy() {
   const to = (which?: "versions" | "logs" | "keys") =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
-  const readOnly = !owner || !s || s.state === "off";
+  const readOnly = !owner || !s || ["finishing", "off"].includes(s.state);
   // One that is no longer read says nothing of itself, and may have traded.
   const orders = (trades(manifest) || !read.readable) && (
     <Orders id={id} signed={board?.signed ?? []} />

@@ -1,7 +1,7 @@
 // What happens to a strategy while something else is under way: off, at work, or being replaced.
 import { expect } from "bun:test";
 import { READ, typed } from "./okx.ts";
-import { doer, play, type Stage } from "./stage.ts";
+import { doer, play, trader, type Stage } from "./stage.ts";
 
 const DONE = { ok: true };
 const seen = (s: Stage): unknown[] => (s.trader.report as { seen: unknown[] }).seen;
@@ -16,21 +16,65 @@ async function second(s: Stage): Promise<string> {
 /** Loads for three seconds. */
 const SLOW = "await new Promise((done) => setTimeout(done, 3000));";
 
-play("how an order ended while it was off is told once it is on again", async (s) => {
+play("one that is taken off stays until it heard how its order ended", async (s) => {
   await s.trading(doer());
   await s.press("buy", { size: 1 });
   const order = await s.order("waiting");
-  Object.assign(s.okx, { mode: "lost_filled", unknown: "50001", broken: true });
+  Object.assign(s.okx, { mode: "lost_filled", lookups_fail: true });
   await s.sign(order);
   await s.order("checking");
   expect(await s.command("take_off")).toMatchObject(DONE);
-  await s.until(() => s.trader.state === "off");
-  Object.assign(s.okx, { broken: false, unknown: "" });
+  await s.until(() => s.trader.state === "finishing");
+  // It does nothing else meanwhile.
+  expect(await s.command("take_off")).toMatchObject({ ok: false, text: "它正在下线" });
+  expect(await s.command("start")).toMatchObject({
+    ok: false,
+    text: "它正在下线，等它停下再启动",
+  });
+  expect((await s.press("buy", { size: 1 })).text).toContain("没有运行");
+  s.okx.lookups_fail = false;
   await s.order("filled", 30);
-  expect(seen(s)).toEqual([]);
-  expect(await s.command("start")).toMatchObject(DONE);
-  await s.until(() => seen(s).length);
+  await s.until(() => s.trader.state === "off");
   expect(seen(s)).toEqual([["1001", "open", "filled"]]);
+  expect(await s.command("start")).toMatchObject(DONE);
+  await s.until(() => s.trader.state === "running");
+  expect(seen(s)).toEqual([["1001", "open", "filled"]]);
+});
+
+play("one that is taken off is asked for no new signature", async (s) => {
+  await s.trading();
+  s.okx.mode = "lost_absent";
+  await s.sign(await s.buy());
+  await s.order("checking");
+  expect(await s.command("take_off")).toMatchObject(DONE);
+  await s.until(() => s.trader.state === "finishing");
+  s.shift += 36;
+  expect((await s.order("void")).note).toBe("策略下线了");
+  await s.until(() => s.trader.state === "off");
+  expect(s.okx.sent).toHaveLength(1);
+});
+
+play("one that is taken off proposes nothing more", async (s) => {
+  const code = `
+const before = does.order_ended;
+does.order_ended = (state, action, ctx) => {
+  before(state, action, ctx);
+  try {
+    does.buy(state, { type: "buy", size: 1 }, ctx);
+  } catch (e) {
+    state.why = e.message;
+  }
+};
+`;
+  await s.trading(trader({ code }));
+  s.okx.lookups_fail = true;
+  await s.sign(await s.buy());
+  await s.order("sent");
+  expect(await s.command("take_off")).toMatchObject(DONE);
+  await s.until(() => s.trader.state === "finishing");
+  s.okx.lookups_fail = false;
+  await s.until(() => s.trader.state === "off");
+  expect(s.trader.report.why).toContain("策略正在下线，不能再提单");
 });
 
 play("a package it cannot read keeps nothing from the owner", async (s) => {
