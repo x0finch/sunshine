@@ -13,6 +13,10 @@ A finding is a way this change breaks one of these, with the file and line that 
 - A state is derived instead of stored, or changed by anyone but its machine's owner.
 - Package code reaches the network, a file or a process that is not its own, or runs before the
   owner approved that exact version.
+- A strategy's page reaches the network or anything of the console, does more than ask, or is still
+  there when a trade key is typed or opened.
+- A strategy reads what its permissions do not name, or one that sees the account fills in a part of
+  an outside address.
 - A strategy, agent or page changes a limit, or a close trades more than the venue's position.
 - A failure of the frontend or Telegram blocks, repeats or breaks an order.
 - An applied migration, `packages/kit/src/ui`, a lockfile or `routeTree.gen.ts` is edited by hand.

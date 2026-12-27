@@ -1,10 +1,10 @@
 # Sunshine
 
-A light trading platform that strategies extend, all of it in TypeScript. Strategies carry their own
-states, parameters, commands and pages; the platform only hosts them. The owner signs every
-trade on their phone and the engine sends it; neither can trade without the other. The old app
-(`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
-deploys from there.
+A light trading platform that strategies extend, all of it in TypeScript. The platform gives a strategy
+its permissions, sends it actions and stores its state; everything else, its page too, is its own.
+The owner signs every trade on their phone and the engine sends it; neither can trade without the
+other. The old app (`sunshine-live`, its built-in seller and the validation app) lives on the `main`
+branch and deploys from there.
 
 ```
 data, orders, commands:  human <-> frontend <-> engine <-> venue
@@ -52,8 +52,10 @@ The plan and what is still open are in issue #108.
    version, banning a version, the emergency stop, removing an agent, a viewer or a key. The engine
    itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
-   version. Every release needs a human's approval of the GitHub environment `release`; an agent
-   never approves one.
+   version, a strategy's page included. That page runs on the phone in a frame of another domain that
+   reaches nothing and can only ask; it is taken away before a trade key is typed or opened, and none
+   comes back until that is done. Every release needs a human's approval of the GitHub environment
+   `release`; an agent never approves one.
 6. **Follow the official docs, not memory.** Read the docs of the installed version first. The
    installed `.d.ts` files are the ground truth for signatures.
 7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
@@ -79,6 +81,8 @@ The plan and what is still open are in issue #108.
       new version is a machine there too, never an implicit one spread over `useState` flags,
       effects, refs or the browser's history. What is drawn follows from its `state`.
     - Test every state with every event, the ignored ones included.
+    - This is about the platform. How a strategy keeps its state is its own affair; the platform
+      stores it and does not know what it means.
 
 ## Language
 
@@ -106,7 +110,8 @@ apps/console/    the console: TanStack Start built to static files, no server fu
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      four strategies an agent could have written
+  packages/      strategies an agent could have written, for tests and the drills
+apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:
@@ -118,9 +123,13 @@ contracts/       what all of them must agree on: state machines
 
 A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
-no network, no files and nothing of the engine in sight. The engine reads for it, from the one venue its
-manifest names: an exchange, or `public`, which reads the whole addresses the manifest lists, without a
-key, and knows none of those sites itself. What a strategy does during one call is
+no network, no files and nothing of the engine in sight. It is three files: `manifest.json` (its permissions,
+its state, and the actions the engine sends it), `strategy.ts` (a `reducer`) and `page.html`. The engine
+reads for it, and only what its permissions name: of one exchange the market, the account or both, and
+outside addresses one by one, without a key, knowing none of those sites itself. One that sees the account
+or trades fills in no part of an outside address, or it could carry what the owner holds away in it.
+Versions of the older form (`ui.json`, a class with `tick`) keep running and none is submitted any more;
+what only they need is in files named `old`. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
 are submitted and approved like any other.
 
@@ -172,6 +181,7 @@ bun run --filter @sunshine/engine test         the engine; as root it confines p
                                                production
 bun run --filter @sunshine/shared test         what the apps share, and that every machine is whole
 bun run --filter @sunshine/api test            the back end, on the real Workers runtime
+bun run --filter @sunshine/page test           the frame, with a page in it that tries every way out
 bun run --filter @sunshine/e2e stack           everything locally, with a stand-in for OKX
 bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root; scripts/drills_for.ts names
                                                those a change touches
