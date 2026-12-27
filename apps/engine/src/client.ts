@@ -138,11 +138,11 @@ export class Web {
     this.#resolve = resolve;
   }
 
-  #filled(value: string | number): string {
+  #filled(value: string | number, now: Date): string {
     const [whole, n, unit] = MOMENT.exec(String(value)) ?? [];
     if (whole === undefined) return String(value);
     const back = n === undefined ? 0 : Number(n) * SECONDS_IN[unit as keyof typeof SECONDS_IN];
-    return String(this.#now().getTime() - back * 1000);
+    return String(now.getTime() - back * 1000);
   }
 
   /** `given` is what the strategy's code fills in, of what the manifest leaves to it. */
@@ -152,8 +152,10 @@ export class Web {
       if (!vary.includes(word))
         throw new Refused(`manifest 的 ${name} 没有写 ${word} 可以由代码填`);
     const { host, hostname, origin } = new URL(url);
+    // One moment for all of them, or "{now-30d}" to "{now}" would not be 30 days.
+    const now = this.#now();
     const words = new URLSearchParams([
-      ...Object.entries(query).map(([k, v]) => [k, this.#filled(v)]),
+      ...Object.entries(query).map(([k, v]) => [k, this.#filled(v, now)]),
       ...Object.entries(given).map(([k, v]) => [k, String(v)]),
     ]);
     const rest = url.slice(origin.length) + (words.size ? `?${words.toString()}` : "");
