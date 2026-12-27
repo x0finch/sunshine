@@ -26,7 +26,7 @@ const example = (id: string) =>
       }
     }),
   );
-/** A strategy's package of a given size; the example is about 10 KB, the most is 128 KB of code and 512 KB of page. */
+/** A strategy's package of a given size; the example is about 10 KB, the most is 128 KB of code and 256 KB of page. */
 const sized = (id: string, name: string, bytes: number, salt: string) => {
   const f = example("call-buyer");
   f["manifest.json"] = JSON.stringify({ ...JSON.parse(f["manifest.json"]!), id, name });
@@ -388,13 +388,13 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/orders"),
     get("/api/orders/1995"),
     get("/api/strategies/strategy-0"),
-    get("/api/strategies/strategy-1", ", 640 KB"),
+    get("/api/strategies/strategy-1", ", 384 KB"),
     get("/api/strategies/strategy-0/metrics?days=30"),
     get("/api/strategies/strategy-0/metrics?days=90", ", 90 days"),
     get("/api/versions"),
     get("/api/versions/strategy-0@100"),
-    get("/api/versions/strategy-1@100", ", 2 × 640 KB"),
-    get("/api/versions/strategy-1@99/page", ", 512 KB"),
+    get("/api/versions/strategy-1@100", ", 2 × 384 KB"),
+    get("/api/versions/strategy-1@99/page", ", 256 KB"),
     get("/api/notices"),
     get("/api/logs/strategy-0"),
     get("/api/logs/strategy-1", ", 200 traces"),
@@ -417,7 +417,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),
-    engine("5 packages, 3 of 640 KB", 199, 0),
+    engine("5 packages, 3 of 384 KB", 199, 0),
     each("MCP tools/list", "/mcp", async () => ({
       ...h.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       as: o.agent,
@@ -430,8 +430,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp("list_strategies", () => ({})),
     mcp("read_strategy", () => ({ strategy: "strategy-0", days: 90 })),
     mcp("read_version", () => ({ version: "strategy-0@100" })),
-    mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 640 KB"),
-    mcp("read_version", () => ({ version: "strategy-1@100", page: true }), ", 512 KB page"),
+    mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 384 KB"),
+    mcp("read_version", () => ({ version: "strategy-1@100", page: true }), ", 256 KB page"),
     mcp("read_orders", () => ({})),
     mcp("read_logs", () => ({ strategy: "strategy-0" })),
     mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 traces"),
@@ -439,7 +439,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp(
       "check_package",
       (i) => ({ files: sized("new-one", "新的", MAX_PACKAGE_BYTES - 2000, `c${i}`) }),
-      ", 640 KB",
+      ", 384 KB",
     ),
     mcp("submit_package", (i) => ({
       files: sized("new-one", "新的", 0, `s${rev++}${i}`),
@@ -451,7 +451,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
         files: sized("new-big", "大的", MAX_PACKAGE_BYTES - 2000, `s${rev++}${i}`),
         note: "多等一会儿再买",
       }),
-      ", 640 KB",
+      ", 384 KB",
     ),
   ];
 }

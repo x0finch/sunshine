@@ -96,7 +96,7 @@ out: at most 40 characters, "接管了现有仓位"; more has the details. Web a
 
 ### page.html: what the strategy's page looks like
 
-An ordinary web page: HTML, <style> and <script>, 512 KB at most, everything in the one file. It runs on
+An ordinary web page: HTML, <style> and <script>, 256 KB at most, everything in the one file. It runs on
 the owner's phone in a sandbox: no network, no storage, no navigation, no other window. ECharts is
 there as echarts. It has three functions:
   sunshine.onState(fn)              fn gets the whole state, the owner's fields too, at first and whenever

@@ -279,7 +279,7 @@ export function readPackage(
   if (Object.values(rest).reduce((n, f) => n + bytesOf(f), 0) > MAX_PACKAGE_BYTES)
     return no(`${CODE} and manifest.json are larger than 128 KB`);
   if (page !== undefined && bytesOf(page) > MAX_PAGE_BYTES)
-    return no(`${PAGE} is larger than 512 KB`);
+    return no(`${PAGE} is larger than 256 KB`);
   const parse = (name: string): unknown => {
     const source = files[name];
     if (source === undefined) throw new Error(`${name} is missing`);

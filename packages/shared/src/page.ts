@@ -1,6 +1,7 @@
 // What a strategy's own page may hold. It is a check against carelessness: what keeps a page from
 // doing harm is the sandbox it runs in (apps/page), and what it may not do there it could not do anyway.
-export const MAX_PAGE_BYTES = 512 * 1024;
+// The free plan gives a request 10 ms, and twice this came to all of them.
+export const MAX_PAGE_BYTES = 256 * 1024;
 
 // The names of CSS, less those that say "as around it".
 const NAMED =

@@ -45,7 +45,7 @@ export async function submit(
     .first<string>("package");
   if (taken !== null)
     throw new Refusal(409, `the name ${r.manifest.name} is taken by ${taken}; choose another`);
-  // Written once for both: a package may be 640 KB, and a request has 10 ms.
+  // Written once for both: a package may be 384 KB, and a request has 10 ms.
   const whole = canonical(files);
   const hash = hex(await sha256(utf8(whole)));
   await env.DB.prepare(
