@@ -1,6 +1,6 @@
 // What the engine reports and the frontend stores and shows as it came.
 import type { OrderRequest } from "@sunshine/venues/request";
-import type { Written } from "./package.ts";
+import type { Manifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
 /** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
@@ -82,7 +82,7 @@ export interface VersionRecord {
 }
 export interface VersionFiles {
   files: Record<string, string>;
-  manifest: Written;
+  manifest: Manifest;
 }
 export interface KeyRecord {
   id: string;

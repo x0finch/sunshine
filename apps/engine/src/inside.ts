@@ -4,39 +4,40 @@
 import { ask, figures, serve, type Json } from "./wire.ts";
 
 const object = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
-const words = (query: Json = {}): Json =>
-  Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)]));
 
 /** What `ctx` holds follows from what the owner approved. The engine checks every use of it again. */
 function contextOf(given: Json, did: unknown[][]): Json {
   // As it is now: what the strategy changes afterwards is not what it said.
   const does = (what: string, ...args: unknown[]): void =>
     void did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
-  const access = given.access as string[];
-  const reads = {
-    get: (path: string, query?: Json): unknown => ask("okx", String(path), words(query)),
-  };
-  const trades = {
-    opens: given.opens,
-    propose(kind: string, order: Json, why: string, minutes = 30): string {
-      const id = String(ask("propose", kind, order, String(why), Number(minutes)));
-      did.push(["propose", id]);
-      return id;
-    },
-    withdraw: (id: string): void => does("withdraw", String(id)),
-    pauseOpens(reason: string): void {
-      trades.opens = false;
-      does("pause", String(reason));
-    },
-  };
-  const web = (given.web as string[]).map((name) => [
-    name,
-    { get: (query?: Json): unknown => ask("web", name, words(query)) },
-  ]);
+  const permitted: Json = {};
+  for (const { path, needsApproval } of given.methods as {
+    path: string[];
+    needsApproval: boolean;
+  }[]) {
+    let at = permitted;
+    for (const name of path.slice(0, -1)) {
+      if (!Object.hasOwn(at, name)) at[name] = {};
+      at = at[name];
+    }
+    at[path.at(-1)!] = (...args: unknown[]): unknown => {
+      const answer = ask("use", path, args);
+      if (needsApproval) did.push(["propose", answer]);
+      return answer;
+    };
+    if (needsApproval)
+      Object.assign(at, {
+        opens: given.opens,
+        withdraw: (id: string): void => does("withdraw", String(id)),
+        pauseOpens(reason: string): void {
+          at.opens = false;
+          does("pause", String(reason));
+        },
+      });
+  }
   return {
     now: new Date(given.now),
-    ...(access.length && { okx: access.includes("trade") ? Object.assign(trades, reads) : reads }),
-    ...(web.length && { web: Object.fromEntries(web) }),
+    ...permitted,
     notify: (what: unknown, more: unknown = ""): void => does("notify", String(what), String(more)),
     history: (field: string, since: Date): { at: Date; value: number }[] =>
       (ask("history", String(field), since.toISOString()) as [string, number][]).map(

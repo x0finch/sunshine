@@ -6,7 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
-import { declared, trades } from "@sunshine/shared/package";
+import { trades, venueOf } from "@sunshine/shared/package";
 import type { Message, ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
 import {
@@ -23,6 +23,7 @@ import {
   type VenueKey,
 } from "@sunshine/venues/request";
 import { Decimal, plain } from "@sunshine/venues/trading";
+import type { Capabilities } from "./capabilities.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
@@ -71,6 +72,7 @@ export class Orders {
   readonly #notices: Notices;
   readonly #keys: Keys;
   readonly #venues: Venues;
+  readonly #capabilities: Capabilities;
   readonly #tasks = new Tasks("engine.orders");
   /** Told when an order of a strategy ended. */
   ended: (strategy: string, order: EndedOrder) => void = () => {};
@@ -83,6 +85,7 @@ export class Orders {
     notices: Notices,
     keys: Keys,
     venues: Venues,
+    capabilities: Capabilities,
   ) {
     this.#store = store;
     this.#config = config;
@@ -90,6 +93,7 @@ export class Orders {
     this.#notices = notices;
     this.#keys = keys;
     this.#venues = venues;
+    this.#capabilities = capabilities;
   }
 
   #venueOf(o: Stored): Venue {
@@ -133,8 +137,8 @@ export class Orders {
   ): Promise<OrderData> {
     const store = this.#store;
     const { manifest: written, keys: chosen, version } = store.the("strategy_run", strategy).data;
-    const manifest = declared(written);
-    const { venue: at } = manifest.permissions;
+    const manifest = written;
+    const at = venueOf(manifest);
     if (!trades(manifest) || at === null) throw new Refused("这个策略没有下单权限");
     if (kind !== "open" && kind !== "close") throw new Refused('kind is "open" or "close"');
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
@@ -365,8 +369,7 @@ export class Orders {
   async #send(o: Stored, signed: SignedOrderRequest): Promise<void> {
     let result: SubmitResult = { kind: "unknown", reason: "" };
     try {
-      const venue = this.#venueOf(o);
-      result = venue.trading.parseSubmitResult(await venue.submitOrder(signed));
+      result = await this.#capabilities[this.#venueOf(o).id].propose(signed);
     } catch (e) {
       // Whatever failed here, the request may have arrived.
       const what = e instanceof NoAnswer ? messageOf(e) : nameOf(e);

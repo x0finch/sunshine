@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   buttonsOf,
-  declared,
   fundsOf,
   heard,
   keysOf,
@@ -24,7 +23,7 @@ const read = (edit: (m: any) => void = () => {}) => {
 const manifest = (edit?: (m: any) => void): Manifest => {
   const r = read(edit);
   if (!r.ok) throw new Error(r.problems.join("\n"));
-  return declared(r.manifest);
+  return r.manifest;
 };
 const why = (edit: (m: any) => void): string => {
   const r = read(edit);
@@ -194,7 +193,7 @@ it("a manifest read as its file has it says the same as one that was checked", (
   const files = looker();
   const read = readPackage(files);
   expect(read.ok && manifestIn(JSON.parse(files["manifest.json"]!))).toEqual(
-    read.ok && declared(read.manifest),
+    read.ok && read.manifest,
   );
 });
 

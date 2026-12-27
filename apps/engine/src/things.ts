@@ -1,6 +1,6 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
 import type { MachineName } from "@sunshine/shared/machine";
-import type { Written } from "@sunshine/shared/package";
+import type { Manifest } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
@@ -41,7 +41,7 @@ export type Action = { type: string } & Record<string, unknown>;
 export type Todo = [action: Action, tries: number, request?: string | null, rests?: string];
 export interface RunData {
   version: string;
-  manifest: Written;
+  manifest: Manifest;
   params: Record<string, string | number>;
   keys: Keys;
   funds: { metric: string; coin: string } | null;

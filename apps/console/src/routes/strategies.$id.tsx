@@ -3,7 +3,6 @@ import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
 import {
   buttonsOf,
-  declared,
   manifestIn,
   every,
   paramsOf,
@@ -60,7 +59,7 @@ function Strategy() {
   const go = useNavigate();
   const source = data?.manifest ?? null;
   const read = useMemo(() => (source ? writtenIn(source) : null), [source]);
-  const manifest = useMemo(() => read && declared(read.manifest), [read]);
+  const manifest = read && read.manifest;
   const command = useCallback(
     (name: string, given: Record<string, Value> = {}, page = false) => {
       const of = PLATFORM_COMMANDS[name] ? {} : buttonsOf(manifest!)[name]!.input;

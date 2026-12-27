@@ -1,19 +1,19 @@
 // Strategies running, each in a process of its own that can fall without the others.
 import {
   buttonsOf,
-  declared,
   heard,
   inRange,
   kindOf,
   type Manifest,
   paramsOf,
-  reads,
   trades,
   writtenIn,
 } from "@sunshine/shared/package";
+import { methodsOf } from "@sunshine/shared/capabilities";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";
+import { asked, direct, type Capabilities } from "./capabilities.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
@@ -37,7 +37,6 @@ import {
   Tasks,
   unless,
 } from "./util.ts";
-import type { Venues, Web } from "./venue.ts";
 import type { Versions } from "./versions.ts";
 
 const log = logger("engine.runs");
@@ -89,8 +88,7 @@ export class Runs {
   readonly #orders: Orders;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #venues: Venues;
-  readonly #web: Web;
+  readonly #capabilities: Capabilities;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
   readonly #tasks = new Tasks("engine.runs");
@@ -105,8 +103,7 @@ export class Runs {
     orders: Orders,
     notices: Notices,
     keys: Keys,
-    venues: Venues,
-    web: Web,
+    capabilities: Capabilities,
   ) {
     this.#store = store;
     this.#config = config;
@@ -114,8 +111,7 @@ export class Runs {
     this.#orders = orders;
     this.#notices = notices;
     this.#keys = keys;
-    this.#venues = venues;
-    this.#web = web;
+    this.#capabilities = capabilities;
   }
 
   #get(id: string): Run | null {
@@ -127,7 +123,7 @@ export class Runs {
 
   report(run: Run): void {
     const d = run.data;
-    const m = declared(d.manifest);
+    const m = d.manifest;
     const { name } = m;
     const { version, params, keys } = d;
     this.#store.report("strategy", {
@@ -250,7 +246,7 @@ export class Runs {
     const run = this.#the(id);
     if (run.state !== "off") return "它已经在运行";
     const fault = this.#versions.fault(this.#store.the("package_version", run.data.version));
-    const why = fault || this.#keys.problem(declared(run.data.manifest), run.data.keys);
+    const why = fault || this.#keys.problem(run.data.manifest, run.data.keys);
     if (why) return why;
     delete run.data.timers;
     this.#store.save(run);
@@ -304,7 +300,7 @@ export class Runs {
     let event = "EXITED";
     try {
       const { version, manifest } = this.#the(id).data;
-      const m = declared(manifest);
+      const m = manifest;
       const timers = timersOf(m);
       const starting = Box.start(this.#versions.files(version), this.#config);
       // Told to end while it starts, it is still to be stopped once it is there.
@@ -424,12 +420,17 @@ export class Runs {
 
   #context(run: Run): object {
     const d = run.data;
-    const m = declared(d.manifest);
+    const m = d.manifest;
     const opens = this.#store.get("opens_switch", run.id)?.state !== "paused";
     const now = iso(this.#store.now());
     return {
       ...{ now, opens, state: { ...d.memory, ...d.params } },
-      ...{ access: m.permissions.access, web: Object.keys(m.permissions.web) },
+      ...{
+        methods: methodsOf(m.permissions).map((x) => ({
+          path: x.path,
+          needsApproval: x.needsApproval,
+        })),
+      },
     };
   }
 
@@ -439,7 +440,7 @@ export class Runs {
   #tryFirst(id: string, next: Todo): boolean {
     const run = this.#the(id);
     const { todo } = run.data;
-    const m = declared(run.data.manifest);
+    const m = run.data.manifest;
     const [first] = todo.splice(
       todo.findIndex((t) => JSON.stringify(t) === JSON.stringify(next)),
       1,
@@ -512,53 +513,32 @@ export class Runs {
   async #call(id: string, live: Live, action: Action, first = false): Promise<void> {
     const run = this.#the(id);
     const { keys } = run.data;
-    const manifest = declared(run.data.manifest);
-    const { venue: at, access, web } = manifest.permissions;
+    const manifest = run.data.manifest;
+    const { permissions } = manifest;
     // The owner may change one while it works: it is held to what it was given.
     const given = { ...run.data.params };
     let prepared: OrderData | null = null;
 
-    const okx = async (path: unknown, query: unknown): Promise<unknown> => {
-      if (typeof path !== "string" || !object(query))
-        throw new Refused("a read takes a path and an object of its query");
-      if (at === null) throw new Refused("它没有声明要读交易所");
-      const venue = this.#venues[at];
-      const own = venue.isPrivate(path);
-      // The platform's own key for it to look orders up with is not the strategy's to use.
-      if (own && !reads(manifest))
-        throw new Refused(
-          `它没有声明要看账户（permissions.okx.access 里没有 account），不能读 ${path}`,
-        );
-      if (!own && !access.includes("market"))
-        throw new Refused(
-          `它没有声明要读行情（permissions.okx.access 里没有 market），不能读 ${path}`,
-        );
-      return venue.fetchQuery({ path, query }, own ? await this.#keys.readKey(keys.read) : null);
-    };
-    const site = (name: unknown, query: unknown): Promise<unknown> => {
-      if (typeof name !== "string" || !object(query))
-        throw new Refused("a read takes an address and an object of its query");
-      return this.#web.read(name, Object.hasOwn(web, name) ? web[name] : undefined, query);
-    };
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
       try {
-        if (what === "okx" || what === "web") {
-          this.#counted(id);
-          if (what === "web") return await site(given[0], given[1]);
-          const answer = await okx(given[0], given[1]);
-          return this.#venues[at!].trading.parseRead(answer);
+        if (what === "use") {
+          const { method, input } = asked(permissions, given[0], given[1]);
+          if (!method.needsApproval) {
+            this.#counted(id);
+            return await direct(this.#capabilities, permissions, method, input, () =>
+              this.#keys.readKey(keys.read),
+            );
+          }
+          if (prepared !== null) throw new Refused("one live order at a time");
+          const [kind, order, why, minutes] = input;
+          prepared = await this.#orders.prepare(id, kind, order, String(why), Number(minutes));
+          return prepared.id;
         }
         if (what === "history") {
           const [field, since] = given;
           if (typeof field !== "string" || !manifest.state[field]?.history)
             throw new Refused(`manifest 的 state 没有写要记 ${String(field)} 的历史`);
           return this.#store.points(id, field, String(since), MOST_POINTS);
-        }
-        if (what === "propose") {
-          if (prepared !== null) throw new Refused("one live order at a time");
-          const [kind, order, why, minutes] = given;
-          prepared = await this.#orders.prepare(id, kind, order, String(why), Number(minutes));
-          return prepared.id;
         }
       } catch (e) {
         if (e instanceof NoAnswer) throw new Refused(e.message);
@@ -609,7 +589,7 @@ export class Runs {
       throw new Refused(`the state is an object of at most ${MOST_BYTES} bytes`);
     if (!Array.isArray(said.did) || !said.did.every(Array.isArray))
       throw new Refused("what it did is no list");
-    const m = declared(d.manifest);
+    const m = d.manifest;
     const memory = this.#mine(m, said.memory, given);
     const withdrawn: Withdrawn[] = [];
     store.tx(() => {
@@ -732,7 +712,7 @@ export class Runs {
     value: Extract<OwnerRequest, { kind: "command" }>["value"],
   ): Promise<[ok: boolean, text: string]> {
     const run = this.#get(id);
-    const m = run && declared(run.data.manifest);
+    const m = run && run.data.manifest;
     const buttons = m ? buttonsOf(m) : {};
     if (run !== null && m !== null && Object.hasOwn(buttons, name)) {
       const asked =
@@ -780,7 +760,7 @@ export class Runs {
   setParams(id: string, given: Record<string, string | number>): string {
     const run = this.#get(id);
     if (run === null) return "引擎没有这个策略";
-    const m = declared(run.data.manifest);
+    const m = run.data.manifest;
     const params = paramsOf(m);
     for (const [name, value] of Object.entries(given)) {
       if (!Object.hasOwn(params, name)) return `这个策略没有参数 ${name}`;
@@ -800,7 +780,7 @@ export class Runs {
   setKeys(id: string, chosen: Chosen): string {
     const found = this.#get(id);
     if (found === null) return "引擎没有这个策略";
-    const why = this.#keys.problem(declared(found.data.manifest), chosen);
+    const why = this.#keys.problem(found.data.manifest, chosen);
     if (why) return why;
     // What was proposed is to be signed with the key before.
     this.#orders.withdraw({ strategy: id }, "你换了密钥");
@@ -826,7 +806,7 @@ export class Runs {
   tell(id: string, sender: string, action: string, message: Record<string, unknown>): string {
     const run = this.#get(id);
     if (run === null || run.state !== "running") return "this strategy is not running";
-    const m = declared(run.data.manifest);
+    const m = run.data.manifest;
     if (!heard(m).includes(action)) {
       const may = heard(m).join(", ");
       return may

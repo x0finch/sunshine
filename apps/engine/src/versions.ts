@@ -4,7 +4,6 @@ import { hashOf, hex } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import {
   CODE,
-  declared,
   fundsOf,
   inRange,
   type Manifest,
@@ -14,7 +13,6 @@ import {
   readPackage,
   varies,
   writtenIn,
-  type Written,
 } from "@sunshine/shared/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { Box } from "./box.ts";
@@ -91,7 +89,7 @@ export class Versions {
     return this.#written(id).readable;
   }
   manifest(id: string): Manifest {
-    return declared(this.#written(id).manifest);
+    return this.#written(id).manifest;
   }
 
   things(name: string): Version[] {
@@ -321,12 +319,12 @@ export class Versions {
   #takeOver(t: Version, { memory }: Start, chosen: Chosen): void {
     const store = this.#store;
     const id = t.data.package;
-    const manifest: Written = this.#written(t.id).manifest;
+    const manifest: Manifest = this.#written(t.id).manifest;
     const changes = {
       ...{ version: t.id, manifest },
       params: this.parameters(t).values,
       keys: { trade: chosen.trade, read: chosen.read },
-      ...{ funds: fundsOf(declared(manifest)), memory, failures: 0 },
+      ...{ funds: fundsOf(manifest), memory, failures: 0 },
     };
     const run = store.get("strategy_run", id);
     if (run === null) {

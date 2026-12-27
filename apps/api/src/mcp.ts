@@ -6,7 +6,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { canonical, hex, sha256, utf8 } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
-import { declared, readPackage } from "@sunshine/shared/package";
+import { readPackage } from "@sunshine/shared/package";
 import { typesOf } from "@sunshine/shared/permissions";
 import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
 import { z } from "zod";
@@ -185,7 +185,7 @@ export const TOOLS = {
     input: { files: Files },
     run: async (a) => {
       const r = readPackage(a.files);
-      return r.ok ? { ok: true, "types.d.ts": typesOf(declared(r.manifest)) } : r;
+      return r.ok ? { ok: true, "types.d.ts": typesOf(r.manifest) } : r;
     },
   }),
   submit_package: tool({

@@ -5,7 +5,17 @@ import { example, types } from "./example.ts";
 const files = Object.entries(example)
   .map(([name, text]) => `--- ${name}\n${text}`)
   .join("\n");
-const { publicPaths, privatePaths } = VENUES.okx;
+const exchanges = Object.entries(VENUES)
+  .map(
+    ([
+      id,
+      { name, publicPaths, privatePaths },
+    ]) => `permissions.${id} {access, why}: access is a list of
+  "market"   ${name}'s public data: any path under ${publicPaths.join(" or ")}
+  "account"  the owner's account, read only: ${privatePaths.join(", ")}
+  "trade"    proposing orders`,
+  )
+  .join("\n");
 
 export const GUIDE = `# Writing a package for Sunshine
 
@@ -19,10 +29,7 @@ The platform gives permissions, sends actions and stores the state. All else is 
 
 ### manifest.json: what it may do, and what the engine does for it
 
-permissions.okx {access, why}: access is a list of
-  "market"   OKX's public data: any path under ${publicPaths.join(" or ")}
-  "account"  the owner's account, read only: ${privatePaths.join(", ")}
-  "trade"    proposing orders
+${exchanges}
 permissions.web {name: {url, query, vary, why}}: one outside address each, https, answering JSON
   url        whole, without a query; no patterns
   query      its parameters, fixed. "{now}" and "{now-30d}" (${Object.keys(SECONDS_IN).join(", ")}) are times the engine fills in, in milliseconds

@@ -144,6 +144,10 @@ are submitted and approved like any other.
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the venue.
+- What a strategy may be permitted is a capability, and all have the same fields. `capabilities.ts` in
+  `packages/shared` says what its manifest may ask for, how the owner reads that and which methods it gives,
+  each with whether it needs his approval; `capabilities.ts` in the engine does them. No other code names
+  one to decide what is allowed. Every venue is a capability by being in `VENUES`.
 - A venue's folder in `packages/venues` alone knows how that exchange writes things, and the
   engine's `venue.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
   of another library, since it opens the trade key there; a test holds it to that. Nothing outside

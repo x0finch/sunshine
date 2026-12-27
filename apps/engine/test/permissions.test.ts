@@ -1,6 +1,9 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
-import { isPublic, MAX_ANSWER } from "../src/venue.ts";
+import { methodsOf } from "@sunshine/shared/capabilities";
+import { VENUE_IDS } from "@sunshine/venues/request";
+import { capabilitiesFor } from "../src/capabilities.ts";
+import { isPublic, MAX_ANSWER, type Venues, type Web } from "../src/venue.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, play, type Stage } from "./stage.ts";
 
@@ -37,6 +40,38 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
   // What went wrong is no empty account.
   s.okx.account_code = "50013";
   expect(await looked(s, okx("account"), held)).toContain("refused OKX 没有给出数据：50013");
+});
+
+test("whatever a manifest may be granted, the engine does", () => {
+  const web = { site: { url: SITE, query: {}, vary: [], why: "试" } };
+  const exchange = { access: ["market", "account", "trade"] as ("market" | "account" | "trade")[] };
+  const all = Object.fromEntries(VENUE_IDS.map((id) => [id, { ...exchange, why: "试" }]));
+  const done = capabilitiesFor({ okx: {} } as Venues, {} as Web) as Json;
+  const methods = methodsOf({ ...all, web });
+  expect(methods.map((m) => m.path.join("."))).toEqual(["okx.get", "okx.propose", "web.site.get"]);
+  for (const { path } of methods)
+    expect([path, typeof done[path[0]!][path.at(-1)!]]).toEqual([path, "function"]);
+});
+
+play("code that goes around ctx is refused what its manifest does not say", async (s) => {
+  await s.open();
+  const at = (...given: unknown[]): string =>
+    `require("./wire.ts").ask(${given.map((g) => JSON.stringify(g)).join(", ")})`;
+  const market = okx("market");
+  const order = ["use", ["okx", "propose"], ["open", {}, "试", 10]];
+  expect(await looked(s, market, at(...order))).toContain("它的 manifest 没有写要用");
+  for (const path of [["web", "site", "get"], ["okx", "constructor"], ["okx"], "okx.get", null])
+    expect(await looked(s, market, at("use", path, []))).toContain("它的 manifest 没有写要用");
+  const account = at("use", ["okx", "get"], ["/api/v5/account/positions", null]);
+  expect(await looked(s, market, account)).toContain("它没有声明要看账户");
+  expect(await looked(s, market, at("use", ["okx", "get"], [1]))).toContain("refused ctx.okx.get");
+});
+
+play("a site may have any name", async (s) => {
+  await s.open();
+  const site = { url: SITE, query: { instId: "BTC-USD" }, why: "试" };
+  const look = `ctx.web.constructor.get().data.length`;
+  expect(await looked(s, { web: { constructor: site } }, look)).toBe("got 1");
 });
 
 play(

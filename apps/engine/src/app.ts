@@ -13,6 +13,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
+import { capabilitiesFor } from "./capabilities.ts";
 import { resolve, Venue, venuesFor, Web, type Http, type Resolve, type Venues } from "./venue.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -52,10 +53,20 @@ export class Engine {
     this.#seal = new Seal(join(data, "seal.key"));
     this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
     const { store, venues } = this;
+    const web = new Web(config, http, now, this.#tasks.signal, find);
+    const capabilities = capabilitiesFor(venues, web);
     this.notices = new Notices(store);
     this.keys = new Keys(store, this.#seal, this.notices, venues);
     this.versions = new Versions(store, config, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
+    this.orders = new Orders(
+      store,
+      config,
+      this.#seal,
+      this.notices,
+      this.keys,
+      venues,
+      capabilities,
+    );
     this.runs = new Runs(
       store,
       config,
@@ -63,8 +74,7 @@ export class Engine {
       this.orders,
       this.notices,
       this.keys,
-      venues,
-      new Web(config, http, now, this.#tasks.signal, find),
+      capabilities,
     );
     this.desk = new Desk(
       store,

@@ -1,7 +1,7 @@
 // The packages an agent reads as examples, run as the owner would run them.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { declared, readPackage } from "@sunshine/shared/package";
+import { readPackage } from "@sunshine/shared/package";
 import { typesOf } from "@sunshine/shared/permissions";
 import { folder, INSTRUMENT, play, type Stage } from "./stage.ts";
 
@@ -15,7 +15,7 @@ test("each is whole, and compiles against the types its manifest gives", () => {
     if (!read.ok) throw new Error(`${id}: ${read.problems.join("\n")}`);
     // tsc reads the stored ones, so they must be what an agent is given.
     const stored = readFileSync(new URL(`../packages/${id}/types.d.ts`, import.meta.url), "utf8");
-    expect(stored).toBe(typesOf(declared(read.manifest)));
+    expect(stored).toBe(typesOf(read.manifest));
   }
 });
 

@@ -152,13 +152,19 @@ play("a strategy gets the keys it declared and no others", async (s) => {
   await s.logged("propose is not a function");
   // Nor does it help to ask the engine behind the back of `ctx`.
   const order = { instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05" };
-  const forged = JSON.stringify({ ask: "propose", args: ["open", order, "测试", 10] });
+  const forged = JSON.stringify({
+    ask: "use",
+    args: [
+      ["okx", "propose"],
+      ["open", order, "测试", 10],
+    ],
+  });
   await s.run(`load("node:fs").then((fs) => {
     fs.writeSync(4, ${JSON.stringify(`${forged}\n`)});
     const answer = Buffer.alloc(1000);
     return answer.toString("utf8", 0, fs.readSync(3, answer));
   })`);
-  await s.logged("没有下单权限");
+  await s.logged("它的 manifest 没有写要用");
   // One that only trades has a read-only key too, but it is the platform's.
   await s.done(s.approve(await s.submit(trader())));
   await s.run('ctx.okx.get("/api/v5/account/config")[0].uid');

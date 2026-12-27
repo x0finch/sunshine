@@ -1,5 +1,5 @@
 import { venueName } from "@sunshine/venues/request";
-import { keysOf, reads, type Manifest } from "@sunshine/shared/package";
+import { keysOf, reads, venueOf, type Manifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { Skeleton } from "@sunshine/kit/skeleton";
@@ -40,7 +40,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
   const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<Role | null>(null);
-  const { venue } = p.manifest.permissions;
+  const venue = venueOf(p.manifest);
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
   const usable = (role: Role, account?: string, keys = library.keys) =>

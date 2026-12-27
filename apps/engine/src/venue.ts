@@ -1,7 +1,8 @@
 // The one door to a venue: it reads what may be read and sends what the phone signed.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
-import { MOMENT, SECONDS_IN, type Manifest } from "@sunshine/shared/package";
+import type { Site } from "@sunshine/shared/capabilities";
+import { MOMENT, SECONDS_IN } from "@sunshine/shared/fields";
 import {
   urlOf,
   VENUE_IDS,
@@ -116,8 +117,6 @@ async function exchange(
   }
 }
 
-type Site = Manifest["permissions"]["web"][string];
-
 /** The rest of the internet: it knows no site and has no key. It reads the addresses a strategy's
  * manifest lists, which the owner approved with that version. */
 export class Web {
@@ -143,8 +142,7 @@ export class Web {
   }
 
   /** `given` is what the strategy's code fills in, of what the manifest leaves to it. */
-  async read(name: string, site: Site | undefined, given: Query["query"]): Promise<unknown> {
-    if (site === undefined) throw new Refused(`它的 manifest 没有写要读这个网址：${name}`);
+  async read(name: string, site: Site, given: Query["query"]): Promise<unknown> {
     const { url, query, vary } = site;
     for (const word of Object.keys(given))
       if (!vary.includes(word))
