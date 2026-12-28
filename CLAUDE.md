@@ -101,6 +101,20 @@ The plan and what is still open are in issue #108.
   config file's comment, a page or a message.
 - What a change fixed goes in its pull request, never in a file.
 
+## Code
+
+By the owner's decision, in the repository and in every sample shown to him:
+
+- What a service offers a strategy (`okx`, `web`, the next one) is named in camelCase:
+  `ctx.okx.readMarket`, never `read_market`.
+- One step to a line, each with a name. What an `await` gives goes into an explaining variable first
+  and is used on the next line: never an `await` inside an object, an argument, a condition or a
+  chain.
+  ```ts
+  const price = await priceNow(okx);
+  const order = { instrument, side: "buy", size: "1", price };
+  ```
+
 ## Layout
 
 ```
