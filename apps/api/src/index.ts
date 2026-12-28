@@ -234,6 +234,12 @@ export const ROUTES: Route[] = (
     },
     {
       method: "get",
+      path: "/api/versions/:id/page",
+      roles: READERS,
+      run: async (c) => c.json(await reads.versionHtml(c.env, c.req.param("id")!)),
+    },
+    {
+      method: "get",
       path: "/api/notices",
       roles: READERS,
       run: async (c) => c.json(await reads.notices(c.env, c.var.caller.role === "owner")),

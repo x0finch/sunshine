@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
-import { watcher } from "../../../packages/shared/test/samples.ts";
+import { looker as watcher } from "../../../packages/shared/test/samples.ts";
 import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
@@ -133,7 +133,7 @@ describe("what the owner asks", () => {
       request("add_key", crypto.randomUUID(), {
         name: "主账户",
         role,
-        venue: "okx",
+        capability: "okx",
         signed_at: new Date().toISOString(),
       });
     const [trade, read] = [add("trade"), add("read")];
@@ -147,7 +147,14 @@ describe("what the owner asks", () => {
     const said = (rev: number, state: string) => ({
       rev,
       kind: "key",
-      data: { id: trade.target, state, name: "主账户", role: "trade", venue: "okx", account: "1" },
+      data: {
+        id: trade.target,
+        state,
+        name: "主账户",
+        role: "trade",
+        capability: "okx",
+        account: "1",
+      },
     });
     await sync(w, [said(900, "usable")]);
     const page = (await json(w.call("/api/keys", { as: owner }))) as { keys: { id: string }[] };
@@ -278,6 +285,13 @@ describe("an agent", () => {
   });
 });
 
+it("the page of a version is for whoever reads, and comes apart from the rest", async () => {
+  const at = "/api/versions/vol-watch@1/page";
+  expect(await json(w.call(at, { as: viewer }))).toEqual({ html: watcher()["page.html"] });
+  expect((await w.call("/api/versions/none@1/page", { as: viewer })).status).toBe(404);
+  expect((await w.call(at)).status).toBe(401);
+});
+
 describe("what the engine reports", () => {
   const at = new Date().toISOString();
   const strategy = (rev: number, state: string) => ({
@@ -309,7 +323,14 @@ describe("what the engine reports", () => {
     {
       rev: 14,
       kind: "version",
-      data: { id: "vol-watch@1", state: "current", blocked: "", dropped: [], result: 12.5 },
+      data: {
+        id: "vol-watch@1",
+        state: "current",
+        blocked: "",
+        dropped: [],
+        result: 12.5,
+        display: true,
+      },
     },
     {
       rev: 15,
@@ -444,16 +465,11 @@ it("signs in again with the passkey, and a challenge is answered once", async ()
 });
 it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {
   const guide = (await tool(w, agent, "guide")).text;
-  const { example } = await import("../src/example.ts");
-  const { source } = await import("../scripts/write-example.ts");
-  const { runInNewContext } = await import("node:vm");
-  const fresh = runInNewContext(
-    source().replace(/export const example.*? = /, "x = "),
-    {},
-  ) as object;
-  expect(JSON.stringify(fresh)).toBe(JSON.stringify(example));
-  expect(guide).toContain(example["strategy.ts"]);
+  const { example, types } = await import("../src/example.ts");
+  const { parts } = await import("../scripts/write-example.ts");
+  expect({ example, types }).toEqual(parts());
+  for (const text of [...Object.values(example), types]) expect(guide).toContain(text);
   expect(
     JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
-  ).toMatchObject({ ok: true });
+  ).toMatchObject({ ok: true, "types.d.ts": expect.stringContaining("alert_iv: number") });
 });

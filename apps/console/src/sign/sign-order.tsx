@@ -5,7 +5,7 @@ import {
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { headOf, isVenue, priceOf, summaryOf, venueName, VENUES } from "@sunshine/venues/request";
+import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/exchanges/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {
@@ -17,13 +17,14 @@ import {
 } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { seal } from "@sunshine/shared/seal";
+import { alone } from "./alone";
 import { open as unlock, touch, whyUnsigned, wipe } from "./vault";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
@@ -64,7 +65,7 @@ function whyNot(p: OrderPage, submitting: boolean): string {
 }
 
 /** Seconds a signature on it lasts: that much time it must have left. */
-const secondsOf = (venue: string): number => (isVenue(venue) ? VENUES[venue].signatureSeconds : 0);
+const secondsOf = (capability: string): number => signerOf(capability)?.signatureSeconds ?? 0;
 
 /** Signs one order. What it says is read here, out of the very request that is signed. The trade
  * key is opened here, for as long as the signing takes. */
@@ -72,6 +73,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const me = useMe();
   const client = useQueryClient();
   const [state, setState] = useState(() => initial("signing_page"));
+  useLayoutEffect(alone, []);
   const [page, setPage] = useState<{ order: OrderRecord; engine: string } | null>(null);
   const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");
@@ -115,7 +117,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const open = ["waiting", "resign"].includes(order.state);
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
-        Date.parse(order.shown.expires_at) - Date.now() - off > secondsOf(order.shown.venue) * 1000;
+        Date.parse(order.shown.expires_at) - Date.now() - off >
+        secondsOf(order.shown.capability) * 1000;
       if (open && time) move("SIGNABLE");
       // One handed over meanwhile is no news to who signed it.
       else if (move("NOT_SIGNABLE"))
@@ -147,7 +150,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const t = setInterval(() => {
       tick((n) => n + 1);
       const s = o?.shown;
-      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.venue) * 1000)
+      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.capability) * 1000)
         if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
     }, 1000);
     return () => clearInterval(t);
@@ -157,11 +160,11 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const sign = async () => {
     if (!page || !key || !me) return;
     const { shown } = page.order;
-    if (!isVenue(shown.venue) || summary === null || !move("CONFIRM")) return;
+    const exchange = signerOf(shown.capability);
+    if (exchange === null || summary === null || !move("CONFIRM")) return;
     setWhy("");
-    const venue = VENUES[shown.venue];
     const content = await hashOf(shown);
-    // The venue's 30 seconds start here; the engine's clock and this one were just compared.
+    // The exchange's 30 seconds start here; the engine's clock and this one were just compared.
     const at = new Date(Date.now() + ahead);
     const request: OwnerRequest = {
       id: crypto.randomUUID(),
@@ -179,7 +182,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         key.credential,
       );
       const signed = await unlock(shown.key, key, secret)
-        .then((opened) => venue.signOrder(shown.request, opened, request.signed_at))
+        .then((opened) => exchange.signOrder(shown.request, opened, request.signed_at))
         .finally(() => wipe(secret));
       const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
@@ -311,7 +314,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               </>
             )}
             <Line name="账户">
-              {venueName(o.shown.venue)}，{o.shown.account}
+              {exchangeName(o.shown.capability)}，{o.shown.account}
               {o.shown.demo && <span className="text-warning">，模拟盘</span>}
             </Line>
           </dl>

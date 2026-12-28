@@ -1,23 +1,23 @@
 {
-  "type": "strategy",
   "id": "idea-desk",
   "name": "Agent 期权分析师",
-  "kind": "agent",
-  "keys": ["trade"],
-  "venue": "okx",
-  "every": 60,
-  "params": {
+  "permissions": {
+    "okx": { "access": ["market", "trade"], "why": "核对 Agent 说的合约和价格，替它提单" }
+  },
+  "state": {
     "capital": {
       "label": "给它的资金",
       "unit": " BTC",
       "default": 0.02,
-      "options": [0.01, 0.02, 0.05, 0.1]
+      "options": [0.01, 0.02, 0.05, 0.1],
+      "edit": "owner"
     },
     "budget": {
       "label": "一次最多花",
       "unit": " BTC",
       "default": 0.001,
-      "options": [0.0005, 0.001, 0.002]
+      "options": [0.0005, 0.001, 0.002],
+      "edit": "owner"
     },
     "per_day": {
       "label": "一天最多提几张单",
@@ -25,17 +25,14 @@
       "default": 3,
       "min": 1,
       "max": 10,
-      "step": 1
-    }
+      "step": 1,
+      "edit": "owner"
+    },
+    "funds": { "label": "资金", "unit": "BTC", "history": true, "overview": true },
+    "summary": { "label": "现状", "overview": true }
   },
-  "commands": {},
-  "states": {
-    "initial": "listening",
-    "labels": { "listening": "等 Agent", "asking": "等你签名" },
-    "transitions": [
-      { "from": ["listening"], "on": "proposed", "to": "asking" },
-      { "from": ["asking"], "on": "ended", "to": "listening" }
-    ]
-  },
-  "carries": { "listening": "listening", "asking": "asking" }
+  "actions": {
+    "idea": { "from": "agent" },
+    "value": { "every": "1m" }
+  }
 }

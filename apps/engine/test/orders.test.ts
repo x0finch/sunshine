@@ -1,11 +1,11 @@
-// An order from proposal to the venue's last word. The first nine are the protections of the model
+// An order from proposal to the exchange's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import { VENUES, summaryOf } from "@sunshine/venues/request";
+import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/request";
+import { okx } from "@sunshine/exchanges/trading";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { priceOf, titleOf } from "@sunshine/venues/request";
 import { Config } from "../src/config.ts";
-import { Venue } from "../src/venue.ts";
+import { Exchange } from "../src/client.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
@@ -46,7 +46,7 @@ play("what the owner signed is sent once and fills", async (s) => {
   expect(await s.sign(o)).toMatchObject({ ok: true });
   o = await s.order("filled");
   expect(s.okx.sent.map((x) => x.body)).toEqual([o.shown.request.body]);
-  await s.until(() => s.trader.own === "holding");
+  await s.until(() => s.trader.report.status === "holding");
   await s.told("已成交");
 });
 
@@ -91,16 +91,14 @@ for (const [mode, end] of [
 
 for (const arrived of [true, false])
   play(`a crash after recording looks up and never sends again: ${arrived}`, async (s) => {
-    await s.trading();
-    const o = await s.buy();
     const reached = Promise.withResolvers<void>();
-    const venue = s.engine.venues.okx;
-    const real = venue.submitOrder.bind(venue);
-    venue.submitOrder = async (...args) => {
-      if (arrived) await real(...args);
+    s.onOrder(async (go) => {
+      if (arrived) await go();
       reached.resolve();
       return new Promise(() => {});
-    };
+    });
+    await s.trading();
+    const o = await s.buy();
     const [request, assertion, sealed] = await s.signature(o);
     s.front.requests.push({ request, assertion, sealed });
     await reached.promise;
@@ -167,12 +165,12 @@ play("an old signature, an expiring order and a stopped engine send nothing", as
   expect(s.okx.sent).toEqual([]);
 });
 
-play("a close never exceeds the position at the venue", async (s) => {
+play("a close never exceeds the position at the exchange", async (s) => {
   await s.trading();
-  await s.command("sell", "1");
+  await s.press("sell", { size: 1 });
   await s.logged("超过了现在的持仓");
   s.okx.positions.set(INSTRUMENT, 2);
-  await s.command("sell", "2");
+  await s.press("sell", { size: 2 });
   const o = await s.order("waiting");
   expect(o.shown).toMatchObject({ position: "2 → 0" });
   // Part of it was closed elsewhere between the proposal and the signature.
@@ -189,7 +187,7 @@ for (const [mode, end, note] of [
   ["no_fill", "unfilled", "没有人成交"],
   ["expired", "resign", "50102"],
 ] as const)
-  play(`the venue says no: ${mode}`, async (s) => {
+  play(`the exchange says no: ${mode}`, async (s) => {
     await s.trading();
     s.okx.mode = mode;
     expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
@@ -206,7 +204,7 @@ play("a proposal goes when its ground does", async (s) => {
   await s.buy();
   expect(await s.command("pause_open")).toMatchObject({ ok: true });
   expect((await s.order("void")).note).toBe("你暂停了开仓");
-  await s.command("buy");
+  await s.press("buy", { size: 1 });
   await s.logged("已暂停开仓");
   expect(s.okx.sent).toEqual([]);
 });
@@ -233,7 +231,7 @@ play("an order is written for the account's mode", async (s) => {
 play("an account that may not trade options proposes nothing", async (s) => {
   s.okx.account.opAuth = "0";
   await s.trading();
-  await s.command("buy");
+  await s.press("buy", { size: 1 });
   await s.logged("还没有开通期权");
   expect(s.front.ids("order")).toEqual([]);
 });
@@ -248,13 +246,13 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
-  const venue = new Venue("okx", config, http, () => at, stop);
+  const exchange = new Exchange("okx", okx, config, http, () => at, stop);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
-  const signed = await VENUES.okx.signOrder(order, TRADE, at.toISOString());
-  await venue.submitOrder(signed);
+  const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());
+  await exchange.submit(signed);
   const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
-  await expect(venue.submitOrder(elsewhere)).rejects.toThrow("is not okx");
+  await expect(exchange.submit(elsewhere)).rejects.toThrow("is not okx");
   expect(seen).toHaveLength(1);
   const headers = seen[0]![1].headers as Record<string, string>;
   expect(seen[0]![0]).toBe("https://www.okx.com/api/v5/trade/order");
@@ -265,7 +263,7 @@ test("live an order goes to the real exchange and not to demo trading", async ()
 
 const option = (right: string): string => INSTRUMENT.slice(0, -1) + right;
 const opening = (order: Json): string =>
-  `ctx.propose("open", ${JSON.stringify({ instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05", ...order })}, "测试", 10)`;
+  `ctx.okx.propose("open", ${JSON.stringify({ instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05", ...order })}, "测试", 10)`;
 
 for (const [what, why, order, change] of [
   ["a price off the tick", "0.0001 的倍数", { price: "0.05005" }],
@@ -288,7 +286,7 @@ for (const [what, why, order, change] of [
   play(`what OKX would not take as written is not proposed: ${what}`, async (s) => {
     change?.(s);
     await s.trading();
-    await s.command("try", opening(order));
+    await s.run(opening(order));
     await s.logged(why);
     expect(s.front.ids("order")).toEqual([]);
   });
@@ -298,7 +296,7 @@ for (const right of ["C", "P"])
     `an option is sold to open, with the strategy's own words of the risk: ${right}`,
     async (s) => {
       await s.trading();
-      await s.command("try", opening({ side: "sell", instrument: option(right) }));
+      await s.run(opening({ side: "sell", instrument: option(right) }));
       const o = await s.order("waiting");
       expect(o.why).toBe("测试");
       expect(read(o)[0]).toContain(right === "C" ? "卖出 BTC 看涨期权" : "卖出 BTC 看跌期权");
@@ -312,7 +310,7 @@ play("an answer of OKX that cannot be read proposes nothing and hurts no strateg
   await s.trading();
   s.okx.settles = "BTC";
   s.okx.broken = true;
-  await s.command("try", opening({}));
+  await s.run(opening({}));
   await s.logged("看不懂");
   s.okx.broken = false;
   expect((await s.buy()).state).toBe("waiting");
@@ -320,20 +318,20 @@ play("an answer of OKX that cannot be read proposes nothing and hurts no strateg
 });
 
 const wanted = (kind: string, order: Json): string =>
-  `ctx.propose("${kind}", ${JSON.stringify(order)}, "测试", 10)`;
+  `ctx.okx.propose("${kind}", ${JSON.stringify(order)}, "测试", 10)`;
 const SWAP = { instrument: "BTC-USDT-SWAP", size: "2", price: "100000" };
 
 play("a swap is opened and closed, and closing only reduces", async (s) => {
   await s.trading();
-  await s.command("try", wanted("open", { ...SWAP, side: "sell" }));
+  await s.run(wanted("open", { ...SWAP, side: "sell" }));
   let o = await s.order("waiting");
   expect(read(o)[0]).toBe("卖出 BTC/USDT 永续合约，2 张");
   expect(await s.sign(o)).toMatchObject({ ok: true });
   await s.order("filled");
   expect(s.okx.positions.get(SWAP.instrument)).toBe(-2);
-  await s.command("try", wanted("close", { ...SWAP, side: "buy", size: "3" }));
+  await s.run(wanted("close", { ...SWAP, side: "buy", size: "3" }));
   await s.logged("超过了现在的持仓（-2）");
-  await s.command("try", wanted("close", { ...SWAP, side: "buy" }));
+  await s.run(wanted("close", { ...SWAP, side: "buy" }));
   o = await s.order("waiting");
   expect(bodyOf(o).reduceOnly).toBe(true);
   expect(o.shown.position).toBe("-2 → 0");
@@ -345,7 +343,7 @@ play("a swap is opened and closed, and closing only reduces", async (s) => {
 play("where long and short are held side by side, an order says which it is", async (s) => {
   s.okx.account.posMode = "long_short_mode";
   await s.trading();
-  await s.command("try", wanted("open", { ...SWAP, side: "sell" }));
+  await s.run(wanted("open", { ...SWAP, side: "sell" }));
   const o = await s.order("waiting");
   expect(bodyOf(o)).toMatchObject({ side: "sell", posSide: "short" });
   expect(await s.sign(o)).toMatchObject({ ok: true });
@@ -355,9 +353,9 @@ play("where long and short are held side by side, an order says which it is", as
 play("of a coin no more is sold than there is", async (s) => {
   await s.trading();
   const spot = { instrument: "BTC-USDT", side: "sell", price: "100000" };
-  await s.command("try", wanted("close", { ...spot, size: "0.03" }));
+  await s.run(wanted("close", { ...spot, size: "0.03" }));
   await s.logged("超过了现在的持仓（0.02）");
-  await s.command("try", wanted("close", { ...spot, size: "0.01" }));
+  await s.run(wanted("close", { ...spot, size: "0.01" }));
   const o = await s.order("waiting");
   expect(o.shown.position).toBe("0.02 → 0.01");
   expect(bodyOf(o).tdMode).toBe("cash");
@@ -368,13 +366,13 @@ play("of a coin no more is sold than there is", async (s) => {
 
 play("a position with a margin of its own is closed as what it is", async (s) => {
   await s.trading();
-  await s.command("try", wanted("open", { ...SWAP, side: "sell", margin: "isolated" }));
+  await s.run(wanted("open", { ...SWAP, side: "sell", margin: "isolated" }));
   expect(await s.sign(await s.order("waiting"))).toMatchObject({ ok: true });
   await s.order("filled");
   expect(s.okx.isolated.get(SWAP.instrument)).toBe(-2);
-  await s.command("try", wanted("close", { ...SWAP, side: "buy" }));
+  await s.run(wanted("close", { ...SWAP, side: "buy" }));
   await s.logged("超过了现在的持仓（0）");
-  await s.command("try", wanted("close", { ...SWAP, side: "buy", margin: "isolated" }));
+  await s.run(wanted("close", { ...SWAP, side: "buy", margin: "isolated" }));
   expect(await s.sign(await s.order("waiting"))).toMatchObject({ ok: true });
   await s.order("filled");
   expect(s.okx.isolated.get(SWAP.instrument)).toBe(0);

@@ -11,6 +11,9 @@ const Keys = z.strictObject({ trade: id.nullable(), read: id.nullable() });
 export type Keys = z.infer<typeof Keys>;
 const base = { id, expires_at: z.iso.datetime({ precision: 3 }) };
 
+const Input = z.record(z.string().max(40), z.union([z.string().max(200), z.number()]));
+export type Input = z.infer<typeof Input>;
+
 const Signed = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("approve"), target: name, hash, keys: Keys }),
   z.strictObject({ ...base, kind: z.literal("roll_back"), target: name, hash }),
@@ -19,7 +22,9 @@ const Signed = z.discriminatedUnion("kind", [
     kind: z.literal("command"),
     target: name,
     name,
-    value: z.union([z.string().max(200), z.number(), z.boolean(), z.null()]),
+    /** What the button takes, by name, as the owner read it in the platform's question; null when it
+     * takes nothing. */
+    value: Input.nullable(),
   }),
   z.strictObject({ ...base, kind: z.literal("lift"), target: z.literal("engine") }),
   z.strictObject({
@@ -36,10 +41,10 @@ const Signed = z.discriminatedUnion("kind", [
     /** Empty when the owner gave none: the engine then finds one. */
     name: z.string().trim().max(40),
     role: z.enum(["trade", "read"]),
-    venue: name,
+    capability: name,
     signed_at: z.iso.datetime({ precision: 3 }),
   }),
-  /** Uses a trade key for one question, so the venue does not stop it for lying unused. */
+  /** Uses a trade key for one question, so the exchange does not stop it for lying unused. */
   z.strictObject({
     ...base,
     kind: z.literal("use_key"),
@@ -50,9 +55,7 @@ const Signed = z.discriminatedUnion("kind", [
     ...base,
     kind: z.literal("set_params"),
     target: name,
-    params: z
-      .record(z.string().max(40), z.union([z.string().max(80), z.number()]))
-      .refine((p) => Object.keys(p).length > 0),
+    params: Input.refine((p) => Object.keys(p).length > 0),
   }),
   z.strictObject({ ...base, kind: z.literal("set_keys"), target: name, keys: Keys }),
   z.strictObject({ ...base, kind: z.literal("add_agent"), target: name }),
@@ -73,13 +76,15 @@ export const OwnerRequest = z.union([Signed, Plain]);
 export type OwnerRequest = z.infer<typeof OwnerRequest>;
 export type RequestKind = OwnerRequest["kind"];
 
-/** What an agent says to an agent-driven strategy. It comes from no human and may do no more than
+/** What an agent says to a strategy that hears one. It comes from no human and may do no more than
  * be heard: the strategy's approved code decides what to make of it. */
 export const Telling = z.strictObject({
   ...base,
   kind: z.literal("tell"),
   target: name,
   from: name,
+  /** Which action of the strategy it is for. */
+  action: z.string().min(1).max(40),
   message: z.record(z.string().max(80), z.json()),
 });
 export type Telling = z.infer<typeof Telling>;
@@ -140,8 +145,11 @@ export const Envelope = z.strictObject({
 export type Envelope = z.infer<typeof Envelope>;
 
 /** What a key is sealed to the engine with, so it cannot be moved to another entry or role. */
-export const keyBinding = (k: { target: string; role: string; venue: string }): Promise<Bytes> =>
-  hashOf({ key: k.target, role: k.role, venue: k.venue });
+export const keyBinding = (k: {
+  target: string;
+  role: string;
+  capability: string;
+}): Promise<Bytes> => hashOf({ key: k.target, role: k.role, capability: k.capability });
 export const challengeOf = (request: OwnerRequest): Promise<Bytes> => hashOf(request);
 export const challengeText = async (request: OwnerRequest): Promise<string> =>
   toBase64Url(await challengeOf(request));

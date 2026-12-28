@@ -41,8 +41,15 @@ const doing = (s: StrategyRecord): [string, bad?: boolean] => {
   if (s.state !== "running") return [label("strategy_run", s.state), s.state === "restarting"];
   if (s.trouble) return [s.trouble.split("，")[0]!, true];
   if (s.health === "failing") return [label("strategy_health", s.health), true];
-  return [s.own_label];
+  // Its funds stand at the right already.
+  const says = s.overview.filter((o) => o.unit !== s.funds?.coin || typeof o.value !== "number");
+  return [says.map(shown).join("，") || label("strategy_run", s.state)];
 };
+/** One of the few things it puts here, in its own words. A sentence needs no name before it. */
+const shown = ({ label: name, value, unit }: StrategyRecord["overview"][number]): string =>
+  typeof value === "string"
+    ? value
+    : `${name} ${value === null ? "—" : typeof value === "boolean" ? (value ? "是" : "否") : +value.toFixed(6)}${unit}`;
 
 const SHOWN = { ...STANDING, all: "全部" } as const;
 type Shown = keyof typeof SHOWN;

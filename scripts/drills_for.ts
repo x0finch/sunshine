@@ -14,7 +14,7 @@ const APP = ["app", "looks", "moves", "opening"];
 const KEYS = ["keys", "rekeyed"];
 const MACHINES = ["questions", "signing"];
 const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
-const STRATEGIES = ["agents", "strategies"];
+const STRATEGIES = ["agents", "asks", "hung", "pages", "strategies"];
 
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
@@ -29,7 +29,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, [...KEYS, "versions", ...APP]],
   [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, [...ORDERS, ...APP]],
   [
-    /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
+    /^apps\/console\/src\/(routes\/strategies|parts\/(own-page|sandbox|value|areas))/,
     [...STRATEGIES, ...APP],
   ],
   [
@@ -38,6 +38,7 @@ const NEEDS: [RegExp, string[]][] = [
   ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
   [/^apps\/console\/src\/parts\/push/, ["pushed"]],
+  [/^apps\/page\/|^apps\/console\/src\/sign\/alone/, ["asks", "hung", "pages"]],
   [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
   [
     /^apps\/console\/src\/(moves|places|begin|machine|launch|offline\/)|^apps\/console\/src\/parts\/(opening|away)/,
@@ -50,8 +51,8 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, [...STRATEGIES, "people"]],
   [/^apps\/api\/src\/push\.ts$/, ["pushed"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", ...MACHINES]],
-  [/^apps\/engine\/src\/(orders|venue)\.ts$/, [...ORDERS, ...KEYS]],
-  [/^packages\/venues\/src\//, [...ORDERS, ...KEYS]],
+  [/^apps\/engine\/src\/(orders|client)\.ts$/, [...ORDERS, ...KEYS]],
+  [/^packages\/exchanges\/src\//, [...ORDERS, ...KEYS]],
   [/^apps\/engine\/src\/keys\.ts$/, [...KEYS, ...ORDERS]],
   [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
   [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, [...STRATEGIES, ...ORDERS]],
@@ -60,8 +61,6 @@ const NEEDS: [RegExp, string[]][] = [
     [...APP, ...STRATEGIES, "pushed"],
   ],
   [/^apps\/engine\/src\/watchdog\.ts$/, APP],
-  // No drill runs it; the engine's own tests do.
-  [/^apps\/engine\/packages\/sma-strike\//, []],
   [/^apps\/engine\/packages\//, STRATEGIES],
 ];
 

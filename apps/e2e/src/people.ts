@@ -27,7 +27,7 @@ export const launch = (s: Stack): Promise<Browser> =>
       ...(process.env.SHOTS
         ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
         : ["--disable-3d-apis"]),
-      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1",
+      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1, MAP *.strategies.test 127.0.0.1",
       `--ignore-certificate-errors-spki-list=${s.spki}`,
     ],
   });
@@ -111,6 +111,8 @@ export class Person {
     await this.press(which);
     await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
   }
+  /** What a strategy shows of its own, in its frame. */
+  own = () => this.page.frameLocator("iframe[title=策略自己的页面]");
   /** What shows the value chosen of several, and opens the others. */
   picked = (what: string) => this.page.getByRole("combobox", { name: what });
   /** Another value for something with several. */
@@ -324,7 +326,7 @@ export function example(
   const dir = fileURLToPath(new URL(`../../engine/packages/${name}/`, import.meta.url).href);
   const files = Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => /\.(ts|json)$/.test(f))
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html"].includes(f))
       .map((f) => [f, readFileSync(dir + f, "utf8")]),
   );
   return {

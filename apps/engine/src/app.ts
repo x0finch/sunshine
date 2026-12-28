@@ -13,7 +13,8 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { PublicVenue, Venue, venuesFor, type Http, type Venues } from "./venue.ts";
+import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
+import { Exchange, resolve, Web, type Http, type Resolve } from "./client.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -25,7 +26,7 @@ export class Engine {
   readonly config: Config;
   readonly store: Store;
   readonly notices: Notices;
-  readonly venues: Venues;
+  readonly capabilities: Capabilities;
   readonly keys: Keys;
   readonly versions: Versions;
   readonly orders: Orders;
@@ -39,18 +40,27 @@ export class Engine {
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
 
-  constructor(config: Config, http: Http = fetch, now: () => Date = () => new Date()) {
+  constructor(
+    config: Config,
+    http: Http = fetch,
+    now: () => Date = () => new Date(),
+    find: Resolve = resolve,
+  ) {
     const data = config.prepare();
     this.config = config;
     this.#http = http;
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
-    this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
-    const { store, venues } = this;
+    const { signal } = this.#tasks;
+    this.capabilities = capabilitiesFor(
+      (id, trading) => new Exchange(id, trading, config, http, now, signal),
+      new Web(config, http, now, signal, find),
+    );
+    const { store, capabilities } = this;
     this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, venues);
-    this.versions = new Versions(store, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
+    this.keys = new Keys(store, this.#seal, this.notices, capabilities);
+    this.versions = new Versions(store, config, this.keys);
+    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys);
     this.runs = new Runs(
       store,
       config,
@@ -58,8 +68,7 @@ export class Engine {
       this.orders,
       this.notices,
       this.keys,
-      venues,
-      new PublicVenue(config, http, this.#tasks.signal),
+      capabilities,
     );
     this.desk = new Desk(
       store,
@@ -72,6 +81,8 @@ export class Engine {
       () => this.report(),
     );
     this.versions.switched = (id) => this.runs.switched(id);
+    this.versions.redrawn = (id) => this.runs.redrawn(id);
+    this.versions.failed = (id, text) => this.runs.write(id, "error", text);
     this.versions.submitted = (id, what, author, note) =>
       this.notices.say("code", {
         ...{ tone: "review", what: "待审核", of: what, lines: [] },
@@ -83,7 +94,6 @@ export class Engine {
     };
     this.keys.used = (id, going) => this.#keyUsed(id, going);
     this.keys.changed = (id) => this.runs.keyChanged(id);
-    this.orders.ended = (id, order) => this.runs.orderEnded(id, order);
     this.orders.changed = () => this.report();
   }
 
@@ -166,7 +176,6 @@ export class Engine {
     if (this.store.get("emergency_stop", "engine") === null)
       this.store.create("emergency_stop", "engine", {});
     this.report();
-    this.orders.restarted();
     this.keys.restarted();
     this.versions.restarted();
     this.runs.restarted();
@@ -218,6 +227,7 @@ export class Engine {
     await this.begin();
     void this.#tasks.run("sync", () => this.#keepSyncing());
     this.#every(1, "expire", () => this.orders.expire());
+    this.#every(1, "late", () => this.orders.remind());
     this.#every(300, "remind", () => this.keys.remind());
     this.#every(300, "recheck", () => this.keys.recheck());
     this.#every(60, "beat", () => this.beat());

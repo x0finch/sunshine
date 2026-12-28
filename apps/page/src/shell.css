@@ -1,0 +1,249 @@
+/* What a strategy's page looks like when it says nothing about it: as the console's own do. The
+   colours come from the console, from the theme's one file. */
+:root {
+  --radius: 1rem;
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  background: var(--background);
+}
+body {
+  display: flow-root;
+  margin: 0;
+  padding: 0 1.25rem 0.5rem;
+  background: transparent;
+  color: var(--foreground);
+  font:
+    400 0.9375rem/1.5rem "Inter Variable",
+    "PingFang SC",
+    "Noto Sans SC",
+    "Microsoft YaHei",
+    system-ui,
+    sans-serif;
+  font-feature-settings: "cv11", "ss03";
+  -webkit-font-smoothing: antialiased;
+  overflow-wrap: anywhere;
+}
+[hidden] {
+  display: none !important;
+}
+h1,
+h2,
+h3 {
+  margin: 1.5rem 0 0.375rem;
+  font-weight: 400;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--dim);
+}
+h1 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--title);
+}
+p {
+  margin: 0.375rem 0;
+}
+small {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+strong,
+b {
+  font-weight: 600;
+  color: var(--title);
+}
+a {
+  color: var(--info);
+}
+hr {
+  margin: 1rem 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.quiet {
+  color: var(--dim);
+}
+svg,
+canvas,
+img {
+  display: block;
+  max-width: 100%;
+}
+dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2.5rem;
+  margin: 0.5rem 0;
+}
+dt {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--muted-foreground);
+}
+dd {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.75rem;
+  font-variant-numeric: tabular-nums;
+}
+ul,
+ol {
+  margin: 0.375rem 0;
+  padding: 0;
+  list-style: none;
+}
+li {
+  padding: 0.5rem 0;
+}
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 2px;
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+th {
+  padding: 0.375rem 0.25rem;
+  font-weight: 400;
+  text-align: start;
+  color: var(--muted-foreground);
+}
+td {
+  padding: 0.375rem 0.25rem;
+  border-radius: 0.375rem;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  margin: 1rem 0;
+}
+button {
+  min-height: 2.5rem;
+  padding: 0 1.125rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--secondary-foreground);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    transform 0.15s,
+    opacity 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+button:active {
+  transform: scale(0.97);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button.primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+button.danger {
+  background: var(--destructive);
+  color: var(--primary-foreground);
+}
+button.quiet {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 3.25rem;
+}
+output {
+  font-variant-numeric: tabular-nums;
+}
+/* At 16px and no less: an iPhone zooms in on a smaller field. */
+select,
+input:not([type]),
+input[type="text"],
+input[type="number"] {
+  min-height: 2.5rem;
+  max-width: 100%;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--secondary);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 1rem;
+}
+select {
+  appearance: none;
+  padding-right: 2.25rem;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--dim) 50%),
+    linear-gradient(-45deg, transparent 50%, var(--dim) 50%);
+  background-position:
+    right 1.125rem center,
+    right 0.8125rem center;
+  background-size: 0.3125rem 0.3125rem;
+  background-repeat: no-repeat;
+}
+input[type="checkbox"],
+input[type="radio"],
+progress {
+  accent-color: var(--primary);
+}
+input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  height: 2.5rem;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  touch-action: pan-y;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 0.375rem;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+input[type="range"]::-moz-range-track {
+  height: 0.375rem;
+  border-radius: 999px;
+  background: var(--secondary);
+}
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 2.25rem;
+  height: 1.5rem;
+  margin-top: -0.5625rem;
+  border-radius: 999px;
+  background: var(--primary);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 2.25rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

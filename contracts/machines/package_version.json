@@ -44,14 +44,8 @@
     {
       "from": ["submitted"],
       "on": "APPROVED",
-      "when": "state_maps",
       "to": "current",
       "do": ["retire_current", "switch_run"]
-    },
-    {
-      "from": ["submitted"],
-      "on": "APPROVED",
-      "do": ["tell_owner_missing_state"]
     },
     {
       "from": ["submitted"],
@@ -73,14 +67,8 @@
     {
       "from": ["retired"],
       "on": "ROLL_BACK",
-      "when": "state_maps",
       "to": "current",
       "do": ["retire_current", "switch_run"]
-    },
-    {
-      "from": ["retired"],
-      "on": "ROLL_BACK",
-      "do": ["tell_owner_missing_state"]
     },
     {
       "from": ["retired"],

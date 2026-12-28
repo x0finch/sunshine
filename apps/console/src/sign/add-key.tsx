@@ -2,7 +2,7 @@ import { queries } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
-import { VENUE_IDS, venueName, VENUES } from "@sunshine/venues/request";
+import { exchangeName, signerOf, SIGNERS } from "@sunshine/exchanges/request";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -13,12 +13,15 @@ import {
 import { seal } from "@sunshine/shared/seal";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
 import { ROLE, USE_OF, type Role } from "@/words";
+import { alone } from "./alone";
 import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
+
+const NAMES = Object.entries(SIGNERS).map(([id, { name }]) => [id, name] as const);
 
 /** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
  * key only sealed for the engine. */
@@ -49,8 +52,10 @@ export function AddKey(p: {
     setState(next.state);
     return true;
   };
-  const [venue, setVenue] = useState(VENUE_IDS[0]!);
-  const { keyFields } = VENUES[venue];
+  useLayoutEffect(alone, []);
+  const [capability, setCapability] = useState(NAMES[0]![0]);
+  const exchange = signerOf(capability)!;
+  const { keyFields } = exchange;
   if (!library.seal_key)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
@@ -79,14 +84,14 @@ export function AddKey(p: {
         target: crypto.randomUUID(),
         name: name.trim(),
         role,
-        venue,
+        capability,
         ...times,
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
       try {
         const told = trade
-          ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
+          ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
           : key;
         envelope = {
           request,
@@ -166,7 +171,7 @@ export function AddKey(p: {
               button: "保存",
               wish: {
                 kind: "rename",
-                target: `account:${unnamed.venue}:${unnamed.account}`,
+                target: `account:${unnamed.capability}:${unnamed.account}`,
                 name: chosen,
               },
               done: called.trim() ? `账户“${chosen}” 已起名` : `${chosen} 已保存`,
@@ -175,7 +180,7 @@ export function AddKey(p: {
           }}
         >
           <p className="text-muted-foreground">
-            {venueName(unnamed.venue)} 只给了编号，尾号 {unnamed.account.slice(-4)}
+            {exchangeName(unnamed.capability)} 只给了编号，尾号 {unnamed.account.slice(-4)}
             。起个名字，以后好认。
           </p>
           <Input
@@ -213,15 +218,10 @@ export function AddKey(p: {
           void save();
         }}
       >
-        {VENUE_IDS.length > 1 && (
+        {NAMES.length > 1 && (
           <div className="flex items-center justify-between">
             交易所
-            <Pick
-              label="交易所"
-              value={venue}
-              items={VENUE_IDS.map((id) => [id, VENUES[id].name])}
-              set={setVenue}
-            />
+            <Pick label="交易所" value={capability} items={NAMES} set={setCapability} />
           </div>
         )}
         <div className="flex items-center justify-between">

@@ -1,13 +1,13 @@
 # Sunshine
 
-A light trading platform that strategies extend, all of it in TypeScript. Strategies carry their own
-states, parameters, commands and pages; the platform only hosts them. The owner signs every
-trade on their phone and the engine sends it; neither can trade without the other. The old app
-(`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
-deploys from there.
+A light trading platform that strategies extend, all of it in TypeScript. The platform gives a strategy
+its permissions, sends it actions and stores its state; everything else, its page too, is its own.
+The owner signs every trade on their phone and the engine sends it; neither can trade without the
+other. The old app (`sunshine-live`, its built-in seller and the validation app) lives on the `main`
+branch and deploys from there.
 
 ```
-data, orders, commands:  human <-> frontend <-> engine <-> venue
+data, orders, commands:  human <-> frontend <-> engine <-> exchange
 notifications:           engine -> frontend -> Telegram -> human
 ```
 
@@ -28,14 +28,14 @@ The plan and what is still open are in issue #108.
 3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
    the exact request, and what it shows of the order it reads out of that request itself: with a
    field in it that it does not know, it does not sign. The engine checks that it equals the proposal, records it, then sends it
-   once. No answer from the venue never causes a resend: the engine looks the
+   once. No answer from the exchange never causes a resend: the engine looks the
    order up, and asks for a new signature only once the old request can no longer be accepted
    and the order is not there. A strategy never calls a trading client; it proposes.
 4. **Risk is between the strategy and the owner.** The platform shows exactly what will be sent and
    works out no maximum loss; what an order risks is said by the strategy in its reason, which the
    pages mark as not checked by the platform.
-   A close never trades more than the position the venue holds. The platform sets no limit of its
-   own, by the owner's decision: he signs every order and keeps little money at the venue.
+   A close never trades more than the position the exchange holds. The platform sets no limit of its
+   own, by the owner's decision: he signs every order and keeps little money at the exchange.
    Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
    and the platform converts none. It defines no strategy settings and hard-codes no strategy type:
    agents add strategies over MCP, as packages. OKX is built into the engine, by the owner's
@@ -52,14 +52,16 @@ The plan and what is still open are in issue #108.
    version, banning a version, the emergency stop, removing an agent, a viewer or a key. The engine
    itself checks the passkey, against a public key in its own configuration.
    Package code runs only after the owner has approved that exact
-   version. Every release needs a human's approval of the GitHub environment `release`; an agent
-   never approves one.
+   version, a strategy's page included. That page runs on the phone in a frame of another domain that
+   reaches nothing and can only ask; it is taken away before a trade key is typed or opened, and none
+   comes back until that is done. Every release needs a human's approval of the GitHub environment
+   `release`; an agent never approves one.
 6. **Follow the official docs, not memory.** Read the docs of the installed version first. The
    installed `.d.ts` files are the ground truth for signatures.
 7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
 8. **Stop and ask when unsure.** List every assumption in the pull request description.
 9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
-   the venue's instrument definition.
+   the exchange's instrument definition.
 10. **Reuse before you build.** Before writing any component, check what already exists,
     in this order: Bun and the web platform, then a mature, maintained library. Build your own only when
     nothing fits, and say in the pull request what you checked and why it did not fit.
@@ -79,6 +81,8 @@ The plan and what is still open are in issue #108.
       new version is a machine there too, never an implicit one spread over `useState` flags,
       effects, refs or the browser's history. What is drawn follows from its `state`.
     - Test every state with every event, the ignored ones included.
+    - This is about the platform. How a strategy keeps its state is its own affair; the platform
+      stores it and does not know what it means.
 
 ## Language
 
@@ -97,6 +101,20 @@ The plan and what is still open are in issue #108.
   config file's comment, a page or a message.
 - What a change fixed goes in its pull request, never in a file.
 
+## Code
+
+By the owner's decision, in the repository and in every sample shown to him:
+
+- What a service offers a strategy (`okx`, `web`, the next one) is named in camelCase:
+  `ctx.okx.readMarket`, never `read_market`.
+- One step to a line, each with a name. What an `await` gives goes into an explaining variable first
+  and is used on the next line: never an `await` inside an object, an argument, a condition or a
+  chain.
+  ```ts
+  const price = await priceNow(okx);
+  const order = { instrument, side: "buy", size: "1", price };
+  ```
+
 ## Layout
 
 ```
@@ -104,12 +122,13 @@ apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
-  src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
+  src/           app.ts puts it together; orders.ts and client.ts are the path of an order
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      four strategies an agent could have written
+  packages/      strategies an agent could have written, for tests and the drills
+apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
-packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:
+packages/exchanges/ the exchanges, one folder each (OKX so far) behind two entries:
   request.ts     reads a request out and signs it, for the phone and the engine
   trading.ts     writes requests and reads answers, for the engine alone
 packages/kit/    shadcn/ui components and the theme
@@ -118,27 +137,50 @@ contracts/       what all of them must agree on: state machines
 
 A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
-no network, no files and nothing of the engine in sight. The engine reads for it, from the one venue its
-manifest names: an exchange, or `public`, which reads the whole addresses the manifest lists, without a
-key, and knows none of those sites itself. What a strategy does during one call is
+no network, no files and nothing of the engine in sight. It is three files: `manifest.json` (its permissions,
+its state, and the actions the engine sends it), `strategy.ts` (a `reducer`) and `page.html`. The engine
+reads for it, and only what its permissions name: of one exchange the market, the account or both, and
+outside addresses one by one, without a key, knowing none of those sites itself. One that sees the account
+or trades fills in no part of an outside address, or it could carry what the owner holds away in it.
+A stored version the engine cannot read, as one of the time before reducers, never runs: the engine takes
+it off when it starts and tells the owner. What a strategy does during one call is
 stored whole or not at all. The packages in `packages/` are examples and test material; they too
 are submitted and approved like any other.
 
 ## Design rules
 
+- Low coupling, high cohesion, high reuse, by the owner's decision; every design is held against it
+  before it is written and again when it is done.
+  - Each part knows only what the one next to it offers, never who is behind it: the engine knows
+    capabilities, strategies and orders, and names no exchange and no strategy; an order knows neither.
+  - What belongs together stands in one place, and nobody does another's work for it: a strategy follows
+    its own orders, a capability says what is done with an order, the order says when.
+  - What is the same for all is written once and used by all. A second exchange, capability or strategy
+    is an entry added, never a branch in what is there.
 - The platform holds no strategy logic. Anything of its own that can be tested without
   starting the engine must be.
 - Test behaviour, not units for their own sake. A test drives the code from the outside
   the way production does and asserts what an outsider can observe (an order, a receipt,
   a message, what a restart recovers), and is named for that behaviour. Fakes stand in
-  only for the outside world: venue, network, clock. Do not write a test that only
+  only for the outside world: exchange, network, clock. Do not write a test that only
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
-  holds and earns is shown as its own report; what a close may trade comes from the venue.
-- A venue's folder in `packages/venues` alone knows how that exchange writes things, and the
-  engine's `venue.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
+  holds and earns is shown as its own report; what a close may trade comes from the exchange.
+- What a strategy may be permitted is a capability, and all have the same fields. `capabilities.ts` in
+  `packages/shared` says what its manifest may ask for, how the owner reads that and which methods it gives;
+  `capabilities.ts` in the engine gives each its `execute`. The engine calls all of them alike. What is
+  to be known of a key, its capability says too (`keys`, null for one that has none).
+- The engine gives a capability its orders (`create`, `get`, `on`), and an exchange makes `propose` and
+  `follow` of them: what it checks, sends and asks is written there, and when is for `orders.ts` to say,
+  which knows no exchange. These callbacks are in memory alone. After a restart a strategy follows its
+  order again by what it kept in its own state, at the action `start`, and the order goes on from the
+  state it is in. Nobody follows it in the strategy's place: one that is taken off while an order may be at
+  the exchange stays, or is started again, until it heard how that ended.
+- The page that signs finds who reads and signs a request in `SIGNERS`, by the capability's name.
+- An exchange's folder in `packages/exchanges` alone knows how that exchange writes things, and the
+  engine's `client.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
   of another library, since it opens the trade key there; a test holds it to that. Nothing outside
-  the package imports a venue's folder. They say what a request or an answer means; `orders.ts` decides what follows, the same for
+  the package imports an exchange's folder. They say what a request or an answer means; `orders.ts` decides what follows, the same for
   every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
@@ -172,6 +214,7 @@ bun run --filter @sunshine/engine test         the engine; as root it confines p
                                                production
 bun run --filter @sunshine/shared test         what the apps share, and that every machine is whole
 bun run --filter @sunshine/api test            the back end, on the real Workers runtime
+bun run --filter @sunshine/page test           the frame, with a page in it that tries every way out
 bun run --filter @sunshine/e2e stack           everything locally, with a stand-in for OKX
 bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root; scripts/drills_for.ts names
                                                those a change touches

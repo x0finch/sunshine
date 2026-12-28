@@ -79,9 +79,11 @@ export class Desk {
     }
   }
 
-  /** One request after the other, but a strategy at work on a command holds up no other. */
+  /** One request after the other, but neither a strategy at work on a command, a new version that is
+   * tried out nor an order that is checked holds up another, least of all the emergency stop. */
   async #start(c: Thing<"command">): Promise<void> {
-    if (c.data.request.kind !== "command") return this.#run(c);
+    if (!["command", "approve", "roll_back", "sign_order"].includes(c.data.request.kind))
+      return this.#run(c);
     void this.#tasks.run(`command ${c.id}`, () => this.#run(c));
   }
 
@@ -161,7 +163,7 @@ export class Desk {
       case "remove_key":
         return this.#keys.remove(r.target);
       case "tell":
-        return this.#runs.tell(r.target, r.from, r.message);
+        return this.#runs.tell(r.target, r.from, r.action ?? "", r.message);
       case "stop":
       case "lift":
         return this.#stop(r.kind);

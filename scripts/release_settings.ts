@@ -24,6 +24,15 @@ if (token && token.length < 32) problems.push("ENGINE_TOKEN 太短，用 openssl
 const host = need("CONSOLE_HOST");
 if (host && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host))
   problems.push("CONSOLE_HOST 要是一个主机名，例如 sunshine.example.com，不带 https://");
+const page = need("PAGE_HOST");
+if (page && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(page))
+  problems.push(
+    "PAGE_HOST 要是一个主机名，例如 sunshine-page.<你的名字>.workers.dev，不带 https://",
+  );
+// Near enough to the list of public suffixes: two names more than the ending the hosts share.
+const site = (h: string): string => h.split(".").slice(-2).join(".");
+if (page && host && site(page) === site(host) && !page.endsWith(".workers.dev"))
+  problems.push("PAGE_HOST 不能和 CONSOLE_HOST 在同一个域名下");
 
 const keys = env.OWNER_KEYS ?? "[]";
 const wanted = ["credential_id", "spki"];

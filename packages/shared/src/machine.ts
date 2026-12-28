@@ -1,6 +1,5 @@
 import agent from "../../../contracts/machines/agent.json" with { type: "json" };
 import app_start from "../../../contracts/machines/app_start.json" with { type: "json" };
-import chart_touch from "../../../contracts/machines/chart_touch.json" with { type: "json" };
 import command from "../../../contracts/machines/command.json" with { type: "json" };
 import confirm_dialog from "../../../contracts/machines/confirm_dialog.json" with { type: "json" };
 import emergency_stop from "../../../contracts/machines/emergency_stop.json" with { type: "json" };
@@ -20,6 +19,7 @@ import sheet from "../../../contracts/machines/sheet.json" with { type: "json" }
 import signing_page from "../../../contracts/machines/signing_page.json" with { type: "json" };
 import strategy_health from "../../../contracts/machines/strategy_health.json" with { type: "json" };
 import strategy_run from "../../../contracts/machines/strategy_run.json" with { type: "json" };
+import strategy_view from "../../../contracts/machines/strategy_view.json" with { type: "json" };
 import upload from "../../../contracts/machines/upload.json" with { type: "json" };
 import viewer from "../../../contracts/machines/viewer.json" with { type: "json" };
 
@@ -34,7 +34,6 @@ export interface Machine {
 export const MACHINES = {
   agent,
   app_start,
-  chart_touch,
   command,
   confirm_dialog,
   emergency_stop,
@@ -54,6 +53,7 @@ export const MACHINES = {
   signing_page,
   strategy_health,
   strategy_run,
+  strategy_view,
   upload,
   viewer,
 } as Record<MachineName, Machine>;
@@ -61,7 +61,6 @@ export const MACHINES = {
 export type MachineName =
   | "agent"
   | "app_start"
-  | "chart_touch"
   | "command"
   | "confirm_dialog"
   | "emergency_stop"
@@ -81,6 +80,7 @@ export type MachineName =
   | "signing_page"
   | "strategy_health"
   | "strategy_run"
+  | "strategy_view"
   | "upload"
   | "viewer";
 

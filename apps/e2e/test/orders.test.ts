@@ -23,9 +23,9 @@ it("an order is read, signed on the phone and fills, and is sent once", async ()
 it("closing takes a second signature: a slide that stops short sends nothing, and a tap gives a button", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   // The page that is open follows: with the order waiting there is nothing left to close.
-  await d.owner.page.getByRole("button", { name: "立即平仓" }).waitFor({ state: "detached" });
+  await d.owner.sees("等平仓");
   const id = await d.next();
   await d.owner.go(`/orders/${id}`);
   await d.owner.sees("2 → 0");
@@ -113,7 +113,7 @@ it("the exchange says no: the reason is shown", async () => {
   await d.owner.sign(await d.next());
   await d.owner.status("已成交");
   await d.owner.go("/strategies/call-buyer");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   await d.s.okx({ mode: "no_fill" });
   await d.owner.sign(await d.next());
   await d.owner.status("未成交");

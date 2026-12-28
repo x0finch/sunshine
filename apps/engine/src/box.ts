@@ -104,6 +104,7 @@ export class Box {
     try {
       writeFileSync(join(code, CODE), files[CODE]!);
       copyFileSync(join(HERE, "inside.ts"), join(code, "inside.ts"));
+      copyFileSync(join(HERE, "wire.ts"), join(code, "wire.ts"));
       // Where Bun itself will be found.
       writeFileSync(join(code, "bun"), "");
       libraries(code);
@@ -129,7 +130,7 @@ export class Box {
         detached: true,
       });
       box = new Box(child, code);
-      await box.#answer({ seconds: 60 });
+      await box.#answer({ seconds: config.pace.load });
       return box;
     } catch (e) {
       if (box !== null) {

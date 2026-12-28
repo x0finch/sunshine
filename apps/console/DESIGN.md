@@ -51,12 +51,13 @@ column in the middle.
   colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines
   across, the picker of days lying in the lower right corner. While nothing in it is a week old it
   goes by the hour, without the picker; the first hour has figures but no chart.
-- **A strategy's page** goes from what is so to what is set: its state, its funds, its own sections,
-  its orders, and last the settings, which are changed rarely. When it last worked is said only once
+- **A strategy's page** goes from what is so to what is set: its state, its funds, its own page, its
+  orders, and last the settings, which are changed rarely. When it last worked is said only once
   that is late.
-- **A chart of a strategy's own** (`Chart`) is an ECharts option it wrote as data, in the names of the
-  theme's colours. A swipe over it scrolls the page; a finger held on it reads it until it is lifted
-  (`chart_touch`). One that cannot be drawn says so in its place and leaves the rest of the page.
+- **Its own page** (`OwnPage`) is HTML of its own in a frame that reaches nothing. It gets the theme's
+  names, the plain look of text, tables and controls, and is as high as what it holds, so nothing in
+  it scrolls by itself. Beneath it stands that the platform did not check it. What it asks for is asked
+  in the console's own dialog, and each of its buttons is in the menu as well.
 - **On or off** is the library's `Switch` at the right, and it stands where the thing itself does: what failed to
   change moves back.
 - **A field** has no frame, focused or wrong. A button is one piece: the library's that sets its sign
@@ -90,7 +91,7 @@ column in the middle.
   `src/glass` as they are and never changed there; its newer files replace them whole. A control it has
   is never written here, also one no page uses yet, such as its `Checkbox`: copy its file.
   `parts/controls.tsx` gives them the theme's colours and says what is the same everywhere. What it does not have, the sheet from below, is shadcn/ui's
-  `base-vega` on Base UI in `packages/kit/src/ui`. Icons are Lucide. Candles, heat maps and what a strategy describes itself are ECharts.
+  `base-vega` on Base UI in `packages/kit/src/ui`. Icons are Lucide. A strategy's own page finds ECharts loaded; the console draws its few lines itself.
 - **Radius**: fully round wherever the shape allows; else from `--radius`.
 - **Sizes**: a page's title 24px, a thing's 23px, rows 15px over 13px and 68px high, labels 13px.
   Text starts 20px from the edge, panels 12px. Nothing to press is under 36px, nothing that

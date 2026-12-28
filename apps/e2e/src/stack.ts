@@ -20,6 +20,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
 const RP = "sunshine.test";
 const TLS = 9443;
+/** Where strategies' own pages run: another domain, as in earnest. */
+export const PAGES = `https://page.strategies.test:${TLS}`;
 const QUIET = { WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "false", CI: "1" };
 export const CONSOLE = `https://console.${RP}:${TLS}`;
 const PORTS = { console: 9787, okx: 9790 };
@@ -93,13 +95,15 @@ export class Stack {
   log = (name: string): string => readFileSync(join(this.dir, `${name}.log`), "utf8");
 
   build(): void {
-    execFileSync("bun", ["run", "build"], {
-      cwd: join(ROOT, "apps/console"),
-      stdio: "pipe",
-    });
+    for (const app of ["page", "console"])
+      execFileSync("bun", ["run", "build"], {
+        cwd: join(ROOT, "apps", app),
+        stdio: "pipe",
+        env: { ...process.env, VITE_PAGE_ORIGIN: PAGES },
+      });
   }
 
-  async start(): Promise<void> {
+  async start(before?: string): Promise<void> {
     this.tls();
     const wrangler = join(ROOT, "apps/api/node_modules/.bin/wrangler");
     const kept = ["--persist-to", join(this.dir, "d1")];
@@ -108,6 +112,15 @@ export class Stack {
       stdio: "pipe",
       env: { ...process.env, ...QUIET },
     });
+    if (before) {
+      const file = join(this.dir, "before.sql");
+      writeFileSync(file, before);
+      execFileSync(wrangler, ["d1", "execute", "sunshine", "--local", ...kept, "--file", file], {
+        cwd: join(ROOT, "apps/api"),
+        stdio: "pipe",
+        env: { ...process.env, ...QUIET },
+      });
+    }
     const vars = Object.entries({
       RP_ID: RP,
       ORIGIN: CONSOLE,
@@ -153,7 +166,7 @@ export class Stack {
       RP_ID: RP,
       CONSOLE_ORIGIN: CONSOLE,
       TRADING_ENABLED: "true",
-      VENUE_URLS: JSON.stringify({ okx: OKX }),
+      STAND_INS: JSON.stringify({ okx: OKX }),
       ...env,
     });
   }
@@ -195,7 +208,17 @@ export class Stack {
       format: "der",
     });
     this.spki = createHash("sha256").update(der).digest("base64");
+    const shell = join(ROOT, "apps/page/dist");
+    const headers = Object.fromEntries(
+      readFileSync(join(shell, "_headers"), "utf8")
+        .split("\n")
+        .filter((l) => l.startsWith("  "))
+        .map((l) => /^ {2}([^:]+): (.*)$/.exec(l)!.slice(1)),
+    ) as Record<string, string>;
+    const page = readFileSync(join(shell, "index.html"));
     this.proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+      if (req.headers.host === new URL(PAGES).host)
+        return void res.writeHead(200, { "content-type": "text/html", ...headers }).end(page);
       if (this.consoleDown) return void res.writeHead(503).end();
       const to = request(
         {
@@ -241,7 +264,9 @@ if (import.meta.main) {
   const save = join(s.dir, "owner-keys.json");
   writeFileSync(save, "[]");
   console.log(`Console: ${CONSOLE}\nSetup code: ${s.setupCode}\nLogs: ${s.dir}\n`);
-  console.log(`Point *.${RP} at 127.0.0.1. After the setup, paste the owner's public key here:`);
+  console.log(
+    `Point ${new URL(PAGES).hostname} and *.${RP} at 127.0.0.1. After the setup, paste the owner's public key here:`,
+  );
   process.stdin.on("data", (d) => {
     s.ownerKeys = d.toString().trim() || "[]";
     void s.kill("engine").then(() => s.startEngine());

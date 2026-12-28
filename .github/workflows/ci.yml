@@ -35,6 +35,10 @@ jobs:
       - run: npm install --global "$(jq -r .packageManager package.json)"
       - run: bun install --frozen-lockfile
       - run: bun run --filter @sunshine/console build
+      # The frame for strategies' own pages, with one in it that tries every way out.
+      - run: bunx playwright install --with-deps chromium
+        working-directory: apps/page
+      - run: bun run --filter @sunshine/page test
       - run: bun run --filter @sunshine/api build
 
   engine:

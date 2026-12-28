@@ -158,6 +158,32 @@ const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>
     },
     loading: {},
   },
+  // It is gone before a key is typed or opened, whatever it was doing; one that hung waits for a tap.
+  strategy_view: {
+    closed: { "SHOW key_open": "aside", "SHOW hung_before": "held", SHOW: "opening load" },
+    opening: {
+      READY: "starting hand_over",
+      SILENT: "failed remove",
+      KEY: "aside remove",
+      LEAVE: "closed remove",
+    },
+    starting: {
+      ANSWERED: "running",
+      READY: "failed remove",
+      SILENT: "failed remove",
+      KEY: "aside remove",
+      LEAVE: "closed remove",
+    },
+    running: {
+      READY: "failed remove",
+      SILENT: "failed remove",
+      KEY: "aside remove",
+      LEAVE: "closed remove",
+    },
+    held: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+    failed: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+    aside: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+  },
 };
 it.each(Object.entries(FLOWS))("%s answers every event in every state", (name, table) => {
   const m = MACHINES[name as MachineName];

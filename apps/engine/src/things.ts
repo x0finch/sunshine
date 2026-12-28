@@ -1,16 +1,17 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
 import type { MachineName } from "@sunshine/shared/machine";
-import type { StrategyManifest } from "@sunshine/shared/package";
+import type { Manifest } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 export type Role = "trade" | "read";
-/** An order as a strategy writes it: the venue it is for says what is in it. */
+/** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
   id: string;
-  state: string;
   kind: "open" | "close";
+  /** The state it ended in. */
+  result: string;
   order: Order;
   fill: string;
 }
@@ -24,30 +25,34 @@ export interface OrderData {
   order: Order;
   why: string;
   shown: ShownOrder;
+  title: string;
+  lines: string[];
+  signature_seconds: number;
   hash: string;
   created_at: string;
   note: string;
   fill: string;
   window_ends: string | null;
-  /** Its id at the venue. */
-  at_venue: string;
+  /** When it was signed last. */
+  since: string | null;
+  /** Whether the owner was told that it takes long. */
+  reminded: boolean;
   signed_by?: string;
 }
 
-/** What waits for a strategy: the method, its arguments, how often it was tried and, for a
- * command, the request that asked for it. */
-export type Todo = [method: string, args: unknown[], tries: number, request?: string];
+/** What the engine sends a strategy: what happened, by its name, and what belongs to it. */
+export type Action = { type: string } & Record<string, unknown>;
+/** What waits for a strategy: the action, how often it was tried and, for a button, the request that
+ * asked for it; how an order ended also until when it rests after a try that failed. */
+export type Todo = [action: Action, tries: number, request?: string | null, rests?: string];
 export interface RunData {
   version: string;
-  manifest: StrategyManifest;
-  own: string;
-  own_label: string;
+  manifest: Manifest;
   params: Record<string, string | number>;
   keys: Keys;
-  metrics: string[];
   funds: { metric: string; coin: string } | null;
+  /** Its state, less what only the owner changes, which is `params`. */
   memory: Record<string, unknown>;
-  report: Record<string, unknown>;
   /** What it has now, and what it had when this version took over. */
   has: number | null;
   began: number | null;
@@ -56,6 +61,8 @@ export interface RunData {
   came_of?: Record<string, [ok: boolean, text: string]>;
   worked_at?: string;
   told_faulty_at?: string;
+  /** When each of its timed actions is due next; made when it starts. */
+  timers?: Record<string, string>;
 }
 
 export interface VersionData {
@@ -67,7 +74,7 @@ export interface VersionData {
 export interface KeyData {
   name: string;
   role: Role;
-  venue: string;
+  capability: string;
   account: string;
   account_name: string;
   main: boolean;
