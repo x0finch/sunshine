@@ -9,19 +9,18 @@ export { headOf, linesOf, priceOf, sizeOf, titleOf, type OrderSummary } from "./
 export type * from "./types.ts";
 export { urlOf } from "./urls.ts";
 
-/** Who reads and signs the requests of a capability, by its name. Not in the list of capabilities
+/** Who reads and signs the requests of a service, by its name. Not in the list of services
  * itself: that needs a library, and this page may load none. */
 export const SIGNERS = { okx } satisfies Record<string, Signer>;
-export const signerOf = (capability: string): Signer | null =>
-  Object.hasOwn(SIGNERS, capability) ? SIGNERS[capability as keyof typeof SIGNERS] : null;
-export const exchangeName = (capability: string): string =>
-  signerOf(capability)?.name ?? capability;
+export const signerOf = (service: string): Signer | null =>
+  Object.hasOwn(SIGNERS, service) ? SIGNERS[service as keyof typeof SIGNERS] : null;
+export const exchangeName = (service: string): string => signerOf(service)?.name ?? service;
 
 interface Proposed {
-  capability: string;
+  service: string;
   request: OrderRequest;
 }
 /** An order's request in words, or null when this program does not understand all of it. */
-export const summaryOf = ({ capability, request }: Proposed): OrderSummary | null =>
-  signerOf(capability)?.summarizeOrder(request) ?? null;
+export const summaryOf = ({ service, request }: Proposed): OrderSummary | null =>
+  signerOf(service)?.summarizeOrder(request) ?? null;
 export const titleOfOrder = (proposed: Proposed): string => titleOf(summaryOf(proposed));

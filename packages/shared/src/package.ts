@@ -1,7 +1,7 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
-import { granted, methodsOf, Permissions } from "./capabilities.ts";
+import { granted, permissionProblems, Permissions } from "./services.ts";
 import {
   few,
   field,
@@ -92,31 +92,29 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
   const read = Manifest.safeParse(source);
   if (read.success) return { readable: true, manifest: read.data };
   const { id = "", name = "" } = (source ?? {}) as Record<string, unknown>;
-  const nothing = { permissions: {}, state: {}, actions: {} };
+  const nothing = { permissions: [], state: {}, actions: {} };
   return { readable: false, manifest: { id: String(id), name: String(name || id), ...nothing } };
 }
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
-const keyed = (m: Manifest): string[] =>
-  granted(m.permissions, (of, _, id) => (of.spec.keyed ? [id] : []));
-/** The one capability it has that opens with the owner's keys, or null. */
-export const keyedBy = (m: Manifest): string | null => keyed(m)[0] ?? null;
-/** Whether it asks the owner to sign anything. */
-export const trades = (m: Manifest): boolean =>
-  granted(m.permissions, (of, scope) => [of.trades(scope)]).includes(true);
-/** Whether it reads the account itself. */
-export const reads = (m: Manifest): boolean =>
-  granted(m.permissions, (of, scope) => [of.reads(scope)]).includes(true);
+const personalTools = (m: Manifest) => granted(m.permissions).filter((g) => g.spec.secrets.length);
+/** The one service it has that takes the owner's keys, or null. */
+export const keyedBy = (m: Manifest): string | null => personalTools(m)[0]?.service ?? null;
 /** What it stores may hold what the owner has, so nothing it writes itself may go out. */
-export const personal = (m: Manifest): boolean => reads(m) || trades(m);
+export const personal = (m: Manifest): boolean => personalTools(m).length > 0;
+/** The keys the owner picks for it: those its tools take. */
+export const keysOf = (m: Manifest): ("trade" | "read")[] => {
+  const taken = new Set(personalTools(m).flatMap((g) => g.spec.secrets));
+  return (["trade", "read"] as const).filter((role) => taken.has(role));
+};
+/** Whether it asks the owner to sign anything. */
+export const trades = (m: Manifest): boolean => keysOf(m).includes("trade");
+/** Whether it reads the account itself, and not only the platform for its orders. */
+export const reads = (m: Manifest): boolean =>
+  personalTools(m).some((g) => !g.spec.secrets.includes("trade"));
 /** Whether its code fills in anything that a stranger reads. */
 export const varies = (m: Manifest): boolean =>
-  methodsOf(m.permissions).some((x) => x.fills.length > 0);
-
-/** The keys the owner picks for it. An order takes both, whatever the strategy itself reads: the
- * platform looks orders and positions up with the read-only one. */
-export const keysOf = (m: Manifest): ("trade" | "read")[] =>
-  trades(m) ? ["trade", "read"] : reads(m) ? ["read"] : [];
+  m.permissions.some((line) => "free" in line && line.free.length > 0);
 
 const pick = <T, U>(of: Record<string, T>, take: (v: T) => U | null): Record<string, U> =>
   Object.fromEntries(
@@ -157,17 +155,7 @@ function manifestProblems(m: Manifest): string[] {
     if (taken.includes(name)) out.push(`manifest.json actions.${name}: the name is taken`);
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)
     out.push(`manifest.json state: at most ${MOST_ON_OVERVIEW} fields stand on the overview`);
-  if (keyed(m).length > 1)
-    out.push("manifest.json permissions: a strategy has one exchange at most");
-  for (const { path, fills } of methodsOf(m.permissions))
-    if (fills.length && personal(m))
-      out.push(
-        `manifest.json permissions.${path.slice(0, -1).join(".")}: a strategy that sees the account or trades fills in nothing of an outside address; write every parameter in query and leave vary out`,
-      );
-  for (const [name, site] of Object.entries(m.permissions.web ?? {}))
-    for (const v of site.vary)
-      if (Object.hasOwn(site.query, v))
-        out.push(`manifest.json permissions.web.${name}: ${v} is in query and in vary`);
+  out.push(...permissionProblems(m.permissions).map((problem) => `manifest.json ${problem}`));
   if (!Object.keys(m.actions).length)
     out.push("manifest.json actions: nothing would ever call the reducer");
   return out;

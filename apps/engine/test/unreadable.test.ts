@@ -8,7 +8,7 @@ type Json = Record<string, any>;
 const DONE = { ok: true };
 const OLD = {
   ...{ type: "strategy", id: "trader", name: "试单", kind: "code", keys: ["trade"] },
-  ...{ capability: "okx", every: 60, params: {}, commands: {}, states: {}, carries: {} },
+  ...{ service: "okx", every: 60, params: {}, commands: {}, states: {}, carries: {} },
 };
 
 /** Has the storage hold the trader as an engine of that time left it: with a manifest of its own form. */

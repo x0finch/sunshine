@@ -30,10 +30,15 @@ const why = (edit: (m: any) => void): string => {
   return r.ok ? "" : r.problems.join("\n");
 };
 const SITE = "https://www.deribit.com/api/v2/public/ticker";
-const trading = (m: any): void => {
-  m.permissions.okx.access.push("trade");
-  m.permissions.okx.why = "买卖期权";
-};
+const trading = (m: any): void =>
+  void m.permissions.push({ tool: "okx.proposeOrder", why: "买卖期权" });
+const web =
+  (fixed: object = {}, more: object = {}) =>
+  (m: any): void =>
+    void m.permissions.push({
+      ...{ tool: "web.fetch", as: "dvol", fixed: { url: SITE, ...fixed }, why: "判断贵不贵" },
+      ...more,
+    });
 
 describe("a package", () => {
   it("is read for what the engine does and what the owner sees", () => {
@@ -55,36 +60,40 @@ describe("a package", () => {
     expect(fundsOf(manifest())).toBeNull();
   });
   it.each([
-    ["a permission nobody knows", (v: any) => v.permissions.okx.access.push("withdraw"), "access"],
-    ["no reason for one", (v: any) => delete v.permissions.okx.why, "why"],
     [
-      "an address with a query",
-      (v: any) => (v.permissions.web = { a: { url: `${SITE}?a=1`, why: "看" } }),
-      "url",
+      "a tool nobody knows",
+      (v: any) => (v.permissions[0].tool = "okx.withdraw"),
+      "tool is one of okx.readMarket, okx.readAccount, okx.proposeOrder, web.fetch",
     ],
     [
-      "one that is not https",
-      (v: any) => (v.permissions.web = { a: { url: "http://a.com/x", why: "看" } }),
-      "url",
+      "one that comes with another",
+      (v: any) => (v.permissions[0].tool = "okx.followOrder"),
+      "tool is one of",
     ],
+    ["no reason for one", (v: any) => delete v.permissions[0].why, "why"],
     [
-      "a made-up moment",
-      (v: any) => (v.permissions.web = { a: { url: SITE, query: { a: "{today}" }, why: "看" } }),
-      "{now-30d}",
+      "a line said twice",
+      (v: any) => v.permissions.push(v.permissions[0]),
+      "ctx.okx.readMarket is there twice",
     ],
+    ["two of a name", (v: any) => (web()(v), web()(v)), "ctx.web.dvol is there twice"],
+    ["an address with a query", web({ url: `${SITE}?a=1` }), "url"],
+    ["one that is not https", web({ url: "http://a.com/x" }), "url"],
+    ["an outside address without a name", web({}, { as: undefined }), "as"],
+    ["a made-up moment", web({ a: "{today}" }), "{now-30d}"],
+    ["a parameter that is no word", web({ "a b": 1 }), "a b is no name of a parameter"],
+    ["one that is fixed and free", web({ a: 1 }, { free: ["a"] }), "a is in fixed and in free"],
+    ["an address of its own choice", web({}, { free: ["url"] }), "always fixed"],
     [
       "a trader that fills in an outside address",
-      (v: any) => {
-        trading(v);
-        v.permissions.web = { a: { url: SITE, vary: ["q"], why: "看" } };
-      },
+      (v: any) => (trading(v), web({}, { free: ["q"] })(v)),
       "fills in nothing of an outside address",
     ],
     [
       "one that sees the account and does",
       (v: any) => {
-        v.permissions.okx.access = ["account"];
-        v.permissions.web = { a: { url: SITE, vary: ["q"], why: "看" } };
+        v.permissions[0].tool = "okx.readAccount";
+        web({}, { free: ["q"] })(v);
       },
       "fills in nothing of an outside address",
     ],
@@ -151,41 +160,43 @@ describe("a package", () => {
 });
 
 describe("what a package may do", () => {
-  const web = (site: object) => (v: any) =>
-    (v.permissions.web = { dvol: { url: SITE, why: "判断贵不贵", ...site } });
   it("is said to the owner in words, each with what it is held to and why", () => {
     const m = manifest((v) => {
       trading(v);
-      v.permissions.okx.access.push("account");
-      web({ query: { currency: "BTC", from: "{now-30d}" } })(v);
+      v.permissions.push({ tool: "okx.readAccount", why: "看持仓" });
+      web({ currency: "BTC", from: "{now-30d}" })(v);
     });
     expect(permissionsOf(m)).toEqual([
-      { says: "读 OKX 行情", more: [], why: "买卖期权" },
+      { says: "读 OKX 行情", more: [], why: "看波动率" },
       { says: "能请你签订单", more: [], why: "买卖期权" },
-      { says: "能看到你在 OKX 的账户", more: [], why: "买卖期权" },
+      { says: "能看到你在 OKX 的账户", more: [], why: "看持仓" },
       {
         says: `读 ${SITE}`,
         more: ["currency 固定为 BTC", "from 固定为 {now-30d}"],
         why: "判断贵不贵",
       },
     ]);
-    expect(permissionsOf(manifest(web({ vary: ["q"] })))[1]!.more).toEqual(["q 由它自己填"]);
+    expect(permissionsOf(manifest(web({}, { free: ["q"] })))[1]!.more).toEqual(["q 由它自己填"]);
   });
   it("is told apart from what the version before could", () => {
-    const before = manifest(web({ query: { currency: "BTC" } }));
+    const before = manifest(web({ currency: "BTC" }));
     expect(added(before, before)).toEqual([]);
-    expect(added(manifest(web({ query: { currency: "ETH" } })), before).map((p) => p.more)).toEqual(
-      [["currency 固定为 ETH"]],
-    );
+    expect(added(manifest(web({ currency: "ETH" })), before).map((p) => p.more)).toEqual([
+      ["currency 固定为 ETH"],
+    ]);
     expect(added(manifest(), before)).toEqual([]);
     expect(added(manifest(trading), manifest()).map((p) => p.says)).toEqual(["能请你签订单"]);
   });
   it("gives the types its code is written against", () => {
-    const types = typesOf(manifest(web({ vary: ["instrument_name"] })));
+    const types = typesOf(manifest(web({}, { free: ["instrument_name"] })));
     expect(types).toContain("alert_iv: 55 | 65 | 75;");
-    expect(types).toContain("okx: OkxReads;");
-    expect(types).toContain('web: { dvol: WebSource<"instrument_name"> };');
+    expect(types).toContain('okx: Pick<OkxTools, "readMarket">;');
+    expect(types).toContain('web: { dvol: WebTool<"instrument_name"> };');
+    expect(types).toContain('import type { OkxTools, WebTool } from "sunshine";');
     expect(types).not.toContain("order_ended");
+    expect(typesOf(manifest(trading))).toContain(
+      'okx: Pick<OkxTools, "readMarket" | "proposeOrder" | "followOrder"> & Trading;',
+    );
   });
 });
 

@@ -2,6 +2,7 @@
 import { Database } from "bun:sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { SyncAnswer, Upload } from "@sunshine/shared/records";
+import { Bus, CREATED, type Change } from "./bus.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
 import { iso, logger, plus } from "./util.ts";
 
@@ -42,10 +43,17 @@ const KEPT_DAYS = 400;
 type Guards = Record<string, boolean>;
 type Value = string | number | null;
 
+/** As it is now: whoever holds the thing goes on with it. */
+const copy = (thing: Thing<Kind>): Thing<Kind> => structuredClone(thing);
+
 export class Store {
   readonly now: () => Date;
+  /** Says every change of a state. */
+  readonly bus = new Bus();
   readonly #db: Database;
   #deep = false;
+  /** What is to be done once it is all stored. */
+  #afterwards: (() => void)[] = [];
 
   constructor(path: string, now: () => Date) {
     this.now = now;
@@ -77,16 +85,48 @@ export class Store {
     if (this.#deep) return work();
     this.#db.run("BEGIN IMMEDIATE");
     this.#deep = true;
+    let made: T;
     try {
-      const made = work();
+      made = work();
       this.#db.run("COMMIT");
-      return made;
     } catch (e) {
+      this.#afterwards = [];
       this.#db.run("ROLLBACK");
       throw e;
     } finally {
       this.#deep = false;
     }
+    for (const then of this.#afterwards.splice(0)) then();
+    return made;
+  }
+
+  /** Has everyone hear of a change, each apart: one that fails takes back only what it stored itself,
+   * and neither stops the change nor keeps another from hearing. */
+  #say(change: Change): void {
+    const { machine, id } = change.thing;
+    const { within, after } = this.bus.heardBy(change);
+    const failed = (who: string, e: unknown): void =>
+      log.error(`${who} could not take in ${change.event} of ${machine} ${id}`, e);
+    for (const { who, hear } of within) {
+      const waiting = this.#afterwards.length;
+      this.#db.run("SAVEPOINT heard");
+      try {
+        hear(change);
+      } catch (e) {
+        this.#afterwards.length = waiting;
+        this.#db.run("ROLLBACK TO heard");
+        failed(who, e);
+      }
+      this.#db.run("RELEASE heard");
+    }
+    for (const { who, hear } of after)
+      this.#afterwards.push(() => {
+        try {
+          hear(change);
+        } catch (e) {
+          failed(who, e);
+        }
+      });
   }
 
   step(machine: MachineName, state: string, event: string, guards: Guards = {}) {
@@ -125,8 +165,12 @@ export class Store {
 
   create<K extends Kind>(machine: K, id: string, data: Kinds[K]): Thing<K> {
     const state = initial(machine);
-    this.#run("INSERT INTO things VALUES (?, ?, ?, ?)", machine, id, state, JSON.stringify(data));
-    return { machine, id, state, data: structuredClone(data) };
+    const thing: Thing<K> = { machine, id, state, data: structuredClone(data) };
+    this.tx(() => {
+      this.#run("INSERT INTO things VALUES (?, ?, ?, ?)", machine, id, state, JSON.stringify(data));
+      this.#say({ thing: copy(thing), event: CREATED, from: "", effects: [] });
+    });
+    return thing;
   }
 
   /** Stores a thing's data; its state changes only through `move`. */
@@ -166,6 +210,7 @@ export class Store {
         thing.id,
       );
       if (before !== thing.state) this.record(thing.machine, thing.id, event, before, thing.state);
+      this.#say({ thing: copy(thing), event, from: before, effects: next.effects });
     });
     return next.effects;
   }

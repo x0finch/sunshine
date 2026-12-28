@@ -1,9 +1,10 @@
 {
   "id": "idea-desk",
   "name": "Agent 期权分析师",
-  "permissions": {
-    "okx": { "access": ["market", "trade"], "why": "核对 Agent 说的合约和价格，替它提单" }
-  },
+  "permissions": [
+    { "tool": "okx.readMarket", "why": "核对 Agent 说的合约和价格" },
+    { "tool": "okx.proposeOrder", "why": "替 Agent 提单" }
+  ],
   "state": {
     "capital": {
       "label": "给它的资金",

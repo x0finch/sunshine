@@ -41,7 +41,7 @@ const Signed = z.discriminatedUnion("kind", [
     /** Empty when the owner gave none: the engine then finds one. */
     name: z.string().trim().max(40),
     role: z.enum(["trade", "read"]),
-    capability: name,
+    service: name,
     signed_at: z.iso.datetime({ precision: 3 }),
   }),
   /** Uses a trade key for one question, so the exchange does not stop it for lying unused. */
@@ -145,11 +145,8 @@ export const Envelope = z.strictObject({
 export type Envelope = z.infer<typeof Envelope>;
 
 /** What a key is sealed to the engine with, so it cannot be moved to another entry or role. */
-export const keyBinding = (k: {
-  target: string;
-  role: string;
-  capability: string;
-}): Promise<Bytes> => hashOf({ key: k.target, role: k.role, capability: k.capability });
+export const keyBinding = (k: { target: string; role: string; service: string }): Promise<Bytes> =>
+  hashOf({ key: k.target, role: k.role, service: k.service });
 export const challengeOf = (request: OwnerRequest): Promise<Bytes> => hashOf(request);
 export const challengeText = async (request: OwnerRequest): Promise<string> =>
   toBase64Url(await challengeOf(request));

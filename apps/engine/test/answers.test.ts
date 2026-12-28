@@ -195,7 +195,7 @@ for (const [what, kind, wanted, account, body, words] of [
     const { request, estimate } = write(kind, wanted, account);
     const url = "https://www.okx.com/api/v5/trade/order";
     expect(request).toEqual({ method: "POST", url, body });
-    const summary = summaryOf({ capability: "okx", request })!;
+    const summary = summaryOf({ service: "okx", request })!;
     expect([titleOf(summary), priceOf(summary), summary.terms, estimate]).toEqual(words as never);
   });
 
@@ -354,10 +354,10 @@ for (const { description, kind, request: theirs } of ccxt.orders)
     const intent = { kind, order: { instrument, side, size, price: theirs.px ?? "100" } };
     const request = okx.buildOrderRequest(intent, "sun1", data);
     expect(shared(JSON.parse(request.body))).toEqual(shared(theirs));
-    expect(summaryOf({ capability: "okx", request })).not.toBeNull();
+    expect(summaryOf({ service: "okx", request })).not.toBeNull();
     // Theirs says more than the summary can show, so it is not to be signed.
     const more = { ...request, body: JSON.stringify(theirs) };
-    expect(summaryOf({ capability: "okx", request: more })).toBeNull();
+    expect(summaryOf({ service: "okx", request: more })).toBeNull();
   });
 
 for (const { description, answer: said } of ccxt.positions)

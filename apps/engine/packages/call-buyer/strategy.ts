@@ -62,7 +62,7 @@ export const reducer: Reducer<State> = (state, action, ctx) => {
 
 /** Started anew while it waits for an order: only it knows which, and nobody follows it instead. */
 function followAgain(state: Now, _: Action, ctx: Context): void {
-  if (state.asked) ctx.okx.follow(state.asked.id);
+  if (state.asked) ctx.okx.followOrder({ orderId: state.asked.id });
 }
 
 function lookToBuy(state: Now, action: Action, ctx: Context): void {
@@ -87,11 +87,17 @@ function nothingToClose(_: Now, __: Action, ctx: Context): void {
 
 /** Reads the market into the state, and gives the call it would buy. */
 function readMarket(state: Now, _: Action, ctx: Context): string | null {
-  const [index] = ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }) as {
+  const [index] = ctx.okx.readMarket({
+    path: "/api/v5/market/index-tickers",
+    query: { instId: "BTC-USD" },
+  }) as {
     idxPx: string;
   }[];
   state.spot = Number(index!.idxPx);
-  const options = ctx.okx.get("/api/v5/public/opt-summary", { instFamily: "BTC-USD" }) as {
+  const options = ctx.okx.readMarket({
+    path: "/api/v5/public/opt-summary",
+    query: { instFamily: "BTC-USD" },
+  }) as {
     instId: string;
     markVol: string;
   }[];
@@ -112,7 +118,10 @@ function readMarket(state: Now, _: Action, ctx: Context): string | null {
 
 /** The best price for one BTC, in BTC; null without a quote. */
 function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx"): Decimal | null {
-  const [row] = ctx.okx.get("/api/v5/market/ticker", { instId: instrument }) as {
+  const [row] = ctx.okx.readMarket({
+    path: "/api/v5/market/ticker",
+    query: { instId: instrument },
+  }) as {
     askPx: string;
     bidPx: string;
   }[];
@@ -127,7 +136,7 @@ function maybeBuy(state: Now, ctx: Context, instrument: string | null): void {
   if (price === null) return;
   const instFamily = instrument.split("-").slice(0, 2).join("-");
   const query = { instType: "OPTION", instFamily, instId: instrument };
-  const [made] = ctx.okx.get("/api/v5/public/instruments", query) as {
+  const [made] = ctx.okx.readMarket({ path: "/api/v5/public/instruments", query }) as {
     ctVal: string;
     ctMult: string;
     lotSz: string;
@@ -136,14 +145,11 @@ function maybeBuy(state: Now, ctx: Context, instrument: string | null): void {
   const lots = new Decimal(state.budget).div(price.mul(unit).mul(made!.lotSz)).floor();
   if (lots.lt(1)) return;
   const size = lots.mul(made!.lotSz);
-  const id = ctx.okx.propose(
-    "open",
-    { instrument, side: "buy", size: plain(size), price: plain(price) },
-    `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`,
-    30,
-  );
+  const order = { instrument, side: "buy" as const, size: plain(size), price: plain(price) };
+  const why = `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`;
+  const { orderId } = ctx.okx.proposeOrder({ kind: "open", order, why, minutes: 30 });
   const cost = plain(price.mul(size).mul(unit));
-  state.asked = { id, instrument, size: plain(size), unit: plain(unit), cost };
+  state.asked = { id: orderId, instrument, size: plain(size), unit: plain(unit), cost };
   state.status = "opening";
 }
 
@@ -164,8 +170,9 @@ function sell(state: Now, ctx: Context, why: string, share: number): void {
   const part = Decimal.max(1, new Decimal(size).mul(share).div(100).floor());
   const sold = plain(Decimal.min(part, size));
   const order = { instrument, side: "sell" as const, size: sold, price: plain(price) };
-  const id = ctx.okx.propose("close", order, why, 15);
-  state.asked = { id, instrument, size: sold, unit, cost: plain(price.mul(sold).mul(unit)) };
+  const { orderId } = ctx.okx.proposeOrder({ kind: "close", order, why, minutes: 15 });
+  const cost = plain(price.mul(sold).mul(unit));
+  state.asked = { id: orderId, instrument, size: sold, unit, cost };
   state.status = "closing";
 }
 

@@ -1,12 +1,12 @@
 // Of vol-watch (monitor), written from its manifest.json. Do not submit this file.
-import type { OkxReads } from "sunshine";
+import type { OkxTools } from "sunshine";
 
 declare module "sunshine" {
   interface Owned {
     alert_iv: number;
   }
   interface Granted {
-    okx: OkxReads;
+    okx: Pick<OkxTools, "readMarket">;
   }
   interface Actions {
     start: {};

@@ -8,7 +8,6 @@ import {
 } from "@sunshine/shared/requests";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
-import type { Notices } from "./notify.ts";
 import type { Orders } from "./orders.ts";
 import { signedByOwner } from "./owner.ts";
 import type { Runs } from "./runs.ts";
@@ -36,9 +35,7 @@ export class Desk {
   readonly #versions: Versions;
   readonly #runs: Runs;
   readonly #orders: Orders;
-  readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #changed: () => void;
   readonly #tasks = new Tasks("engine.desk");
 
   constructor(
@@ -47,18 +44,14 @@ export class Desk {
     versions: Versions,
     runs: Runs,
     orders: Orders,
-    notices: Notices,
     keys: Keys,
-    changed: () => void,
   ) {
     this.#store = store;
     this.#config = config;
     this.#versions = versions;
     this.#runs = runs;
     this.#orders = orders;
-    this.#notices = notices;
     this.#keys = keys;
-    this.#changed = changed;
   }
 
   async take(given: Omit<CommandData, "answer">): Promise<void> {
@@ -174,17 +167,7 @@ export class Desk {
 
   #stop(kind: "stop" | "lift"): string {
     const stop = this.#store.the("emergency_stop", "engine");
-    if (this.#store.move(stop, kind === "stop" ? "STOP" : "LIFT") === null) return "已经是这样了";
-    if (kind === "stop") this.#orders.stopped();
-    else this.#orders.lifted();
-    const rest = { of: "", quote: null, open: null };
-    this.#notices.say(
-      "alert",
-      kind === "stop"
-        ? { ...rest, tone: "bad", what: "引擎已紧急停止", lines: ["不再发送任何订单，直到你解除"] }
-        : { ...rest, tone: "note", what: "引擎已解除紧急停止", lines: [] },
-    );
-    this.#changed();
-    return "";
+    const moved = this.#store.move(stop, kind === "stop" ? "STOP" : "LIFT");
+    return moved === null ? "已经是这样了" : "";
   }
 }

@@ -31,7 +31,7 @@ const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
 
 export const reducer: Reducer<State> = (state, action, ctx) => {
   if (action.type === "start") {
-    if (state.asked) ctx.okx.follow(state.asked.id);
+    if (state.asked) ctx.okx.followOrder({ orderId: state.asked.id });
     return;
   }
   const day = ctx.now.toISOString().slice(0, 10);
@@ -71,7 +71,8 @@ function answer(state: Now, message: Record<string, unknown>, why: string, ctx: 
   if (what === "buy" && cost.gt(state.budget))
     return `要花 ${plain(cost)} BTC，超过你设的 ${state.budget} BTC`;
   const order: OkxOrder = { instrument, side: what, size: many, price: plain(price) };
-  const id = ctx.okx.propose(what === "buy" ? "open" : "close", order, why, 30);
+  const kind = what === "buy" ? "open" : "close";
+  const { orderId: id } = ctx.okx.proposeOrder({ kind, order, why, minutes: 30 });
   state.asked = { id, do: what, instrument, size: many, cost: plain(cost) };
   state.count.orders += 1;
   return `提了 #${id}`;
@@ -100,13 +101,16 @@ function ended(state: Now, order: EndedOrder): void {
 
 /** The best price of one BTC in BTC, and how many BTC one contract is. */
 function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
-  const [row] = ctx.okx.get("/api/v5/market/ticker", { instId: instrument }) as {
+  const [row] = ctx.okx.readMarket({
+    path: "/api/v5/market/ticker",
+    query: { instId: instrument },
+  }) as {
     askPx: string;
     bidPx: string;
   }[];
   const instFamily = instrument.split("-").slice(0, 2).join("-");
   const query = { instType: "OPTION", instFamily, instId: instrument };
-  const [made] = ctx.okx.get("/api/v5/public/instruments", query) as {
+  const [made] = ctx.okx.readMarket({ path: "/api/v5/public/instruments", query }) as {
     ctVal: string;
     ctMult: string;
   }[];

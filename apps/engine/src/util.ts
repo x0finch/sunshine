@@ -1,6 +1,10 @@
 import { setTimeout as after } from "node:timers/promises";
 
-export { Refused } from "@sunshine/exchanges/trading";
+import { Refused } from "@sunshine/exchanges/trading";
+
+export { Refused };
+/** The place a key is for does not take it any more. */
+export class KeyRefused extends Refused {}
 /** The package's code raised; `said` is the platform's own refusal when that is what it raised. */
 export class Failed extends Error {
   readonly said: string | null;

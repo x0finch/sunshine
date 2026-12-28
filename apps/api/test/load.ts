@@ -141,7 +141,7 @@ export async function fill(w: h.Worker) {
         kind: "open",
         why: "平值波动率低于门槛，买入看涨期权。".repeat(5),
         shown: {
-          capability: "okx",
+          service: "okx",
           position: "开仓",
           estimate: [["折合", "0.02 BTC"]],
           request: {
@@ -186,7 +186,7 @@ export async function fill(w: h.Worker) {
         id,
         name: `密钥 ${i}`,
         role: i % 2 ? "read" : "trade",
-        capability: "okx",
+        service: "okx",
         account: String(i >> 1),
         state: "usable",
         label: "x",

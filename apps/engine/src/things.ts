@@ -69,12 +69,14 @@ export interface VersionData {
   package: string;
   result: number | null;
   fault: string;
+  /** Set when it became current: only its page differed, so nothing that ran had to stop. */
+  page_only?: boolean;
 }
 
 export interface KeyData {
   name: string;
   role: Role;
-  capability: string;
+  service: string;
   account: string;
   account_name: string;
   main: boolean;
@@ -82,6 +84,8 @@ export interface KeyData {
   reason: string;
   sealed: Sealed | null;
   mark?: string;
+  /** Days without use after which the exchange stops it; null when it does not. */
+  idle_days?: number | null;
 }
 export interface KeyUse {
   used_at: string;
@@ -102,6 +106,12 @@ export interface CommandData {
   answer: string;
 }
 
+/** Who paused it last, and with what words when it was the strategy. */
+export interface Opens {
+  by?: "owner" | "strategy";
+  reason?: string;
+}
+
 export interface Kinds {
   order: OrderData;
   strategy_run: RunData;
@@ -110,7 +120,7 @@ export interface Kinds {
   key_use: KeyUse;
   command: CommandData;
   emergency_stop: object;
-  opens_switch: object;
+  opens_switch: Opens;
   strategy_health: object;
 }
 export type Kind = keyof Kinds & MachineName;

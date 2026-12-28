@@ -1,7 +1,10 @@
-// The key library. A read-only key is kept as the phone sealed it and opened only to read; a trade
-// key never comes here: the phone proves it with one signed question the engine passes on.
+// The key library, the only place that opens one. What the engine keeps is stored as the phone sealed it
+// and opened only to sign a question; what the phone keeps never comes here: it proves it with one
+// signed question. Which keys a service takes, where each is kept and how it is checked, the service
+// says; nobody else is ever handed a key.
 import { createHash } from "node:crypto";
-import type { KeyInfo, SignedQuery, ExchangeKey } from "@sunshine/exchanges/request";
+import type { ExchangeKey, Query, SignedQuery } from "@sunshine/exchanges/request";
+import { SERVICES as SPECS, type ServiceSpec } from "@sunshine/shared/services";
 import { keyedBy, keysOf, type Manifest } from "@sunshine/shared/package";
 import {
   keyBinding,
@@ -9,12 +12,13 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import { keysTo, type Capabilities } from "./capabilities.ts";
-import type { Notices } from "./notify.ts";
+import type { Door } from "./door.ts";
 import type { Seal } from "./seal.ts";
+import { serviceOf, type AnyService } from "./services.ts";
+import type { Checks, Net } from "./services/service.ts";
 import type { Store } from "./store.ts";
 import type { KeyData, Role, Thing } from "./things.ts";
-import { cut, iso, logger, messageOf, nameOf, NoAnswer } from "./util.ts";
+import { iso, KeyRefused, logger, messageOf, nameOf, NoAnswer, Refused } from "./util.ts";
 
 const log = logger("engine.keys");
 const ROLES: [Role, string][] = [
@@ -24,53 +28,40 @@ const ROLES: [Role, string][] = [
 type Key = Thing<"exchange_key">;
 type AddKey = Extract<OwnerRequest, { kind: "add_key" }>;
 type UseKey = Extract<OwnerRequest, { kind: "use_key" }>;
-type Found = Partial<KeyData>;
-/** Whether the exchange stops it when it lies unused. */
-type Checked = [why: string, found: Found, stops?: boolean];
-type Said = Exclude<KeyInfo, { kind: "unknown" }>;
 
-/** What a capability with keys says of one. */
-export interface KeyCheck {
-  /** Of the place it is a key to, as the owner knows it. */
-  readonly name: string;
-  /** Days without use after which a trade key that is bound to no IP is stopped there. */
-  readonly idleDays: number;
-  /** The id of a key as it was typed; null when it is not of the right form. */
-  keyId(key: unknown): string | null;
-  /** Whose it is and what it may do. */
-  keyInfo(key: ExchangeKey): Promise<KeyInfo>;
-  /** The id of the key that signed that question on the phone; null unless it is exactly that one. */
-  keyInfoSigner(signed: unknown, at: string): string | null;
-  /** The same asked with what the phone signed. */
-  signedKeyInfo(signed: SignedQuery): Promise<KeyInfo>;
+/** One of a service's keys as it is checked, and the way to where it is asked about. */
+interface At {
+  service: AnyService;
+  checks: Checks;
+  keptOn: "engine" | "signer";
+  fields: string[];
+  net: Net;
 }
 
+export const NO_KEY = "这个策略的密钥不能用了，先给它换一把";
 const DAY = 86_400_000;
 /** How many days before the exchange stops an unused key the owner is told. */
 const DAYS_LEFT = 4;
 
+export const wordOf = (role: Role): string => ROLES.find(([r]) => r === role)![1];
 const fingerprint = (id: string): string => createHash("sha256").update(id).digest("hex");
 
 export class Keys {
   readonly #store: Store;
   readonly #seal: Seal;
-  readonly #notices: Notices;
-  readonly #capabilities: Capabilities;
+  readonly #door: Door;
   /** Why a key cannot go, with those that go too: what still uses it. Set by the engine. */
   used: (id: string, going: Set<string>) => string = () => "";
-  /** Tells the strategies on a key that it changed, and gives their names. Set by the engine. */
-  changed: (id: string) => string[] = () => [];
 
-  constructor(store: Store, seal: Seal, notices: Notices, capabilities: Capabilities) {
+  constructor(store: Store, seal: Seal, door: Door) {
     this.#store = store;
     this.#seal = seal;
-    this.#notices = notices;
-    this.#capabilities = capabilities;
+    this.#door = door;
   }
 
-  #report(k: Key): void {
-    const { name, role, capability, account, account_name, main, label, reason } = k.data;
-    const shown = { name, role, capability, account, account_name, main, label, reason };
+  report(k: Key): void {
+    const { name, role, service, account, account_name, main, label, reason } = k.data;
+    const shown = { name, role, service, account, account_name, main, label, reason };
     const use = this.#store.get("key_use", k.id)?.state ?? null;
     this.#store.report("key", { id: k.id, state: k.state, ...shown, use });
   }
@@ -83,38 +74,45 @@ export class Keys {
     let k = store.get("exchange_key", r.target);
     if (k !== null && k.state !== "checking") return k.state === "usable" ? "" : k.data.reason;
     k ??= store.create("exchange_key", r.target, {
-      ...{ name: r.name, role: r.role, capability: r.capability },
+      ...{ name: r.name, role: r.role, service: r.service },
       ...{ account: "", account_name: "", main: false, label: "", reason: "", sealed: null },
     });
     let why = k.data.name ? this.#taken(k.data.name, k.id) : "";
-    let found: Found = {};
-    let stops: boolean | undefined;
+    let found: Partial<KeyData> = {};
     try {
-      if (!why) [why, found, stops] = await this.check(k, r, sealed);
+      if (!why) found = await this.check(k, r, sealed);
     } catch (e) {
-      log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
-      why = e instanceof NoAnswer ? "交易所没有回应，请重新添加" : "看不懂交易所对这把密钥的回答";
+      if (e instanceof Refused) why = e.message;
+      else {
+        log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
+        why = e instanceof NoAnswer ? "交易所没有回应，请重新添加" : "看不懂交易所对这把密钥的回答";
+      }
     }
     store.tx(() => {
-      if (why) store.move(k, "REFUSED", {}, { reason: why, sealed: null });
-      else {
-        store.move(k, "CONFIRMED", {}, found);
-        if (stops) store.create("key_use", k.id, { used_at: iso(store.now()) });
-      }
-      this.#report(k);
+      if (why) return store.move(k, "REFUSED", {}, { reason: why, sealed: null });
+      store.move(k, "CONFIRMED", {}, found);
+      if (found.idle_days) store.create("key_use", k.id, { used_at: iso(store.now()) });
     });
     return why;
   }
 
-  #checks(k: Key): KeyCheck | null {
-    return keysTo(this.#capabilities, k.data.capability);
+  #at(k: Key): At | null {
+    const { service: id, role } = k.data;
+    const service = serviceOf(id);
+    const spec = (SPECS as Record<string, ServiceSpec>)[id]?.secrets[role];
+    if (service === null || spec === undefined) return null;
+    const { keptOn, fields } = spec;
+    const net = this.#door.for(id, service.reach);
+    const names = fields.map((f) => f.name);
+    return { service, checks: service.secrets[role]!, keptOn, fields: names, net };
   }
 
-  /** Whose key it is, or that the exchange refuses it for good. Anything else is no answer. */
-  #who(said: KeyInfo): Said {
-    if (said.kind === "unknown")
-      throw new NoAnswer(`the exchange said ${cut(said.reason, 80)} of the key`);
-    return said;
+  /** The question of what a key may do, signed with it now. */
+  async #proofOf({ service, net }: At, key: ExchangeKey): Promise<[SignedQuery, at: string]> {
+    const signs = service.signs!;
+    const at = iso(net.now());
+    const proof = await signs.signQuery(signs.buildKeyInfoQuery(), key, at);
+    return [proof, at];
   }
 
   #taken(name: string, id: string): string {
@@ -124,87 +122,95 @@ export class Keys {
     return same ? `已经有一把叫“${name}”了，换个名字` : "";
   }
 
-  /** Why it may not come in, or what the exchange says of it. */
-  async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<Checked> {
-    const { role } = k.data;
-    const checks = this.#checks(k);
-    if (checks === null) return ["引擎不认识这个交易所", {}];
+  /** What there is to store of it. Raises Refused with why it may not come in. */
+  async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<Partial<KeyData>> {
+    const { role, service } = k.data;
+    const at = this.#at(k);
+    if (at === null) throw new Refused("引擎不认识这个交易所");
+    const own = at.keptOn === "engine";
     let opened: unknown;
     try {
-      opened = await this.#seal.open(sealed!, await this.#binding(k));
+      const bound = await this.#binding(k);
+      opened = await this.#seal.open(sealed!, bound);
     } catch {
-      return ["密钥的内容打不开，请重新添加", {}];
+      throw new Refused("密钥的内容打不开，请重新添加");
     }
-    const id = role === "read" ? checks.keyId(opened) : checks.keyInfoSigner(opened, r.signed_at);
-    if (id === null) return [`${role === "read" ? "密钥" : "签名"}的格式不对，请重新添加`, {}];
-    const said = this.#who(
-      role === "read"
-        ? await checks.keyInfo(opened as ExchangeKey)
-        : await checks.signedKeyInfo(opened as SignedQuery),
-    );
-    if (said.kind === "refused") return [said.reason, {}];
-    const may = new Set(said.can);
-    if (role === "read" && !(may.size === 1 && may.has("read")))
-      return ["这把密钥有别的权限，请换一把只有读取权限的", {}];
-    if (role === "trade") {
-      if (may.has("withdraw")) return [`这把密钥可以提币，请在 ${checks.name} 去掉提币权限`, {}];
-      if (!may.has("trade")) return [`这把密钥没有交易权限，请在 ${checks.name} 打开`, {}];
-    }
+    if (own && !typed(opened, at.fields)) throw new Refused("密钥的格式不对，请重新添加");
+    // One that stays on the phone was signed with there.
+    const [proof, signedAt] = own
+      ? await this.#proofOf(at, opened as ExchangeKey)
+      : [opened, r.signed_at];
+    const id = at.checks.signedBy(proof, signedAt);
+    if (id === null) throw new Refused("签名的格式不对，请重新添加");
+    const {
+      account,
+      main,
+      label: called,
+      idleDays,
+    } = await at.checks.check(proof as SignedQuery, at.net);
     const mark = fingerprint(id);
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
       if (other.data.mark === mark && other.data.role === role)
-        return [`这把已经加过了，叫“${other.data.name}”`, {}];
-    const label = said.label.trim().slice(0, 40);
-    const { account } = said;
-    return [
-      "",
-      {
-        name: k.data.name || this.#name(label, k),
-        account,
-        account_name: this.#accountName(k.data.capability, account),
-        main: said.main,
-        label,
-        mark,
-        sealed: role === "read" ? sealed : null,
-      },
-      role === "trade" && !said.bound,
-    ];
+        throw new Refused(`这把已经加过了，叫“${other.data.name}”`);
+    const label = called.trim().slice(0, 40);
+    return {
+      name: k.data.name || this.#name(label, k),
+      account,
+      account_name: this.#accountName(service, account),
+      ...{ main, label, mark },
+      sealed: own ? sealed : null,
+      // What the engine keeps it uses itself, so it never lies unused.
+      idle_days: own ? null : idleDays,
+    };
   }
 
   /** Bound to this key's own entry, so a sealed key cannot be moved to another role. */
   #binding(k: Key) {
-    return keyBinding({ target: k.id, role: k.data.role, capability: k.data.capability });
+    return keyBinding({ target: k.id, role: k.data.role, service: k.data.service });
   }
 
   /** For a key the owner did not name: the exchange's own name, or its role and a number. */
   #name(label: string, k: Key): string {
     if (label && !this.#taken(label, k.id)) return label;
-    const role = ROLES.find(([r]) => r === k.data.role)![1];
+    const role = wordOf(k.data.role);
     let n = 1;
     while (this.#taken(`${role} ${n}`, k.id)) n++;
     return `${role} ${n}`;
   }
 
-  #accountName(capability: string, account: string): string {
-    return this.#of(capability, account)[0]?.data.account_name ?? "";
+  #accountName(service: string, account: string): string {
+    return this.#of(service, account)[0]?.data.account_name ?? "";
   }
 
   /** What was being checked was signed for a moment that has passed. */
   restarted(): void {
     for (const k of this.#store.all("exchange_key", "checking"))
-      this.#store.tx(() => {
-        const changes = { reason: "引擎重启了，请重新添加", sealed: null };
-        this.#store.move(k, "REFUSED", {}, changes);
-        this.#report(k);
-      });
+      this.#store.move(k, "REFUSED", {}, { reason: "引擎重启了，请重新添加", sealed: null });
   }
 
   // Using.
 
-  async readKey(id: string | null): Promise<ExchangeKey | null> {
+  /** Signs one question with a read-only key, which is open for no longer than that. Raises Refused when
+   * there is no such key to use. */
+  async sign(id: string | null, query: Query): Promise<SignedQuery> {
     const k = id === null ? null : this.#store.get("exchange_key", id);
-    if (k === null || k.state !== "usable" || k.data.sealed === null) return null;
-    return (await this.#seal.open(k.data.sealed, await this.#binding(k))) as ExchangeKey;
+    if (k === null) throw new Refused(NO_KEY);
+    const signs = serviceOf(k.data.service)?.signs;
+    const key = await this.#open(k);
+    if (!signs || !key) throw new Refused(NO_KEY);
+    return signs.signQuery(query, key, iso(this.#store.now()));
+  }
+  async #open(k: Key): Promise<ExchangeKey | null> {
+    if (k.state !== "usable" || k.data.sealed === null) return null;
+    const bound = await this.#binding(k);
+    const opened = await this.#seal.open(k.data.sealed, bound);
+    return opened as ExchangeKey;
+  }
+
+  /** This read-only key, or another of its account once this one is gone. */
+  usable(id: string | null): string | null {
+    const k = id === null ? null : this.#store.get("exchange_key", id);
+    return k?.state === "usable" ? id : this.another(id, new Set());
   }
 
   /** What the owner calls the account, or its number at the exchange. */
@@ -217,7 +223,7 @@ export class Keys {
   another(id: string | null, besides: Set<string>): string | null {
     const k = id === null ? null : this.#store.get("exchange_key", id);
     if (k === null) return null;
-    const found = this.#of(k.data.capability, k.data.account).find(
+    const found = this.#of(k.data.service, k.data.account).find(
       (o) => o.state === "usable" && o.data.role === "read" && !besides.has(o.id),
     );
     return found?.id ?? null;
@@ -243,7 +249,7 @@ export class Keys {
       const k = this.#store.get("exchange_key", id);
       if (k === null || k.state !== "usable" || k.data.role !== role)
         return `${word}密钥不能用，换一把`;
-      if (k.data.capability !== keyedBy(m)) return `${word}密钥不是这个交易所的`;
+      if (k.data.service !== keyedBy(m)) return `${word}密钥不是这个交易所的`;
       accounts.add(k.data.account);
     }
     return accounts.size > 1 ? "两把密钥要来自同一个账户" : "";
@@ -263,24 +269,24 @@ export class Keys {
       for (const k of keys) {
         k.data[account ? "account_name" : "name"] = name;
         store.save(k);
-        this.#report(k);
+        this.report(k);
       }
     });
     return "";
   }
 
-  #of(capability: string, account: string): Key[] {
+  #of(service: string, account: string): Key[] {
     return this.#store
       .all("exchange_key", "usable", "dead")
-      .filter((k) => k.data.capability === capability && k.data.account === account);
+      .filter((k) => k.data.service === service && k.data.account === account);
   }
   #meant(target: string): Key[] {
     if (!target.startsWith("account:")) {
       const one = this.#store.get("exchange_key", target);
       return one ? [one] : [];
     }
-    const [, capability = "", ...number] = target.split(":");
-    return this.#of(capability, number.join(":"));
+    const [, service = "", ...number] = target.split(":");
+    return this.#of(service, number.join(":"));
   }
 
   /** A key, or every key of an account: all of them or none. */
@@ -297,7 +303,6 @@ export class Keys {
       for (const k of keys) {
         if (this.#store.move(k, "REMOVED", {}, { sealed: null }) === null)
           return "这把密钥已经不在了";
-        this.#report(k);
       }
       return "";
     });
@@ -308,94 +313,73 @@ export class Keys {
     const store = this.#store;
     const use = store.get("key_use", id);
     if (use === null) return;
-    store.tx(() => {
-      store.move(use, "USED", {}, { used_at: iso(store.now()) });
-      this.#report(store.the("exchange_key", id));
-    });
+    store.move(use, "USED", {}, { used_at: iso(store.now()) });
   }
 
   /** Passes on the one question the phone signed with a trade key, which counts as a use. */
   async use(r: UseKey, sealed: Sealed | null): Promise<string> {
     const k = this.#store.get("exchange_key", r.target);
-    const checks = k && this.#checks(k);
-    if (!k || !checks || k.state !== "usable" || k.data.role !== "trade")
-      return "这把交易密钥不能用了";
+    const at = k && this.#at(k);
+    if (!k || !at || k.state !== "usable" || k.data.role !== "trade") return "这把交易密钥不能用了";
     let opened: unknown;
     try {
-      opened = await this.#seal.open(sealed!, await this.#binding(k));
+      const bound = await this.#binding(k);
+      opened = await this.#seal.open(sealed!, bound);
     } catch {
       return "签名的内容打不开，请再试一次";
     }
-    const signer = checks.keyInfoSigner(opened, r.signed_at);
+    const signer = at.checks.signedBy(opened, r.signed_at);
     if (signer === null || !this.signs(k.id, signer)) return "签名用的不是这把密钥";
-    let said: Said;
     try {
-      said = this.#who(await checks.signedKeyInfo(opened as SignedQuery));
+      await at.checks.check(opened as SignedQuery, at.net);
     } catch (e) {
+      if (e instanceof KeyRefused) this.#died(k, e.message);
+      if (e instanceof Refused) return e.message;
       log.warn(`key ${k.id}: ${e instanceof NoAnswer ? messageOf(e) : nameOf(e)}`);
       return "交易所没有回应，请再试一次";
-    }
-    if (said.kind === "refused") {
-      this.#died(k, said.reason);
-      return said.reason;
     }
     this.answered(k.id);
     return "";
   }
 
-  /** Tells the owner of trade keys the exchange will soon stop, once each time. */
+  /** How long a key was not used, and after how long the exchange stops it. */
+  idle(id: string): { days: number; most: number } | null {
+    const k = this.#store.the("exchange_key", id);
+    const use = this.#store.get("key_use", id);
+    const most = k.data.idle_days;
+    if (k.state !== "usable" || use === null || !most) return null;
+    const days = Math.floor((this.#store.now().getTime() - Date.parse(use.data.used_at)) / DAY);
+    return { days, most };
+  }
+  /** Finds the trade keys the exchange will soon stop. */
   remind(): void {
-    const store = this.#store;
-    for (const use of store.all("key_use", "recent")) {
-      const k = store.the("exchange_key", use.id);
-      const most = this.#checks(k)?.idleDays;
-      if (k.state !== "usable" || most === undefined) continue;
-      const days = Math.floor((store.now().getTime() - Date.parse(use.data.used_at)) / DAY);
-      if (days < most - DAYS_LEFT) continue;
-      store.tx(() => {
-        store.move(use, "UNUSED");
-        this.#report(k);
-        this.#notices.say("key", {
-          ...{ tone: "bad", what: "快被停用", of: `交易密钥“${k.data.name}”`, quote: null },
-          lines: [`已经 ${days} 天没用了，满 ${most} 天交易所会停用它`, "用一次，就能继续用"],
-          open: { label: "去用一次", path: `/keys?use=${k.id}` },
-        });
-      });
+    for (const use of this.#store.all("key_use", "recent")) {
+      const idle = this.idle(use.id);
+      if (idle && idle.days >= idle.most - DAYS_LEFT) this.#store.move(use, "UNUSED");
     }
   }
 
   #died(k: Key, why: string): void {
-    this.#store.tx(() => {
-      if (this.#store.move(k, "EXCHANGE_REFUSED", {}, { reason: why }) === null) return;
-      this.#report(k);
-      const names = this.changed(k.id).join("、");
-      this.#notices.say("key", {
-        ...{
-          tone: "bad",
-          what: "不能用了",
-          of: `${ROLES.find(([r]) => r === k.data.role)![1]}密钥“${k.data.name}”`,
-          quote: null,
-        },
-        lines: [why, names && `${names} 要换一把才能继续下单`],
-        open: { label: "去看密钥", path: "/keys" },
-      });
-    });
+    this.#store.move(k, "EXCHANGE_REFUSED", {}, { reason: why });
   }
 
   /** Asks the exchange about the keys the engine can ask with; no answer changes nothing. */
   async recheck(): Promise<void> {
-    for (const k of this.#store.all("exchange_key", "usable")) {
-      let said: Said;
+    for (const k of this.#store.all("exchange_key", "usable"))
       try {
-        const key = await this.readKey(k.id);
-        const checks = this.#checks(k);
-        if (key === null || checks === null) continue;
-        said = this.#who(await checks.keyInfo(key));
+        const key = await this.#open(k);
+        const at = this.#at(k);
+        if (key === null || at === null) continue;
+        const [proof] = await this.#proofOf(at, key);
+        await at.checks.check(proof, at.net);
       } catch (e) {
-        log.warn(`key ${k.id}: ${nameOf(e)}`);
-        continue;
+        if (e instanceof KeyRefused) this.#died(k, e.message);
+        else log.warn(`key ${k.id}: ${nameOf(e)}`);
       }
-      if (said.kind === "refused") this.#died(k, said.reason);
-    }
   }
+}
+/** Whether it is a key as the service's form has it typed. */
+function typed(key: unknown, fields: string[]): boolean {
+  if (typeof key !== "object" || key === null) return false;
+  return Object.keys(key).sort().join() === [...fields].sort().join();
 }

@@ -40,7 +40,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
   const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<Role | null>(null);
-  const capability = keyedBy(p.manifest);
+  const service = keyedBy(p.manifest);
   const roles = keysOf(p.manifest);
   const trades = roles.includes("trade");
   const usable = (role: Role, account?: string, keys = library.keys) =>
@@ -48,7 +48,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
       (k) =>
         k.state === "usable" &&
         k.role === role &&
-        k.capability === capability &&
+        k.service === service &&
         (account === undefined || k.account === account),
     );
   const chosen = library.keys.find(
@@ -103,7 +103,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
       {(chosen || (!read && (p.value.trade ?? p.value.read))) && (
         <p className="pt-1 text-[0.8125rem] text-dim">
-          {exchangeName(capability ?? "")} {chosen && accountOf(chosen)}
+          {exchangeName(service ?? "")} {chosen && accountOf(chosen)}
         </p>
       )}
       {trades && field("trade", usable("trade"))}

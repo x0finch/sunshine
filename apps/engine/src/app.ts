@@ -13,8 +13,9 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { capabilitiesFor, type Capabilities } from "./capabilities.ts";
-import { Exchange, resolve, Web, type Http, type Resolve } from "./client.ts";
+import { Services } from "./services.ts";
+import { Door, resolve, type Http, type Resolve } from "./door.ts";
+import { listen } from "./listeners.ts";
 import { Versions } from "./versions.ts";
 import { markOf } from "./watchdog.ts";
 
@@ -26,7 +27,6 @@ export class Engine {
   readonly config: Config;
   readonly store: Store;
   readonly notices: Notices;
-  readonly capabilities: Capabilities;
   readonly keys: Keys;
   readonly versions: Versions;
   readonly orders: Orders;
@@ -52,15 +52,12 @@ export class Engine {
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
-    this.capabilities = capabilitiesFor(
-      (id, trading) => new Exchange(id, trading, config, http, now, signal),
-      new Web(config, http, now, signal, find),
-    );
-    const { store, capabilities } = this;
+    const { store } = this;
+    const door = new Door(config, http, now, signal, find);
     this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, capabilities);
+    this.keys = new Keys(store, this.#seal, door);
     this.versions = new Versions(store, config, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys);
+    this.orders = new Orders(store, config, this.#seal, this.keys);
     this.runs = new Runs(
       store,
       config,
@@ -68,33 +65,11 @@ export class Engine {
       this.orders,
       this.notices,
       this.keys,
-      capabilities,
+      new Services(door, this.keys),
     );
-    this.desk = new Desk(
-      store,
-      config,
-      this.versions,
-      this.runs,
-      this.orders,
-      this.notices,
-      this.keys,
-      () => this.report(),
-    );
-    this.versions.switched = (id) => this.runs.switched(id);
-    this.versions.redrawn = (id) => this.runs.redrawn(id);
-    this.versions.failed = (id, text) => this.runs.write(id, "error", text);
-    this.versions.submitted = (id, what, author, note) =>
-      this.notices.say("code", {
-        ...{ tone: "review", what: "待审核", of: what, lines: [] },
-        quote: { from: `${author} 的说明`, text: note },
-        open: { label: "去审核", path: `/versions/${id}` },
-      });
-    this.versions.withdrawn = (name) => {
-      this.orders.withdraw({ strategy: name }, "策略换了版本");
-    };
+    this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);
     this.keys.used = (id, going) => this.#keyUsed(id, going);
-    this.keys.changed = (id) => this.runs.keyChanged(id);
-    this.orders.changed = () => this.report();
+    listen(this);
   }
 
   #keyUsed(id: string, going: Set<string>): string {

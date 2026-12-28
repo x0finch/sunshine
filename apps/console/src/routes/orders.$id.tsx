@@ -127,7 +127,7 @@ function Order() {
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
           <Chip dim>
-            {exchangeName(shown.capability)}，{shown.account}
+            {exchangeName(shown.service)}，{shown.account}
           </Chip>
           {shown.demo && <Chip warn>模拟盘</Chip>}
         </Chips>

@@ -64,7 +64,7 @@ play(
   "what only the owner changes stays as it is, and nothing else of that call counts",
   async (s) => {
     const on = `{ look(state, action, ctx) {
-    state.note = "改过"; ctx.notify("不该听到"); ctx.okx.propose("open", order("buy", "1"), "测试", 10); state.size = 3;
+    state.note = "改过"; ctx.notify("不该听到"); ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "测试" }); state.size = 3;
   }, sell(state) { state.note = "改过"; throw new Error("坏了"); } }`;
     await s.trading(doer({ on }));
     expect(await s.press("look")).toMatchObject({ ok: false });

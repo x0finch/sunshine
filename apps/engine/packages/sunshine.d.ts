@@ -28,21 +28,35 @@ declare module "sunshine" {
     log(text: string): void;
   }
 
-  export interface OkxReads {
-    /** The data of OKX's answer; throws when OKX says that something went wrong. */
-    get(path: `/api/v5/${string}`, query?: Record<string, string | number>): unknown[];
+  /** What a line "okx.…" of the manifest approves. Every call waits for its answer, so none needs an
+   * await, and throws when it did not work. */
+  export interface OkxTools {
+    /** The data of OKX's answer. */
+    readMarket(what: OkxQuery): unknown[];
+    readAccount(what: OkxQuery): unknown[];
+    /** Asks the owner for one order. */
+    proposeOrder(what: {
+      kind: "open" | "close";
+      order: OkxOrder;
+      /** What the owner reads beside it: 400 characters at most. */
+      why: string;
+      /** How long there is to sign it: 30 when left out. */
+      minutes?: number;
+    }): { orderId: string };
+    /** Goes on with an order of this strategy's own, and has how it ended told once more if it has
+     * ended. One that was proposed is followed until the strategy starts anew. */
+    followOrder(what: { orderId: string }): void;
   }
-  /** Only with "trade". */
-  export interface OkxTrades {
+  export interface OkxQuery {
+    path: `/api/v5/${string}`;
+    query?: Record<string, string | number>;
+  }
+  /** Beside the tools of a service that takes orders. */
+  export interface Trading {
     /** False while opening is paused. */
     readonly opens: boolean;
-    /** Asks the owner for one order; gives its id, or throws with why not. */
-    propose(kind: "open" | "close", order: OkxOrder, why: string, minutes?: number): string;
-    /** Has how that order ends told to this strategy, now if it has ended. What propose gave is
-     * followed until the strategy starts anew. */
-    follow(id: string): void;
     /** Takes back what is not signed yet. */
-    withdraw(id: string): void;
+    withdraw(orderId: string): void;
     /** Stops this strategy from opening until the owner lets it go on. */
     pauseOpens(reason: string): void;
   }
@@ -54,11 +68,11 @@ declare module "sunshine" {
     margin?: "cross" | "isolated";
     fill?: "partial" | "all";
   }
-  /** V: the parameters that the manifest leaves to the code. */
-  export interface WebSource<V extends string = never> {
-    /** The site's answer, parsed. */
-    get(...query: [V] extends [never] ? [] : [query: Partial<Record<V, string | number>>]): unknown;
-  }
+  /** A line "web.fetch": gives the site's answer, parsed. Free: the parameters that it leaves to the
+   * code. */
+  export type WebTool<Free extends string = never> = (
+    ...given: [Free] extends [never] ? [] : [given: Partial<Record<Free, string | number>>]
+  ) => unknown;
 
   /** Comes with order_ended. */
   export interface EndedOrder {

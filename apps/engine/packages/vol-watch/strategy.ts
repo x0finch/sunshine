@@ -26,10 +26,16 @@ const named = (day: string): string => `${Number(day.slice(2, 4))} 月 ${Number(
 export const reducer: Reducer<State> = (state, action, ctx) => {
   if (action.type !== "look") return;
   const left = (day: string): number => (expiryOf(day) - ctx.now.getTime()) / DAY;
-  const [index] = ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }) as {
+  const [index] = ctx.okx.readMarket({
+    path: "/api/v5/market/index-tickers",
+    query: { instId: "BTC-USD" },
+  }) as {
     idxPx: string;
   }[];
-  const options = ctx.okx.get("/api/v5/public/opt-summary", { instFamily: "BTC-USD" }) as {
+  const options = ctx.okx.readMarket({
+    path: "/api/v5/public/opt-summary",
+    query: { instFamily: "BTC-USD" },
+  }) as {
     instId: string;
     markVol: string;
   }[];

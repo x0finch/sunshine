@@ -140,13 +140,18 @@ const HOSTS = { "/api/v5/": HOST };
 const deadline = (at: string): string => String(Date.parse(at) + SECONDS * 1000);
 const HEADERS = ["OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-TIMESTAMP", "OK-ACCESS-PASSPHRASE"];
 
+const FIELDS = [
+  { name: "key", label: "API Key", wrong: KEY_WRONG.key },
+  { name: "secret", label: "Secret Key", wrong: KEY_WRONG.secret },
+  { name: "passphrase", label: "Passphrase", wrong: KEY_WRONG.passphrase },
+];
+
 export const okx: Signer = {
   name: "OKX",
-  keyFields: [
-    { name: "key", label: "API Key", wrong: KEY_WRONG.key },
-    { name: "secret", label: "Secret Key", wrong: KEY_WRONG.secret },
-    { name: "passphrase", label: "Passphrase", wrong: KEY_WRONG.passphrase },
-  ],
+  secrets: {
+    read: { title: "OKX 只读密钥", keptOn: "engine", fields: FIELDS },
+    trade: { title: "OKX 交易密钥", keptOn: "signer", fields: FIELDS },
+  },
   hosts: HOSTS,
   publicPaths: ["/api/v5/public", "/api/v5/market"],
   // What the account holds and did. Left out are deposit addresses, sub-accounts, borrowing and what

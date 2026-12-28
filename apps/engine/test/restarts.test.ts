@@ -92,24 +92,31 @@ play("an order is signed while the engine only just starts again", async (s) => 
   expect(s.okx.sent).toHaveLength(1);
 });
 
-play("an order that ended while nobody followed it is told once somebody does", async (s) => {
-  await s.trading(FORGETS);
-  const o = await s.buy();
-  await s.restart();
-  // Nobody can say how it is checked and sent, so it is not; waiting for that holds up no stop.
-  const signing = s.sign(o);
-  expect(await s.ask("stop", "engine")).toMatchObject(DONE);
-  expect(s.front.of("answer").filter((a) => !a.ok)).toEqual([]);
-  const { ok, text } = await signing;
-  expect([ok, text]).toEqual([false, "策略还没有接上这张单，没有发送，请过一会儿再签"]);
-  expect(await s.ask("reject_order", o.id)).toMatchObject(DONE);
-  await s.order("rejected");
-  expect(s.trader.report.ended).toEqual([]);
-  await s.put(trader());
-  await s.until(() => s.trader.report.ended.length);
-  expect(s.trader.report).toMatchObject({ asked: null, ended: [[o.id, "rejected"]] });
-  expect(s.okx.sent).toEqual([]);
-});
+play(
+  "how an order ended is told although nobody follows it, and once more to who asks",
+  async (s) => {
+    await s.trading(FORGETS);
+    const o = await s.buy();
+    await s.restart();
+    // Nobody can say how it is checked and sent, so it is not; waiting for that holds up no stop.
+    const signing = s.sign(o);
+    expect(await s.ask("stop", "engine")).toMatchObject(DONE);
+    expect(s.front.of("answer").filter((a) => !a.ok)).toEqual([]);
+    const { ok, text } = await signing;
+    expect([ok, text]).toEqual([false, "策略还没有接上这张单，没有发送，请过一会儿再签"]);
+    expect(await s.ask("reject_order", o.id)).toMatchObject(DONE);
+    await s.order("rejected");
+    const once = [[o.id, "rejected"]];
+    await s.until(() => s.trader.report.ended.length);
+    expect(s.trader.report).toMatchObject({ asked: null, ended: once });
+    await s.put(trader());
+    expect(s.trader.report.ended).toEqual(once);
+    await s.run(`ctx.okx.followOrder({ orderId: "${o.id}" })`);
+    await s.until(() => s.trader.report.ended.length > 1);
+    expect(s.trader.report.ended).toEqual([...once, ...once]);
+    expect(s.okx.sent).toEqual([]);
+  },
+);
 
 play("an order without an end is told to the owner once, and goes on when followed", async (s) => {
   await s.trading(FORGETS);
@@ -185,6 +192,6 @@ play(
 
 play("a strategy follows its own orders and no other", async (s) => {
   await s.trading();
-  await s.run(`ctx.okx.follow("1")`);
+  await s.run(`ctx.okx.followOrder({ orderId: "1" })`);
   await s.logged("这个策略没有订单 1");
 });

@@ -7,7 +7,7 @@ import type { Keys } from "./requests.ts";
  * nothing here but the request: the phone reads it out of that itself (summaryOf). */
 export interface ShownOrder {
   id: string;
-  capability: string;
+  service: string;
   /** The trade key it is to be signed with. */
   key: string;
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
@@ -89,7 +89,7 @@ export interface KeyRecord {
   state: string;
   name: string;
   role: "trade" | "read";
-  capability: string;
+  service: string;
   /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
   account_name: string;

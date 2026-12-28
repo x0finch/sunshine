@@ -36,7 +36,6 @@ export function AddKey(p: {
   const me = useMe();
   const client = useQueryClient();
   const [role, setRole] = useState(p.role);
-  const trade = role === "trade";
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<Record<string, string>>({});
@@ -53,9 +52,9 @@ export function AddKey(p: {
     return true;
   };
   useLayoutEffect(alone, []);
-  const [capability, setCapability] = useState(NAMES[0]![0]);
-  const exchange = signerOf(capability)!;
-  const { keyFields } = exchange;
+  const [service, setService] = useState(NAMES[0]![0]);
+  const exchange = signerOf(service)!;
+  const { fields: keyFields, keptOn } = exchange.secrets[role];
   if (!library.seal_key)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
@@ -84,20 +83,24 @@ export function AddKey(p: {
         target: crypto.randomUUID(),
         name: name.trim(),
         role,
-        capability,
+        service,
         ...times,
       };
       const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
       // The engine learns whose trade key it is from one signed question, never from the key.
       try {
-        const told = trade
-          ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
-          : key;
+        const told =
+          keptOn === "signer"
+            ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
+            : key;
         envelope = {
           request,
           assertion,
           sealed: await seal(library.seal_key, told, await keyBinding(request)),
-          locked: trade ? await lock(request.target, key, secret, assertion.credentialId) : null,
+          locked:
+            keptOn === "signer"
+              ? await lock(request.target, key, secret, assertion.credentialId)
+              : null,
         };
       } finally {
         wipe(secret);
@@ -171,7 +174,7 @@ export function AddKey(p: {
               button: "保存",
               wish: {
                 kind: "rename",
-                target: `account:${unnamed.capability}:${unnamed.account}`,
+                target: `account:${unnamed.service}:${unnamed.account}`,
                 name: chosen,
               },
               done: called.trim() ? `账户“${chosen}” 已起名` : `${chosen} 已保存`,
@@ -180,7 +183,7 @@ export function AddKey(p: {
           }}
         >
           <p className="text-muted-foreground">
-            {exchangeName(unnamed.capability)} 只给了编号，尾号 {unnamed.account.slice(-4)}
+            {exchangeName(unnamed.service)} 只给了编号，尾号 {unnamed.account.slice(-4)}
             。起个名字，以后好认。
           </p>
           <Input
@@ -221,7 +224,7 @@ export function AddKey(p: {
         {NAMES.length > 1 && (
           <div className="flex items-center justify-between">
             交易所
-            <Pick label="交易所" value={capability} items={NAMES} set={setCapability} />
+            <Pick label="交易所" value={service} items={NAMES} set={setService} />
           </div>
         )}
         <div className="flex items-center justify-between">

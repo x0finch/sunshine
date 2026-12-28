@@ -1,7 +1,7 @@
 import type { Decimal } from "./number.ts";
 import type { OrderSummary } from "./summary.ts";
 
-/** A key as it was typed: what `keyFields` names. */
+/** A key as it was typed: what its `fields` name. */
 export type ExchangeKey = Record<string, string>;
 /** Something to ask by GET. */
 export interface Query {
@@ -27,12 +27,21 @@ export interface SignedOrderRequest extends Signed {
   body: string;
 }
 
+/** A key the owner is asked for. */
+export interface SecretSpec<Where extends "engine" | "signer" = "engine" | "signer"> {
+  title: string;
+  /** "engine": it signs with it whenever something is read. "signer": it never leaves the owner's phone
+   * unlocked, and signs only what they confirm. */
+  keptOn: Where;
+  /** What the owner types in once. `wrong` is the reason `parseKeyInfo` gives when it is this part
+   * that the exchange does not accept, so the form can mark it. */
+  fields: readonly { name: string; label: string; wrong: string }[];
+}
+
 /** An exchange as request.ts lists it. */
 export interface Signer {
   name: string;
-  /** What the owner types in once. `wrong` is the reason `parseKeyInfo` gives when it is this part
-   * that the exchange does not accept, so the form can mark it. */
-  keyFields: { name: string; label: string; wrong: string }[];
+  secrets: { read: SecretSpec<"engine">; trade: SecretSpec<"signer"> };
   /** Where a path is, by how it begins. Nothing is ever sent anywhere else. */
   hosts: Record<string, string>;
   /** What a strategy may read: whatever begins so of what anyone may, and one by one what is about the

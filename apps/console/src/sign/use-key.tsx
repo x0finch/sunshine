@@ -35,7 +35,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
   useLayoutEffect(alone, []);
 
   const use = async () => {
-    const exchange = signerOf(of.capability);
+    const exchange = signerOf(of.service);
     if (!me || exchange === null || !move("CONFIRM")) return;
     let envelope: Envelope;
     try {
@@ -56,7 +56,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
           exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signed_at),
         )
         .finally(() => wipe(secret));
-      const bound = await keyBinding({ target: of.id, role: of.role, capability: of.capability });
+      const bound = await keyBinding({ target: of.id, role: of.role, service: of.service });
       envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
     } catch (e) {
       move("SIGN_FAILED");
@@ -94,7 +94,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       }
     >
       <p className="text-muted-foreground">
-        太久没用的交易密钥会被 {exchangeName(of.capability)} 停用。用一次只是查询账户，不下单。
+        太久没用的交易密钥会被 {exchangeName(of.service)} 停用。用一次只是查询账户，不下单。
       </p>
     </Sheet>
   );

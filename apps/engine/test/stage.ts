@@ -17,7 +17,7 @@ import { Engine } from "../src/app.ts";
 import { Config, PACE } from "../src/config.ts";
 import type { Package } from "../src/store.ts";
 import { iso } from "../src/util.ts";
-import type { Http, Resolve } from "../src/client.ts";
+import type { Http, Resolve } from "../src/door.ts";
 import { scene as counted } from "./made.ts";
 import { expiries, Okx, READ, TRADE } from "./okx.ts";
 
@@ -35,7 +35,7 @@ const born = Math.random();
 export const initial = { status: "flat", starts: 0, ended: [], funds: 0.02, asked: null };
 const does = {
   start(state, action, ctx) {
-    if (state.asked) ctx.okx.follow(state.asked);
+    if (state.asked) ctx.okx.followOrder({ orderId: state.asked });
   },
   tick(state) {
     if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
@@ -45,8 +45,8 @@ const does = {
     if (order.id === state.asked) state.asked = null;
     if (order.result === "filled") state.status = order.kind === "open" ? "holding" : "flat";
   },
-  buy(state, action, ctx) { state.asked = ctx.okx.propose("open", order(action), "测试", 10); },
-  sell(state, action, ctx) { state.asked = ctx.okx.propose("close", order(action), "测试", 10); },
+  buy(state, action, ctx) { state.asked = ctx.okx.proposeOrder({ kind: "open", order: order(action), why: "测试", minutes: 10 }).orderId; },
+  sell(state, action, ctx) { state.asked = ctx.okx.proposeOrder({ kind: "close", order: order(action), why: "测试", minutes: 10 }).orderId; },
   exit: () => process.exit(3),
   hang() { for (;;); },
   raise(state) {
@@ -69,17 +69,21 @@ export const reducer = (state, action, ctx) => does[action.type]?.(state, action
 `;
 export const INSTRUMENT = `BTC-USD-${expiries()[2]}-100000-C`;
 
-/** `access` is what it may do at OKX, `params` what of its state the owner changes. */
+/** The lines of a manifest that approve these tools of OKX. */
+export const okx = (...tools: string[]): Json[] =>
+  tools.map((tool) => ({ tool: `okx.${tool}`, why: "试单" }));
+
+/** `access` is the tools it has of OKX, `params` what of its state the owner changes. */
 export function trader({
   code = "",
-  access = ["market", "trade"],
+  access = ["readMarket", "proposeOrder"],
   params = { size: { label: "大小", default: 1, options: [1, 2, 3] } },
 }: Json = {}): Files {
   const input = { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } };
   const plain = ["exit", "hang", "raise"].map((n) => [n, { label: n }]);
   const manifest = {
     ...{ id: "trader", name: "试单" },
-    permissions: { okx: { access, why: "试单" } },
+    permissions: okx(...access),
     state: {
       ...Object.fromEntries(
         Object.entries(params as Json).map(([k, p]) => [k, { ...p, edit: "owner" }]),
@@ -109,8 +113,8 @@ export const initial = { seen: [], funds: 0.02, note: "刚开始" };
 const order = (side, size) => ({ instrument: INSTRUMENT, side, size, price: "0.05" });
 const does = {
   tick(state) { state.ticks = (state.ticks ?? 0) + 1; state.born = born; },
-  buy(state, action, ctx) { ctx.okx.propose("open", order("buy", String(action.size)), "测试", 10); },
-  sell(state, action, ctx) { ctx.okx.propose("close", order("sell", "1"), "测试", 10); },
+  buy(state, action, ctx) { ctx.okx.proposeOrder({ kind: "open", order: order("buy", String(action.size)), why: "测试", minutes: 10 }); },
+  sell(state, action, ctx) { ctx.okx.proposeOrder({ kind: "close", order: order("sell", "1"), why: "测试", minutes: 10 }); },
   order_ended(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
   set(state, { changed }) { state.seen.push(["set", ...changed, state.size]); },
   idea(state, { from, message }) { state.seen.push([from, message.text]); },
@@ -132,7 +136,7 @@ export function doer({
 }: Json = {}): Files {
   const manifest = {
     ...{ id: "trader", name: "试单" },
-    permissions: { okx: { access: ["market", "account", "trade"], why: "试单" } },
+    permissions: okx("readMarket", "readAccount", "proposeOrder"),
     state: {
       size: { label: "大小", default: 1, options: [1, 2, 3], edit: "owner" },
       funds: { label: "权益", unit: "BTC", history: true, overview: true },
@@ -451,9 +455,9 @@ export class Stage {
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, role, capability: "okx", signed_at: at });
+    const r = this.request("add_key", id, { name, role, service: "okx", signed_at: at });
     const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
-    const bound = await keyBinding({ target: id, role, capability: "okx" });
+    const bound = await keyBinding({ target: id, role, service: "okx" });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
@@ -463,7 +467,7 @@ export class Stage {
     const at = iso(this.now());
     const r = this.request("use_key", id, { signed_at: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
-    const bound = await keyBinding({ target: id, role: "trade", capability: "okx" });
+    const bound = await keyBinding({ target: id, role: "trade", service: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
   }
 

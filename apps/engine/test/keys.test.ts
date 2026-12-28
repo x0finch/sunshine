@@ -2,6 +2,7 @@
 import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SIGNERS } from "@sunshine/exchanges/request";
 import { ACCOUNT, READ, TRADE, typed } from "./okx.ts";
 import { INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
@@ -140,24 +141,21 @@ play("a strategy that trades needs both keys of one account", async (s) => {
 
 play("a strategy gets the keys it declared and no others", async (s) => {
   await s.open();
-  const reads = await s.submit(trader({ access: ["market", "account"] }));
+  const reads = await s.submit(trader({ access: ["readMarket", "readAccount"] }));
   const { hash } = s.front.packages.at(-1)!;
   expect((await s.ask("approve", reads, { hash, keys: s.keys })).text).toBe(
     "这个策略不需要交易密钥",
   );
   await s.done(s.approve(reads));
-  await s.run('ctx.okx.get("/api/v5/account/config")[0].uid');
+  await s.run('ctx.okx.readAccount({ path: "/api/v5/account/config" })[0].uid');
   await s.logged(`'${ACCOUNT}'`);
   await s.press("buy", { size: 1 });
-  await s.logged("propose is not a function");
+  await s.logged("proposeOrder is not a function");
   // Nor does it help to ask the engine behind the back of `ctx`.
   const order = { instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05" };
   const forged = JSON.stringify({
     ask: "use",
-    args: [
-      ["okx", "propose"],
-      ["open", order, "测试", 10],
-    ],
+    args: [["okx", "proposeOrder"], { kind: "open", order, why: "测试" }],
   });
   await s.run(`load("node:fs").then((fs) => {
     fs.writeSync(4, ${JSON.stringify(`${forged}\n`)});
@@ -167,12 +165,14 @@ play("a strategy gets the keys it declared and no others", async (s) => {
   await s.logged("它的 manifest 没有写要用");
   // One that only trades has a read-only key too, but it is the platform's.
   await s.done(s.approve(await s.submit(trader())));
-  await s.run('ctx.okx.get("/api/v5/account/config")[0].uid');
-  await s.logged("没有声明要看账户");
-  await s.run('ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }).length');
+  await s.run('ctx.okx.readAccount({ path: "/api/v5/account/config" })[0].uid');
+  await s.logged("readAccount is not a function");
+  await s.run(
+    'ctx.okx.readMarket({ path: "/api/v5/market/index-tickers", query: { instId: "BTC-USD" } }).length',
+  );
   await s.logged("1");
   // One that needs none gets none.
-  const none = await s.submit(trader({ access: ["market"] }));
+  const none = await s.submit(trader({ access: ["readMarket"] }));
   const asked = { hash: s.front.packages.at(-1)!.hash, keys: { trade: null, read: s.keys.read } };
   expect((await s.ask("approve", none, asked)).text).toBe("这个策略不需要只读密钥");
   await s.done(s.approve(none));
@@ -274,7 +274,7 @@ play("a key typed on another site is refused", async (s) => {
   const more = {
     name: "x",
     role: "read",
-    capability: "okx",
+    service: "okx",
     signed_at: "2026-01-01T00:00:00.000Z",
   };
   const r = s.request("add_key", crypto.randomUUID(), more);
@@ -290,7 +290,8 @@ for (const code of ["50001", "50011", "50102"])
     await s.trading();
     s.okx.account_code = code;
     await s.engine.keys.recheck();
-    expect(await s.engine.keys.readKey(s.keys.read)).not.toBeNull();
+    const question = SIGNERS.okx.buildKeyInfoQuery();
+    expect(await s.engine.keys.sign(s.keys.read, question)).toHaveProperty("headers");
     s.okx.add(OTHER, s.okx.keys[READ.key!]!);
     expect((await s.addKey("read", OTHER, "新的"))[1].text).toContain("没有回应");
     s.okx.account_code = "0";

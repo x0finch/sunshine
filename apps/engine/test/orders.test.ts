@@ -2,10 +2,10 @@
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
 import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/request";
-import { okx } from "@sunshine/exchanges/trading";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Config } from "../src/config.ts";
-import { Exchange } from "../src/client.ts";
+import { Door } from "../src/door.ts";
+import { SERVICES } from "../src/services.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
@@ -246,13 +246,20 @@ test("live an order goes to the real exchange and not to demo trading", async ()
   const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
-  const exchange = new Exchange("okx", okx, config, http, () => at, stop);
+  const door = new Door(
+    config,
+    http,
+    () => at,
+    stop,
+    () => Promise.resolve([]),
+  );
+  const way = door.for("okx", SERVICES.okx.reach);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
   const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());
-  await exchange.submit(signed);
+  await way.fetch(signed.url, signed);
   const elsewhere = { ...signed, url: url.replace("okx", "0kx") };
-  await expect(exchange.submit(elsewhere)).rejects.toThrow("is not okx");
+  await expect(way.fetch(elsewhere.url, elsewhere)).rejects.toThrow("is not okx");
   expect(seen).toHaveLength(1);
   const headers = seen[0]![1].headers as Record<string, string>;
   expect(seen[0]![0]).toBe("https://www.okx.com/api/v5/trade/order");
@@ -263,7 +270,7 @@ test("live an order goes to the real exchange and not to demo trading", async ()
 
 const option = (right: string): string => INSTRUMENT.slice(0, -1) + right;
 const opening = (order: Json): string =>
-  `ctx.okx.propose("open", ${JSON.stringify({ instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05", ...order })}, "测试", 10)`;
+  wanted("open", { instrument: INSTRUMENT, side: "buy", size: "1", price: "0.05", ...order });
 
 for (const [what, why, order, change] of [
   ["a price off the tick", "0.0001 的倍数", { price: "0.05005" }],
@@ -318,7 +325,7 @@ play("an answer of OKX that cannot be read proposes nothing and hurts no strateg
 });
 
 const wanted = (kind: string, order: Json): string =>
-  `ctx.okx.propose("${kind}", ${JSON.stringify(order)}, "测试", 10)`;
+  `ctx.okx.proposeOrder(${JSON.stringify({ kind, order, why: "测试", minutes: 10 })})`;
 const SWAP = { instrument: "BTC-USDT-SWAP", size: "2", price: "100000" };
 
 play("a swap is opened and closed, and closing only reduces", async (s) => {

@@ -1,11 +1,8 @@
-import { CAPABILITIES } from "@sunshine/shared/capabilities";
+import { PERMISSIONS_GUIDE } from "@sunshine/shared/services";
 import { example, types } from "./example.ts";
 
 const files = Object.entries(example)
   .map(([name, text]) => `--- ${name}\n${text}`)
-  .join("\n");
-const permissions = Object.values(CAPABILITIES)
-  .map((c) => c.guide)
   .join("\n");
 
 export const GUIDE = `# Writing a package for Sunshine
@@ -20,7 +17,7 @@ The platform gives permissions, sends actions and stores the state. All else is 
 
 ### manifest.json: what it may do, and what the engine does for it
 
-${permissions}
+${PERMISSIONS_GUIDE}
 why is for the owner, who sees it beside the permission. Declare no more than you use.
 
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry
@@ -40,7 +37,7 @@ actions {name: {...}}: what the engine sends the reducer
                          what it takes, {name: {label, unit, default, and options or min, max, step}}
   from: "agent"          you send it with tell_strategy; it has from (your name) and message
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
-engine too; order_ended {order}, with "trade"; and set {changed}, after the owner changed parameters.
+engine too; order_ended {order}, with okx.proposeOrder; and set {changed}, after the owner changed parameters.
 
 ### strategy.ts: a reducer
 
@@ -65,11 +62,12 @@ These are the types. check_package gives types.d.ts beside them, written from yo
 against both with "strict", and do not submit either.
 
 ${types}
-ctx.okx.get goes to OKX and gives the data of its answer; ctx.web.name.get gives the site's answer.
-Both throw when it did not work. Check what came before you use it. What is not in the manifest is
+ctx.okx.readMarket and readAccount({path, query}) give the data of OKX's answer; ctx.web.name() gives the
+site's answer. Each call waits for its answer by itself and throws when it did not work. Check what came before you use it. What is not in the manifest is
 refused. An answer has 4 MB at most, and a strategy reads 300 times a minute at most.
 
-ctx.okx.propose asks for one order of one option, perpetual swap, future or spot pair:
+ctx.okx.proposeOrder({kind, order, why, minutes}) asks for one order, kind "open" or "close", of one option,
+perpetual swap, future or spot pair:
   {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price": "0.0048"}
 instrument is OKX's name of it (BTC-USDT-SWAP, BTC-USD-270326, BTC-USDT); size counts contracts, or for
 spot the coin; price is of one coin, in what OKX quotes it in. Nothing is rounded: what does not fit
@@ -82,10 +80,9 @@ The platform works out no risk: the owner sees the contract, side, size and pric
 yours, unchecked. So why says for every opening order what can be lost and from where on, in a sentence
 such as 到期价低于 95,000 开始亏，跌得越多亏得越多. The owner signs every order by hand, so propose
 rarely, in 400 characters at most, and leave time to answer.
-Keep the id that propose gives in the state, with the state you are in, and do not propose it again. On
-start, when you still wait for that order, call ctx.okx.follow(id): the engine has forgotten that you do.
-Until you did, the order can be neither signed nor looked up, and you hear nothing of it. If it ended
-meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
+Keep the orderId that it gives in the state, with the state you are in, and do not propose it again. On
+start, when you still wait for that order, call ctx.okx.followOrder({orderId}): the engine has forgotten that you do.
+Until you did, the order can be neither signed nor looked up. If it ended meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
 When the owner takes you off while an order is on its way, you still hear start and order_ended, but
 nothing else, and can propose nothing; then you are ended.
 

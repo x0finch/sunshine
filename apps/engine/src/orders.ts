@@ -1,22 +1,16 @@
-// Orders: from a strategy's proposal to the last word on it. An order goes by its own state. What is
-// in it and how it is sent is for whoever follows it to say: nothing here knows an exchange.
+// Orders: from a strategy's proposal to the last word on it. What is in one and what follows next is for
+// the function it was given to say, which hears of it by messages: the owner signed, or it is time to
+// look. Nothing here knows an exchange, nor who hears what became of an order (listeners.ts).
 //
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
 // request is sent once; no answer is never taken for a no. How much to risk is between the strategy and
 // the owner: the platform works out no figure for it.
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
-import type { Message, ShownOrder } from "@sunshine/shared/records";
+import type { ShownOrder } from "@sunshine/shared/records";
 import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
-import type {
-  ExchangeKey,
-  OrderStatus,
-  SignedOrderRequest,
-  SubmitResult,
-} from "@sunshine/exchanges/request";
 import type { Config } from "./config.ts";
-import type { Keys } from "./keys.ts";
-import type { Notices } from "./notify.ts";
+import { NO_KEY, type Keys } from "./keys.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
 import type { EndedOrder, Order, OrderData, Thing } from "./things.ts";
@@ -27,11 +21,11 @@ import {
   logger,
   messageOf,
   nameOf,
-  NoAnswer,
   plus,
   Refused,
   sleep,
   Tasks,
+  unless,
 } from "./util.ts";
 
 const log = logger("engine.orders");
@@ -44,13 +38,14 @@ const UNSIGNED = ["waiting", "resign"];
 /** The exchange's clock and ours may differ a little, and a request takes time to arrive. */
 const MARGIN = 5;
 const LONGEST_MINUTES = 24 * 60;
-const KIND = { open: "开仓", close: "平仓" };
+/** Longest between two looks at one order, in seconds. */
+const LONGEST_LOOK = 30;
 type Stored = Thing<"order">;
 type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 
 /** What the owner signs, less what the engine adds to it. Nothing here looks into it. */
-type Content = Pick<ShownOrder, "capability" | "request" | "position" | "estimate">;
-interface Wanted {
+type Content = Pick<ShownOrder, "service" | "request" | "position" | "estimate">;
+export interface Wanted {
   kind: "open" | "close";
   order: Order;
   why: string;
@@ -62,35 +57,52 @@ interface Wanted {
   /** How long a signature on it is valid. */
   signatureSeconds: number;
 }
-type Found = Exclude<OrderStatus, { kind: "filled" }> | { kind: "filled"; fill: string };
-/** What an order calls on its way, by the state it is in. Kept in memory alone. */
-export interface Callbacks {
-  /** The key that signed; raises Refused with why the order is not to be sent. */
-  check(signed: unknown, at: string, key: ExchangeKey | null): Promise<string>;
-  /** Called once for each signature. */
-  send(signed: SignedOrderRequest): Promise<SubmitResult>;
-  /** Asks what became of it. */
-  lookup(key: ExchangeKey | null): Promise<Found>;
-  ended(result: EndedOrder): void;
+/** What an order hears on its way. */
+export type OrderMessage =
+  /** The owner signed: `signed` is what came from their phone, and nobody looked at it yet. */
+  | { type: "signed"; signed: unknown; at: string }
+  /** It was sent, or may have been: time to ask what became of it. */
+  | { type: "look" };
+export type Outcome = { result: "filled"; fill: string } | { result: "unfilled"; note: string };
+/** An order as its function has it while it takes in one message. It says what is so; whether that
+ * moves the order, its state decides. */
+export interface OrderHandle {
+  readonly id: string;
+  readonly kind: "open" | "close";
+  readonly request: ShownOrder["request"];
+  /** Stores that it is about to be sent, then runs `send`, once for each signature. Raises Refused,
+   * and sends nothing, when it was signed with another key or may not go now. */
+  send(key: string, send: () => Promise<unknown>): Promise<unknown>;
+  /** It is there, and its result is still to come. */
+  accepted(): void;
+  /** It is not there. The owner is asked to sign again as soon as the last signature can no longer be
+   * accepted, and not before. */
+  again(note?: string): void;
+  end(outcome: Outcome): void;
 }
-/** What a capability has of the orders while a strategy calls it. */
+/** `reader`: the read-only key it was proposed with. */
+export type OnMessage = (
+  message: OrderMessage,
+  order: OrderHandle,
+  reader: string | null,
+) => Promise<void>;
+/** What a service has of the orders while a strategy calls it. */
 export interface OrderTools {
   create(wanted: Wanted): Promise<string>;
-  get(id: string): { kind: "open" | "close"; content: Content };
-  on(id: string, callbacks: Callbacks): void;
+  /** In memory alone: after a restart it is given again. */
+  on(id: string, onMessage: OnMessage): void;
 }
 
 /** The same, and how what came of the call is stored. */
 interface OrderCall extends OrderTools {
   made(): string | null;
   store(): void;
-  /** Only once it is stored. */
-  follow(): void;
+  /** Only once it is stored. Those that had ended before. */
+  follow(): EndedOrder[];
 }
 const ONE_AT_A_TIME = "上一张单还没有结束，一次只能有一张";
-export const NO_KEY = "这个策略的密钥不能用了，先给它换一把";
 
-const endOf = ({ id, state: result, data: { kind, order, fill } }: Stored): EndedOrder => ({
+export const endOf = ({ id, state: result, data: { kind, order, fill } }: Stored): EndedOrder => ({
   ...{ id, kind, result, order, fill },
 });
 
@@ -98,29 +110,17 @@ export class Orders {
   readonly #store: Store;
   readonly #config: Config;
   readonly #seal: Seal;
-  readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #callbacks = new Map<string, Callbacks>();
+  readonly #functions = new Map<string, OnMessage>();
   /** Rings when an order is followed. */
   readonly #followed = new Bell();
   readonly #tasks = new Tasks("engine.orders");
-  changed: () => void = () => {};
 
-  constructor(store: Store, config: Config, seal: Seal, notices: Notices, keys: Keys) {
+  constructor(store: Store, config: Config, seal: Seal, keys: Keys) {
     this.#store = store;
     this.#config = config;
     this.#seal = seal;
-    this.#notices = notices;
     this.#keys = keys;
-  }
-
-  /** The key it was proposed with, or another of that account once that one is gone. */
-  async #reader(o: Stored): Promise<ExchangeKey | null> {
-    const id = o.data.reader;
-    const besides = new Set(id === null ? [] : [id]);
-    return (
-      (await this.#keys.readKey(id)) ?? (await this.#keys.readKey(this.#keys.another(id, besides)))
-    );
   }
 
   /** Whether an order that has not ended is signed or looked up with this key. */
@@ -142,26 +142,27 @@ export class Orders {
   /** The orders as one call of a strategy has them: nothing of it counts before that call is stored. */
   call(strategy: string): OrderCall {
     let made: OrderData | null = null;
-    const followed = new Map<string, Callbacks>();
+    const followed = new Map<string, OnMessage>();
     return {
       create: async (wanted) => {
         if (made !== null) throw new Refused(ONE_AT_A_TIME);
         made = await this.#prepare(strategy, wanted);
         return made.id;
       },
-      get: (id) => {
+      on: (id, onMessage) => {
         const data = made?.id === id ? made : this.#store.get("order", id)?.data;
         if (data?.strategy !== strategy) throw new Refused(`这个策略没有订单 ${id}`);
-        return { kind: data.kind, content: data.shown };
+        followed.set(id, onMessage);
       },
-      on: (id, callbacks) => void followed.set(id, callbacks),
       made: () => made?.id ?? null,
       store: () => {
-        if (made !== null) this.#create(made);
+        if (made !== null) this.#store.create("order", made.id, made);
       },
-      follow: () => {
-        for (const [id, callbacks] of followed) this.#on(id, callbacks);
-      },
+      follow: () =>
+        [...followed].flatMap(([id, onMessage]) => {
+          const ended = this.#on(id, onMessage);
+          return ended === null ? [] : [ended];
+        }),
     };
   }
 
@@ -189,43 +190,27 @@ export class Orders {
       demo: this.#config.demo,
       expires_at: iso(plus(now, keep * 60)),
     };
+    const hash = await hashOf(shown);
     return {
       ...{ id, strategy, version, kind, order, why, shown, title, lines },
       reader: chosen.read,
       signature_seconds: signatureSeconds,
-      hash: hex(await hashOf(shown)),
+      hash: hex(hash),
       created_at: iso(now),
       ...{ note: "", fill: "", window_ends: null, since: null, reminded: false },
     };
   }
 
-  #create(made: OrderData): void {
-    this.#store.tx(() => {
-      const o = this.#store.create("order", made.id, made);
-      this.report(o);
-      this.#notices.say("order", {
-        ...{ tone: "sign", what: `${KIND[made.kind]}待签名`, of: this.#name(o) },
-        lines: made.lines,
-        quote: { from: "策略的说明，平台没有核对", text: made.why },
-        open: { label: "去签名", path: `/orders/${o.id}?sign=true` },
-      });
-    });
-  }
-
-  /** Goes on with an order from the state it is in. */
-  #on(id: string, callbacks: Callbacks): void {
-    const o = this.#store.get("order", id);
-    if (o === null) return;
-    if (!OPEN.includes(o.state)) return callbacks.ended(endOf(o));
-    const first = !this.#callbacks.has(id);
-    this.#callbacks.set(id, callbacks);
+  /** Goes on with an order from the state it is in; how it ended when it has. */
+  #on(id: string, onMessage: OnMessage): EndedOrder | null {
+    const o = this.#store.the("order", id);
+    if (!OPEN.includes(o.state)) return endOf(o);
+    const first = !this.#functions.has(id);
+    this.#functions.set(id, onMessage);
     this.#followed.ring();
     // Whatever sent it is gone with the engine before: it is looked up and never sent again.
     if (first && AT_EXCHANGE.includes(o.state)) this.#move(o, "RESTARTED");
-  }
-
-  #name(o: Stored): string {
-    return this.#store.the("strategy_run", o.data.strategy).data.manifest.name;
+    return null;
   }
 
   report(o: Stored): void {
@@ -235,58 +220,20 @@ export class Orders {
     this.#store.report("order", { id: o.id, state: o.state, ...said });
   }
 
-  /** Moves an order, reports it and runs what the move asks for that needs no waiting. */
+  /** Moves an order and runs what the move asks for that is the order's own. Who else hears of it is
+   * no matter of its own. */
   #move(
     o: Stored,
     event: string,
     guards: Record<string, boolean> = {},
     changes: Partial<OrderData> = {},
   ): string[] {
-    const store = this.#store;
-    const [before, effects] = store.tx(() => {
-      const was = store.the("order", o.id).state;
-      const found = store.move(o, event, guards, changes);
-      if (found === null) return [was, null];
-      this.report(o);
-      this.#say(o, event, was, found);
-      return [was, found];
-    });
-    if (effects === null) return [];
+    const before = this.#store.the("order", o.id).state;
+    const effects = this.#store.move(o, event, guards, changes) ?? [];
     if (before !== o.state) log.info(`order ${o.id}: ${before} -> ${o.state}`);
-    if (effects.includes("query_exchange") || effects.includes("query_later")) this.#watch(o.id);
-    this.changed();
+    if (!OPEN.includes(o.state)) this.#functions.delete(o.id);
+    if (effects.includes("query_exchange")) this.#watch(o.id);
     return effects;
-  }
-
-  #say(o: Stored, event: string, before: string, effects: string[]): void {
-    const { title } = o.data;
-    const kind = KIND[o.data.kind];
-    const tell = (tone: Message["tone"], what: string, lines: string[] = []): void => {
-      const path = `/orders/${o.id}`;
-      this.#notices.say("order", {
-        ...{ tone, what, of: this.#name(o), lines: [title, ...lines], quote: null },
-        open:
-          tone === "sign"
-            ? { label: "去签名", path: `${path}?sign=true` }
-            : { label: "看订单", path },
-      });
-    };
-    if (effects.includes("ask_for_signature"))
-      tell("sign", `${kind}要再签一次`, ["上一次没有成交"]);
-    if (event === "EXPIRED" && before !== o.state)
-      tell("bad", `${kind}单过期作废`, ["一直没有签名"]);
-    if (event === "NO_ANSWER" && before !== o.state)
-      tell("bad", `${kind}单还没有结果`, ["交易所没有回复。引擎在查询，不会重发"]);
-    if (effects.includes("notify")) {
-      const filled = o.state === "filled";
-      if (filled) tell("good", `${kind}已成交`, [o.data.fill]);
-      else tell("note", `${kind}没有成交`, [o.data.note]);
-    }
-    if (effects.includes("tell_owner_late"))
-      tell("bad", `${kind}单一直没有结果`, ["请去交易所看一下。引擎不会重发"]);
-    // Followed by nobody now, it says so to whoever follows it next.
-    if (effects.includes("tell_strategy")) this.#callbacks.get(o.id)?.ended(endOf(o));
-    if (!OPEN.includes(o.state)) this.#callbacks.delete(o.id);
   }
 
   // The owner signs.
@@ -294,62 +241,127 @@ export class Orders {
   /** Records and sends what the phone signed. Returns why not, or an empty text. */
   async sign(request: SignOrder, sealed: Sealed | null): Promise<string> {
     const store = this.#store;
-    let o = store.get("order", request.target);
+    const o = store.get("order", request.target);
     if (o === null) return "引擎没有这张订单";
     // Taken before a restart cut the answer off.
     if (o.data.signed_by === request.id) return "";
     if (!UNSIGNED.includes(o.state)) return `这张单现在是“${label("order", o.state)}”，不能签名`;
     if (request.hash !== o.data.hash) return "签名的内容和引擎的建议单不一样，没有发送";
-    const callbacks = await this.#follower(o.id);
-    if (!callbacks) return "策略还没有接上这张单，没有发送，请过一会儿再签";
-    let signed: SignedOrderRequest;
+    const onMessage = await this.#follower(o.id);
+    if (!onMessage) return "策略还没有接上这张单，没有发送，请过一会儿再签";
+    let signed: unknown;
     try {
       const bound = Uint8Array.fromHex(o.data.hash) as Bytes;
-      signed = (await this.#seal.open(sealed!, bound)) as SignedOrderRequest;
+      signed = await this.#seal.open(sealed!, bound);
     } catch {
       return "签名的内容打不开，没有发送";
     }
-    let signer: string;
+    // Answered as soon as it is stored: what the exchange says may take longer.
+    const { promise, resolve } = Promise.withResolvers<string>();
+    const deliver = () => this.#signed(o, onMessage, request, signed, () => resolve(""));
+    void this.#tasks.run(`signed ${o.id}`, async () => resolve(await deliver()));
+    return unless(this.#tasks.signal, promise);
+  }
+
+  /** Has an order take in that it was signed. Why nothing was sent, or an empty text. */
+  async #signed(
+    o: Stored,
+    onMessage: OnMessage,
+    request: SignOrder,
+    signed: unknown,
+    stored: () => void,
+  ): Promise<string> {
+    const at = request.signed_at;
+    let sent = false;
+    let said = false;
+    const says = (work: () => void) => (): void => {
+      // Before it was sent there is nothing to say of it.
+      if (!sent) throw new Error("nothing was sent yet");
+      said = true;
+      work();
+    };
+    const send: OrderHandle["send"] = async (key, go) => {
+      if (sent) throw new Error("a signature is sent once");
+      this.#record(o, key, request);
+      sent = true;
+      stored();
+      try {
+        return await go();
+      } finally {
+        this.#move(o, "SEND_DONE");
+      }
+    };
+    const refused = (expired: boolean, note: string): void =>
+      void this.#move(o, "REFUSED", { signature_expired: expired }, { note: cut(note, 200) });
+    let accepted = false;
+    const handle: OrderHandle = {
+      ...this.#handle(o),
+      send,
+      accepted: says(() => {
+        accepted = true;
+        this.#keys.answered(o.data.shown.key);
+      }),
+      again: (note = "") => says(() => refused(true, note))(),
+      end: (outcome) =>
+        says(() => {
+          if (outcome.result === "filled") this.#move(o, "FILL_FOUND", {}, { fill: outcome.fill });
+          else refused(false, outcome.note);
+        })(),
+    };
     try {
-      signer = await callbacks.check(signed, request.signed_at, await this.#reader(o));
+      await onMessage({ type: "signed", signed, at }, handle, o.data.reader);
     } catch (e) {
-      if (e instanceof Refused) return e.message;
-      log.error(`order ${o.id}`, e);
-      return "现在核对不了这张单，没有发送";
+      if (!sent) {
+        if (e instanceof Refused) return e.message;
+        log.error(`order ${o.id}`, e);
+        return "现在核对不了这张单，没有发送";
+      }
+      // Whatever failed here, the request may have arrived.
+      log.warn(`order ${o.id}: no answer to sending that can be read: ${messageOf(e)}`);
     }
-    if (!this.#keys.signs(o.data.shown.key, signer))
-      return "签名用的不是这个策略的交易密钥，没有发送";
-    // Checking it took a while; it is judged as it is now, and nothing below waits.
-    o = store.the("order", o.id);
+    if (!sent) return "这张单没有发送，请再签一次";
+    if (!said) this.#move(o, "NO_ANSWER");
+    if (accepted) {
+      await this.#look(o);
+      if (o.state === "sent") this.#watch(o.id);
+    }
+    return "";
+  }
+
+  #handle({ id, data }: Stored): Pick<OrderHandle, "id" | "kind" | "request"> {
+    return { id, kind: data.kind, request: data.shown.request };
+  }
+
+  /** Stores that a signed order is about to be sent. Raises Refused when it may not be: it is judged
+   * as it is now, for checking it took a while, and nothing in here waits. */
+  #record(o: Stored, key: string, request: SignOrder): void {
+    if (!this.#keys.signs(o.data.shown.key, key))
+      throw new Refused("签名用的不是这个策略的交易密钥，没有发送");
     const signedAt = new Date(request.signed_at);
     const why = this.#refusal(o, signedAt);
     if (why) {
       this.#move(o, "SIGNED", { acceptable: false }, { note: why });
-      return why;
+      throw new Refused(why);
     }
-    const effects = this.#move(
-      o,
-      "SIGNED",
-      { acceptable: true },
-      {
-        ...{ note: "", signed_by: request.id, since: iso(store.now()) },
-        window_ends: iso(plus(signedAt, o.data.signature_seconds)),
-      },
-    );
-    if (!effects.includes("send_request")) return "这张单已经不能签名";
-    const recorded = o;
-    void this.#tasks.run(`send ${o.id}`, () => this.#send(recorded, signed, callbacks));
-    return "";
+    const window = {
+      since: iso(this.#store.now()),
+      window_ends: iso(plus(signedAt, o.data.signature_seconds)),
+    };
+    const changes = { note: "", signed_by: request.id, ...window };
+    const effects = this.#move(o, "SIGNED", { acceptable: true }, changes);
+    if (!effects.includes("send_request")) throw new Refused("这张单已经不能签名");
   }
 
   /** Just after a restart the strategy takes a moment to follow its order again. */
-  async #follower(id: string): Promise<Callbacks | undefined> {
+  async #follower(id: string): Promise<OnMessage | undefined> {
     const late = sleep(this.#config.pace.command, this.#tasks.signal).then(() => true);
     late.catch(() => {});
     for (;;) {
       const rung = this.#followed.next.then(() => false);
-      const found = this.#callbacks.get(id);
-      if (found || (await Promise.race([rung, late]))) return found;
+      const found = this.#functions.get(id);
+      if (found) return found;
+      const tooLate = await Promise.race([rung, late]);
+      if (tooLate) return undefined;
     }
   }
 
@@ -367,86 +379,61 @@ export class Orders {
     return "";
   }
 
-  async #send(o: Stored, signed: SignedOrderRequest, callbacks: Callbacks): Promise<void> {
-    let result: SubmitResult = { kind: "unknown", reason: "" };
-    try {
-      result = await callbacks.send(signed);
-    } catch (e) {
-      // Whatever failed here, the request may have arrived.
-      const what = e instanceof NoAnswer ? messageOf(e) : nameOf(e);
-      log.warn(`order ${o.id}: no answer to sending that can be read: ${what}`);
-    }
-    this.#move(o, "SEND_DONE");
-    switch (result.kind) {
-      case "refused":
-      case "expired":
-        this.#move(
-          o,
-          "REFUSED",
-          { signature_expired: result.kind === "expired" },
-          { note: cut(result.reason, 200) },
-        );
-        return;
-      case "accepted":
-        this.#keys.answered(o.data.shown.key);
-        await this.#look(o);
-        if (o.state === "sent") this.#watch(o.id);
-        return;
-      case "unknown":
-        this.#move(o, "NO_ANSWER");
-        return;
-      default:
-        result satisfies never;
-    }
-  }
-
   // Looking an order up, never sending it again.
 
-  /** Asks once what became of the order. */
+  /** Has it asked once what became of the order. */
   async #look(o: Stored): Promise<void> {
-    const callbacks = this.#callbacks.get(o.id);
-    if (!callbacks) return;
+    const onMessage = this.#functions.get(o.id);
+    if (!onMessage) return;
     // Read before asking: "not there" counts only when asked after the window had closed.
-    const ends = Date.parse(o.data.window_ends!) + MARGIN * 1000;
-    const closed = this.#store.now().getTime() > ends;
-    let status: Found = { kind: "unknown" };
+    const closed = this.#store.now().getTime() > this.#closes(o);
+    let moved = false;
+    const move = (...given: [event: string, Record<string, boolean>, Partial<OrderData>]): void => {
+      moved = true;
+      this.#move(o, ...given);
+    };
+    const handle: OrderHandle = {
+      ...this.#handle(o),
+      send: () => Promise.reject(new Error("only what was just signed is sent")),
+      accepted: () => {},
+      again: () => {
+        if (this.#store.the("order", o.id).state !== "checking") return;
+        move("NOT_FOUND", { request_window_closed: closed }, {});
+      },
+      end: (outcome) =>
+        outcome.result === "filled"
+          ? move("FILL_FOUND", {}, { fill: outcome.fill, note: "" })
+          : move("CANCEL_FOUND", {}, { note: outcome.note }),
+    };
     try {
-      status = await callbacks.lookup(await this.#reader(o));
+      await onMessage({ type: "look" }, handle, o.data.reader);
     } catch (e) {
       log.warn(`order ${o.id}: looking it up failed: ${nameOf(e)}`);
     }
+    if (moved) return;
     // It may have moved while the exchange was asked, as at an emergency stop.
     o.state = this.#store.the("order", o.id).state;
-    switch (status.kind) {
-      case "filled":
-        this.#move(o, "FILL_FOUND", {}, { fill: status.fill, note: "" });
-        return;
-      case "canceled":
-        this.#move(o, "CANCEL_FOUND", {}, { note: "这个价格没有人成交" });
-        return;
-      case "notFound":
-        if (o.state === "checking") this.#move(o, "NOT_FOUND", { request_window_closed: closed });
-        else if (closed) this.#move(o, "NO_ANSWER");
-        return;
-      case "live":
-      case "unknown":
-        if (o.state === "checking") this.#move(o, "QUERY_FAILED");
-        else if (closed) this.#move(o, "NO_ANSWER");
-        return;
-      default:
-        status satisfies never;
-    }
+    if (o.state === "checking") this.#move(o, "QUERY_FAILED");
+    else if (closed) this.#move(o, "NO_ANSWER");
   }
 
-  /** Keeps asking until the order has ended; one watcher per order. */
+  /** When the last signature can surely no longer be accepted. */
+  #closes(o: Stored): number {
+    return Date.parse(o.data.window_ends!) + MARGIN * 1000;
+  }
+
+  /** Looks until the order has ended, ever more seldom, but at once when its signature can no longer
+   * be accepted; one watcher per order. */
   #watch(id: string): void {
     const name = `watch ${id}`;
     if (this.#tasks.has(name)) return;
     void this.#tasks.run(name, async () => {
-      for (;;) {
-        await sleep(this.#config.pace.poll, this.#tasks.signal);
-        const o = this.#store.get("order", id);
-        if (o === null || (o.state !== "sent" && o.state !== "checking")) return;
+      for (let wait = this.#config.pace.poll; ; wait = Math.min(LONGEST_LOOK, wait * 2)) {
+        const signed = this.#store.the("order", id);
+        const left = (this.#closes(signed) - this.#store.now().getTime()) / 1000;
+        await sleep(left > 0 ? Math.min(wait, left + 0.1) : wait, this.#tasks.signal);
+        const o = this.#store.the("order", id);
+        if (o.state !== "sent" && o.state !== "checking") return;
         try {
           await this.#look(o);
         } catch (e) {

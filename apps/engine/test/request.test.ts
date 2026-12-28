@@ -20,10 +20,10 @@ const request = (change: object = {}, more: Partial<OrderRequest> = {}): OrderRe
 });
 
 it("reads an order out of the request that is signed", () => {
-  expect(titleOfOrder({ capability: "okx", request: request() })).toBe(
+  expect(titleOfOrder({ service: "okx", request: request() })).toBe(
     "卖出 BTC 看涨期权，行权价 100,000，2027 年 9 月 24 日到期，50 张",
   );
-  const five = titleOfOrder({ capability: "okx", request: request({ sz: "5" }) });
+  const five = titleOfOrder({ service: "okx", request: request({ sz: "5" }) });
   expect(five).toContain("，5 张");
 });
 
@@ -47,11 +47,11 @@ for (const [what, changed] of [
 ] as [string, OrderRequest][])
   it(`does not understand, so does not sign: ${what}`, () => {
     expect(okx.summarizeOrder(changed)).toBeNull();
-    expect(titleOfOrder({ capability: "okx", request: changed })).toBe("看不懂的订单");
+    expect(titleOfOrder({ service: "okx", request: changed })).toBe("看不懂的订单");
   });
 
 it("an exchange it does not know is not understood either", () => {
-  expect(titleOfOrder({ capability: "constructor", request: request() })).toBe("看不懂的订单");
+  expect(titleOfOrder({ service: "constructor", request: request() })).toBe("看不懂的订单");
 });
 
 const key = { key: "k", secret: "s", passphrase: "p" };

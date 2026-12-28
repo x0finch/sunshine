@@ -10,18 +10,18 @@ import {
   trades,
   writtenIn,
 } from "@sunshine/shared/package";
-import { methodsOf } from "@sunshine/shared/capabilities";
+import { granted } from "@sunshine/shared/services";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";
-import { use, type Capabilities, type Tools } from "./capabilities.ts";
+import type { Services } from "./services.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import type { Notices } from "./notify.ts";
-import { NO_KEY, type Orders } from "./orders.ts";
+import type { Orders } from "./orders.ts";
 import type { Store } from "./store.ts";
-import type { Action, Thing, Todo } from "./things.ts";
+import type { Action, EndedOrder, Thing, Todo } from "./things.ts";
 import {
   Bell,
   Failed,
@@ -41,8 +41,6 @@ import {
 import type { Versions } from "./versions.ts";
 
 const log = logger("engine.runs");
-/** After this many falls in a row the owner hears of it once more. */
-const KEEPS_FALLING = 3;
 const MOST_BYTES = 200_000;
 /** Of what a strategy does in one call. */
 const MOST_DID = 500;
@@ -76,7 +74,7 @@ const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 
-type Withdrawn = { id?: string; kind?: "open"; why: string };
+type Withdrawn = { id: string; why: string };
 /** What stands on the overview is one word or figure; anything else is not for it. */
 const shownOf = (v: unknown): string | number | boolean | null =>
   typeof v === "string"
@@ -92,7 +90,7 @@ export class Runs {
   readonly #orders: Orders;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #capabilities: Capabilities;
+  readonly #services: Services;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
   readonly #tasks = new Tasks("engine.runs");
@@ -107,7 +105,7 @@ export class Runs {
     orders: Orders,
     notices: Notices,
     keys: Keys,
-    capabilities: Capabilities,
+    services: Services,
   ) {
     this.#store = store;
     this.#config = config;
@@ -115,7 +113,7 @@ export class Runs {
     this.#orders = orders;
     this.#notices = notices;
     this.#keys = keys;
-    this.#capabilities = capabilities;
+    this.#services = services;
   }
 
   #get(id: string): Run | null {
@@ -147,34 +145,11 @@ export class Runs {
     });
   }
 
-  keyChanged(key: string): string[] {
-    const on = this.#store
-      .all("strategy_run")
-      .filter((r) => r.data.keys.trade === key || r.data.keys.read === key);
-    for (const run of on) this.report(run);
-    return on.filter((r) => r.state !== "off").map((r) => r.data.manifest.name);
-  }
-
   #move(id: string, event: string, facts: Record<string, boolean> = {}): string[] {
-    const run = this.#the(id);
-    const effects = this.#store.tx(() => {
-      const found = this.#store.move(run, event, facts) ?? [];
-      this.report(run);
-      return found;
-    });
-    if (effects.includes("notify")) {
-      // Said when it first falls and once more when it keeps falling, not every time.
-      const { manifest, failures } = run.data;
-      const of = manifest.name;
-      if (failures === 0)
-        this.#trouble(id, { what: "挂了", of, lines: ["引擎正在重启它"] }, `down:${id}`);
-      else if (failures === KEEPS_FALLING)
-        this.#trouble(id, { what: "重启后还是会挂", of, lines: ["引擎会继续重试"] });
-    }
-    return effects;
+    return this.#store.move(this.#the(id), event, facts) ?? [];
   }
 
-  #trouble(id: string, said: Pick<Message, "what" | "of" | "lines">, about?: string): void {
+  trouble(id: string, said: Pick<Message, "what" | "of" | "lines">, about?: string): void {
     const open = { label: "看日志", path: `/strategies/${id}?tab=logs` };
     this.#notices.say("strategy", { ...said, tone: "bad", quote: null, open }, about);
   }
@@ -185,45 +160,22 @@ export class Runs {
   switched(id: string): void {
     this.#came.ring();
     this.#act(id, this.#move(id, "VERSION_CURRENT"));
-    const { manifest, version } = this.#the(id).data;
-    this.#notices.say("strategy", {
-      ...{ tone: "note", what: `已切换到第 ${version.split("@")[1]} 版`, of: manifest.name },
-      ...{ lines: [], quote: null },
-      open: { label: "看策略", path: `/strategies/${id}` },
-    });
-  }
-
-  /** Another version is current of which only the page differs: nothing that runs is touched. */
-  redrawn(id: string): void {
-    const run = this.#the(id);
-    this.report(run);
-    this.#notices.say("strategy", {
-      ...{ tone: "note", what: `已换上第 ${run.data.version.split("@")[1]} 版的展示` },
-      ...{ of: run.data.manifest.name, lines: ["它没有重启"], quote: null },
-      open: { label: "看策略", path: `/strategies/${id}` },
-    });
   }
 
   restarted(): void {
-    for (const run of this.#store.all("strategy_run"))
-      if (!writtenIn(run.data.manifest).readable) this.#unreadable(run);
+    for (const run of this.#store.all("strategy_run")) {
+      if (!writtenIn(run.data.manifest).readable) {
+        this.#unreadable(run);
+        continue;
+      }
+      // What stands in its way may be another thing for the engine that starts now.
+      this.report(run);
       // Still a draft: the version became current just before the engine went down.
-      else
-        this.#act(
-          run.id,
-          this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
-        );
-  }
-
-  #tools(id: string): Omit<Tools, "order"> {
-    return {
-      openKey: async () => {
-        const key = await this.#keys.readKey(this.#the(id).data.keys.read);
-        if (key === null) throw new Refused(NO_KEY);
-        return key;
-      },
-      tell: (action) => this.#tell(id, action),
-    };
+      this.#act(
+        run.id,
+        this.#move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"),
+      );
+    }
   }
 
   /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it
@@ -242,7 +194,7 @@ export class Runs {
       this.#orders.withdraw({ strategy: id }, "策略下线了");
       const what = "下线了，引擎不再支持它的写法";
       const lines = ["它的持仓现在没有策略盯着", "要继续，请换上新写法的版本"];
-      this.#trouble(id, { what, of: manifest.name, lines });
+      this.trouble(id, { what, of: manifest.name, lines });
     }
     // No process of it was started since the engine is up, so there is none to wind down.
     this.#move(id, "RESTARTED");
@@ -448,18 +400,16 @@ export class Runs {
     const store = this.#store;
     const run = this.#the(id);
     const effects = store.move(store.the("strategy_health", id), "FAILED") ?? [];
-    if (effects.length) {
-      this.report(run);
-      // Often it is the exchange that takes the key no more, which is said as what it is.
-      if (!this.#tasks.has("recheck")) void this.#tasks.run("recheck", () => this.#keys.recheck());
-    }
+    // Often it is the exchange that takes the key no more, which is said as what it is.
+    if (effects.length && !this.#tasks.has("recheck"))
+      void this.#tasks.run("recheck", () => this.#keys.recheck());
     const now = store.now();
     const told = run.data.told_faulty_at;
     if (!effects.includes("notify") || (told && now.getTime() - Date.parse(told) < HOUR)) return;
     run.data.told_faulty_at = iso(now);
     store.save(run);
     const of = run.data.manifest.name;
-    this.#trouble(id, { what: "代码出错了", of, lines: ["日志里有详情"] }, `error:${id}`);
+    this.trouble(id, { what: "代码出错了", of, lines: ["日志里有详情"] }, `error:${id}`);
   }
 
   #well(id: string): void {
@@ -479,7 +429,7 @@ export class Runs {
     const now = iso(this.#store.now());
     return {
       ...{ now, opens, state: { ...d.memory, ...d.params } },
-      methods: methodsOf(m.permissions).map((x) => x.path),
+      tools: granted(m.permissions).map((g) => g.path),
       trades: trades(m) ? keyedBy(m) : null,
     };
   }
@@ -566,14 +516,15 @@ export class Runs {
     const { manifest } = run.data;
     // The owner may change one while it works: it is held to what it was given.
     const given = { ...run.data.params };
-    const order = this.#orders.call(id);
-    const tools = { ...this.#tools(id), order };
+    const orders = this.#orders.call(id);
 
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
       try {
         if (what === "use") {
           this.#counted(id);
-          return await use(this.#capabilities, manifest.permissions, given[0], given[1], tools);
+          const { read: reader } = this.#the(id).data.keys;
+          const caller = { reader, orders };
+          return await this.#services.use(manifest.permissions, given[0], given[1], caller);
         }
         if (what === "history") {
           const [field, since] = given;
@@ -597,8 +548,8 @@ export class Runs {
       }),
     );
     try {
-      this.store(id, said, order, first, given);
-      order.follow();
+      this.store(id, said, orders, first, given);
+      for (const ended of orders.follow()) this.heard(id, ended);
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       this.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
@@ -634,6 +585,7 @@ export class Runs {
     const m = d.manifest;
     const memory = this.#mine(m, said.memory, given);
     const withdrawn: Withdrawn[] = [];
+    const pauses: string[] = [];
     store.tx(() => {
       d.memory = memory;
       d.worked_at = iso(store.now());
@@ -642,7 +594,7 @@ export class Runs {
         this.#ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
       }
       order.store();
-      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, withdrawn);
+      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, withdrawn, pauses);
       this.#keep(run, m);
       store.save(run);
       const health = store.get("strategy_health", id);
@@ -657,6 +609,9 @@ export class Runs {
         }
       }
       this.report(run);
+      // Only now that its own is stored: taking back what it proposed is one more thing for it to hear.
+      const [reason] = pauses;
+      if (reason !== undefined) this.#pause(id, "strategy", reason);
     });
     // Only now: how each ended is one more thing for the strategy to do.
     for (const { why, ...which } of withdrawn)
@@ -698,7 +653,7 @@ export class Runs {
   }
 
   /** One thing a strategy did. */
-  #do(run: Run, did: unknown[], withdrawn: Withdrawn[]): void {
+  #do(run: Run, did: unknown[], withdrawn: Withdrawn[], pauses: string[]): void {
     const d = run.data;
     const [what, a, b] = did;
     if (what === "notify" && typeof a === "string") {
@@ -711,23 +666,16 @@ export class Runs {
         open: { label: "看策略", path: `/strategies/${run.id}` },
       });
     } else if (what === "log" && typeof a === "string") this.write(run.id, "info", a);
-    else if (what === "pause" && typeof a === "string") this.#pauses(run, a, withdrawn);
+    else if (what === "pause" && typeof a === "string") pauses.push(a);
     else if (what === "withdraw" && typeof a === "string")
       withdrawn.push({ id: a, why: "策略收回了它" });
     else throw new Refused(`nothing the platform knows: ${JSON.stringify(did).slice(0, 100)}`);
   }
 
-  /** It may stop itself from opening; only the owner lets it go on. */
-  #pauses(run: Run, reason: string, withdrawn: Withdrawn[]): void {
-    const store = this.#store;
-    if (store.move(store.the("opens_switch", run.id), "PAUSE") === null) return;
-    this.#notices.say("strategy", {
-      ...{ tone: "bad", what: "自己暂停了开仓", of: run.data.manifest.name },
-      lines: ["要继续，请在它的页面恢复开仓"],
-      quote: { from: "策略说的，平台没有核对", text: reason.slice(0, 500) },
-      open: { label: "看策略", path: `/strategies/${run.id}` },
-    });
-    withdrawn.push({ kind: "open", why: "策略暂停了开仓" });
+  /** A strategy may stop itself from opening; only the owner lets it go on. False when it was so. */
+  #pause(id: string, by: "owner" | "strategy", reason = ""): boolean {
+    const now = this.#store.the("opens_switch", id);
+    return this.#store.move(now, "PAUSE", {}, { by, reason: reason.slice(0, 500) }) !== null;
   }
 
   write(id: string, level: "info" | "warning" | "error", text: string): void {
@@ -738,9 +686,10 @@ export class Runs {
 
   // What comes from outside.
 
-  /** What a capability has for a strategy. How an order ended it may say twice, once as it ended and
-   * once more when the strategy starts anew and asks. */
-  #tell(id: string, action: Action): void {
+  /** How an order of its own ended. It may be said twice, once as it ended and once more when the
+   * strategy starts anew and asks. */
+  heard(id: string, order: EndedOrder): void {
+    const action = { type: ENDED, order };
     const run = this.#get(id);
     if (run === null || !this.#versions.readable(run.data.version)) return;
     const same = JSON.stringify(action);
@@ -785,15 +734,11 @@ export class Runs {
     const run = this.#get(id);
     if (run === null) return "引擎没有这个策略";
     if (name === "pause_open" || name === "resume_open") {
-      const moved = store.tx(() => {
-        const event = name === "pause_open" ? "PAUSE" : "RESUME";
-        const found = store.move(store.the("opens_switch", id), event);
-        this.report(run);
-        return found;
-      });
-      if (name === "pause_open")
-        this.#orders.withdraw({ strategy: id, kind: "open" }, "你暂停了开仓");
-      return moved === null ? "已经是这样了" : "";
+      const moved =
+        name === "pause_open"
+          ? this.#pause(id, "owner")
+          : store.move(store.the("opens_switch", id), "RESUME") !== null;
+      return moved ? "" : "已经是这样了";
     }
     if (name === "take_off") return this.#takeOff(id);
     if (name === "start") return this.#start(id);
@@ -837,13 +782,16 @@ export class Runs {
     return "";
   }
 
-  /** The names of the strategies that run on this key. */
-  withKey(id: string): string[] {
+  /** The strategies on this key, whether they run or not. */
+  onKey(id: string): Run[] {
     return this.#store
       .all("strategy_run")
-      .filter((r) => r.state !== "off")
-      .filter((r) => r.data.keys.trade === id || r.data.keys.read === id)
-      .map((r) => r.data.manifest.name);
+      .filter((r) => r.data.keys.trade === id || r.data.keys.read === id);
+  }
+  /** The names of those that run on it. */
+  withKey(id: string): string[] {
+    const running = this.onKey(id).filter((r) => r.state !== "off");
+    return running.map((r) => r.data.manifest.name);
   }
 
   /** What an agent said to the strategy. Returns why it is not heard, or an empty text. */

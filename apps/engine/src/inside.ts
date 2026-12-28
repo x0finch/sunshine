@@ -11,13 +11,9 @@ function contextOf(given: Json, did: unknown[][]): Json {
   const does = (what: string, ...args: unknown[]): void =>
     void did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
   const permitted: Json = {};
-  for (const path of given.methods as string[][]) {
-    let at = permitted;
-    for (const name of path.slice(0, -1)) {
-      if (!Object.hasOwn(at, name)) at[name] = {};
-      at = at[name];
-    }
-    at[path.at(-1)!] = (...args: unknown[]): unknown => ask("use", path, args);
+  for (const [service, name] of given.tools as [string, string][]) {
+    if (!Object.hasOwn(permitted, service)) permitted[service] = {};
+    permitted[service][name] = (input: unknown): unknown => ask("use", [service, name], input);
   }
   if (given.trades !== null) {
     const at = permitted[given.trades];

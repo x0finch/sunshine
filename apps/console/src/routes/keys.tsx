@@ -69,7 +69,7 @@ function Keys() {
         {plus}
       </Loading>
     );
-  const accounts = Map.groupBy(data.keys, (k) => `account:${k.capability}:${k.account}`);
+  const accounts = Map.groupBy(data.keys, (k) => `account:${k.service}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
     if (!name.trim()) return void toast.error("先写名字");
@@ -92,7 +92,7 @@ function Keys() {
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${exchangeName(first!.capability)} ${accountOf(first!)}`;
+        const title = `${exchangeName(first!.service)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label
@@ -214,7 +214,7 @@ function Keys() {
                   ? [
                       [
                         "提醒",
-                        `太久没用，${exchangeName(shown.capability)} 快要停用它，点“用一次”就能继续用`,
+                        `太久没用，${exchangeName(shown.service)} 快要停用它，点“用一次”就能继续用`,
                       ] as [string, string],
                     ]
                   : []),

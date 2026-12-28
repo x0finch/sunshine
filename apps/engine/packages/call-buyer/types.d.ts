@@ -1,5 +1,5 @@
 // Of call-buyer (code), written from its manifest.json. Do not submit this file.
-import type { EndedOrder, OkxReads, OkxTrades } from "sunshine";
+import type { EndedOrder, OkxTools, Trading } from "sunshine";
 
 declare module "sunshine" {
   interface Owned {
@@ -9,7 +9,7 @@ declare module "sunshine" {
     take_profit: 30 | 50 | 100;
   }
   interface Granted {
-    okx: OkxReads & OkxTrades;
+    okx: Pick<OkxTools, "readMarket" | "proposeOrder" | "followOrder"> & Trading;
   }
   interface Actions {
     start: {};
