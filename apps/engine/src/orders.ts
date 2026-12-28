@@ -5,6 +5,7 @@
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
 // request is sent once; no answer is never taken for a no. How much to risk is between the strategy and
 // the owner: the platform works out no figure for it.
+import type { Outcome, OrderWanted } from "@sunshine/services/run";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
@@ -13,7 +14,7 @@ import type { Config } from "./config.ts";
 import { NO_KEY, type Keys } from "./keys.ts";
 import type { Seal } from "./seal.ts";
 import type { Store } from "./store.ts";
-import type { EndedOrder, Order, OrderData, Thing } from "./things.ts";
+import type { EndedOrder, OrderData, Thing } from "./things.ts";
 import {
   Bell,
   cut,
@@ -43,21 +44,11 @@ const LONGEST_LOOK = 30;
 type Stored = Thing<"order">;
 type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 
-/** What the owner signs, less what the engine adds to it. Nothing here looks into it. */
-type Content = Pick<ShownOrder, "service" | "request" | "position" | "estimate">;
-export interface Wanted {
-  kind: "open" | "close";
-  order: Order;
-  why: string;
-  minutes: number;
-  /** Which of the strategy's keys the owner is to sign it with, by its service's name for it. */
+/** What a service asked for, with whose it is and which of the strategy's keys the owner is to sign it
+ * with, by the service's own name for it. Nothing here looks into it. */
+export interface Wanted extends Omit<OrderWanted, "content"> {
   secret: string;
-  content: Content;
-  /** What it is, in one line, and in full. */
-  title: string;
-  lines: string[];
-  /** How long a signature on it is valid. */
-  signatureSeconds: number;
+  content: OrderWanted["content"] & Pick<ShownOrder, "service">;
 }
 /** What an order hears on its way. */
 export type OrderMessage =
@@ -65,7 +56,6 @@ export type OrderMessage =
   | { type: "signed"; signed: unknown; at: string }
   /** It was sent, or may have been: time to ask what became of it. */
   | { type: "look" };
-export type Outcome = { result: "filled"; fill: string } | { result: "unfilled"; note: string };
 /** An order as its function has it while it takes in one message. It says what is so; whether that
  * moves the order, its state decides. */
 export interface OrderStep {

@@ -39,7 +39,7 @@ export interface SecretSpec {
   fields: readonly { name: string; label: string; wrong: string }[];
 }
 
-/** An exchange as request.ts lists it. */
+/** An exchange as its sign.ts has it. */
 export interface Signer {
   name: string;
   secrets: Record<string, SecretSpec>;
@@ -97,7 +97,7 @@ export type KeyInfo =
   | { kind: "refused"; reason: string }
   | { kind: "unknown"; reason: string };
 
-/** The rest of an exchange, as trading.ts lists it. build… writes what is to be sent, parse… reads what
+/** The rest of an exchange, as its format.ts has it. build… writes what is to be sent, parse… reads what
  * came back. */
 export interface Trader {
   /** Days without use after which it stops a trade key that is bound to no IP. */

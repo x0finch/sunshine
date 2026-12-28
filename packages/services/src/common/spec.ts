@@ -1,6 +1,6 @@
 // What a service is, whichever it is, and what most of them ask for alike.
 import { z } from "zod";
-import type { SecretSpec } from "@sunshine/exchanges/request";
+import type { SecretSpec } from "./signer.ts";
 
 /** What a tool is, for whoever approves, calls or runs it: the types of all three come from it. */
 export interface ToolSpec<Secret extends string = string> {

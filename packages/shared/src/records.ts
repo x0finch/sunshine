@@ -1,5 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "@sunshine/exchanges/request";
+import type { OrderRequest } from "@sunshine/services/sign";
 import type { Manifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 

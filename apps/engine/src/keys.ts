@@ -3,6 +3,7 @@
 // signed question. Which keys a service takes and who signs with each, the service says; what a key may
 // and may not be able to do is judged here, the same for all. Nobody else is ever handed a key.
 import { createHash } from "node:crypto";
+import { serviceOf, type Net, type Owned, type Signs } from "@sunshine/services/run";
 import {
   exchangeName,
   secretOf,
@@ -11,7 +12,7 @@ import {
   type Query,
   type SecretSpec,
   type SignedQuery,
-} from "@sunshine/exchanges/request";
+} from "@sunshine/services/sign";
 import { keyedBy, keysOf, type Manifest } from "@sunshine/shared/package";
 import {
   keyBinding,
@@ -21,8 +22,6 @@ import {
 } from "@sunshine/shared/requests";
 import type { Door } from "./door.ts";
 import type { Seal } from "./seal.ts";
-import { serviceOf } from "./services.ts";
-import type { Net, Owned, Signs } from "./services/service.ts";
 import type { Store } from "./store.ts";
 import type { KeyData, Thing } from "./things.ts";
 import { iso, KeyRefused, logger, messageOf, nameOf, NoAnswer, Refused } from "./util.ts";

@@ -1,4 +1,4 @@
-import type { Query } from "./types.ts";
+import type { Query } from "./signer.ts";
 
 /** Where a query goes, by the exchange's own list of hosts. */
 export function urlOf(hosts: Record<string, string>, { path, query }: Query): string {

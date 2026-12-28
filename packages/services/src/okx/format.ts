@@ -1,12 +1,13 @@
-// OKX: options, perpetual swaps, futures and spot, each order filled at once or canceled.
+// How OKX writes an order and how its answers read, for the engine alone. Nothing here sends anything,
+// remembers anything or decides what happens next. It trades options, perpetual swaps, futures and spot, each order filled at once or canceled.
 //
 // An order is {instrument, side, size, price}: contracts, or for spot the coin; the price is of one
 // coin. It may say margin ("cross" unless "isolated") and fill ("partial" unless "all"). Nothing is
 // rounded: what does not fit is refused.
-import { Decimal, plain } from "../number.ts";
-import { Refused } from "../refused.ts";
-import type { Intent, OrderRequest, PreTradeData, Trader } from "../types.ts";
-import { KEY_WRONG, ORDER_PATH, ORDER_URL, readInstrument } from "./request.ts";
+import { Decimal, plain } from "../common/number.ts";
+import { Refused } from "../common/errors.ts";
+import type { Intent, OrderRequest, PreTradeData, Signer, Trader } from "../common/signer.ts";
+import { KEY_WRONG, okx as signer, ORDER_PATH, ORDER_URL, readInstrument } from "./sign.ts";
 
 type Row = Record<string, any>;
 interface Answer {
@@ -145,7 +146,7 @@ function settings(
   return { tdMode, ...(reduces && { reduceOnly: true }) };
 }
 
-export const okx: Trader = {
+const trader: Trader = {
   idleDays: 14,
 
   buildPreTradeQueries(intent) {
@@ -293,3 +294,5 @@ export const okx: Trader = {
     };
   },
 };
+
+export const format: Signer & Trader = { ...signer, ...trader };

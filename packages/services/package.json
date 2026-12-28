@@ -1,17 +1,19 @@
 {
-  "name": "@sunshine/exchanges",
+  "name": "@sunshine/services",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "exports": {
-    "./request": "./src/request.ts",
-    "./trading": "./src/trading.ts"
+    "./sign": "./src/sign.ts",
+    "./tools": "./src/tools.ts",
+    "./run": "./src/run.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "decimal.js": "^10.6.0"
+    "decimal.js": "^10.6.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

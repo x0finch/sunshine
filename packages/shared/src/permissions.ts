@@ -1,5 +1,5 @@
 // What a package may do, in the owner's words, and what an agent's editor is told of it.
-import { granted, type Granted, type Line } from "./services.ts";
+import { granted, type Granted, type Line } from "./use.ts";
 import type { Param } from "./fields.ts";
 import { kindOf, trades, type Manifest } from "./package.ts";
 

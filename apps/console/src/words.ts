@@ -1,4 +1,4 @@
-import { secretOf, secretWord } from "@sunshine/exchanges/request";
+import { secretOf, secretWord } from "@sunshine/services/sign";
 import type { StrategyRecord, Transition } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
 

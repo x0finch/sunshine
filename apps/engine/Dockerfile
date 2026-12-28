@@ -28,12 +28,12 @@ COPY apps/engine/package.json apps/engine/
 COPY apps/page/package.json apps/page/
 COPY packages/kit/package.json packages/kit/
 COPY packages/shared/package.json packages/shared/
-COPY packages/exchanges/package.json packages/exchanges/
+COPY packages/services/package.json packages/services/
 RUN bun install --frozen-lockfile --production --filter @sunshine/engine
 
 COPY contracts contracts
 COPY packages/shared/src packages/shared/src
-COPY packages/exchanges/src packages/exchanges/src
+COPY packages/services/src packages/services/src
 COPY apps/engine/src apps/engine/src
 
 # Orphans of package code (it may fork) are reparented to pid 1, which must reap them.

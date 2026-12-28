@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/exchanges/request";
+import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/services/sign";
 import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";

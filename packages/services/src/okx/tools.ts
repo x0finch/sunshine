@@ -1,9 +1,9 @@
 // OKX as a strategy, the owner and the platform have it: which of its keys each tool takes.
 import { z } from "zod";
-import { SIGNERS } from "@sunshine/exchanges/request";
-import { Orders, Read, type ServiceSpec } from "./spec.ts";
+import { Orders, Read, type ServiceSpec } from "../common/spec.ts";
+import { okx as signer } from "./sign.ts";
 
-const { secrets, publicPaths, privatePaths } = SIGNERS.okx;
+const { secrets, publicPaths, privatePaths } = signer;
 
 export const okx = {
   secrets,

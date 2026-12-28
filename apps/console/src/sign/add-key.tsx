@@ -2,7 +2,7 @@ import { queries } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
-import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/exchanges/request";
+import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/services/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,

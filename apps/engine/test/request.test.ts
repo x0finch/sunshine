@@ -1,7 +1,7 @@
 // What the phone does with a request: it reads out what it signs, and signs only what it understood.
 import { expect, test as it } from "bun:test";
 import { dirname, relative } from "node:path";
-import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/exchanges/request";
+import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/services/sign";
 import { scene } from "./made.ts";
 
 scene()();
@@ -86,7 +86,7 @@ it("a signed question is that question only", async () => {
 // The page that loads this opens the trade key.
 it("what the phone loads leads to nothing of the engine's and to no library", async () => {
   const load = new Bun.Transpiler({ loader: "ts" });
-  const start = Bun.resolveSync("@sunshine/exchanges/request", import.meta.dir);
+  const start = Bun.resolveSync("@sunshine/services/sign", import.meta.dir);
   const seen = new Set([start]);
   for (const file of seen)
     for (const { path } of load.scanImports(await Bun.file(file).text())) {
@@ -94,5 +94,5 @@ it("what the phone loads leads to nothing of the engine's and to no library", as
       seen.add(Bun.resolveSync(path, dirname(file)));
     }
   const names = [...seen].map((f) => relative(dirname(start), f));
-  expect(names.sort()).toEqual(["okx/request.ts", "request.ts", "summary.ts", "urls.ts"]);
+  expect(names.sort()).toEqual(["common/summary.ts", "common/urls.ts", "okx/sign.ts", "sign.ts"]);
 });

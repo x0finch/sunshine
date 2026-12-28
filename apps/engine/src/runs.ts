@@ -10,7 +10,7 @@ import {
   trades,
   writtenIn,
 } from "@sunshine/shared/package";
-import { granted } from "@sunshine/shared/services";
+import { granted } from "@sunshine/shared/use";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import { Box, type Said } from "./box.ts";

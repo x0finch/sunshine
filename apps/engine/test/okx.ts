@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { buffer, text } from "node:stream/consumers";
-import type { ExchangeKey } from "@sunshine/exchanges/request";
+import type { ExchangeKey } from "@sunshine/services/sign";
 
 type Row = Record<string, string>;
 type Headers = IncomingMessage["headers"];

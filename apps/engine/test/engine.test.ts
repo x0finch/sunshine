@@ -1,5 +1,5 @@
 // Strategies, versions, the link and what a restart recovers.
-import { titleOfOrder } from "@sunshine/exchanges/request";
+import { titleOfOrder } from "@sunshine/services/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";

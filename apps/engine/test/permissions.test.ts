@@ -1,9 +1,9 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
-import { granted, SERVICES as SPECS, Use } from "@sunshine/shared/services";
-import { SERVICES } from "../src/services.ts";
+import { SERVICES, type Lent, type LentToOrder } from "@sunshine/services/run";
+import { SPECS } from "@sunshine/services/tools";
+import { granted, Use } from "@sunshine/shared/use";
 import { isPublic, MAX_ANSWER } from "../src/door.ts";
-import type { Lent, LentToOrder } from "../src/services/service.ts";
 import { MOST_READS } from "../src/runs.ts";
 import { doer, okx, play, type Stage } from "./stage.ts";
 

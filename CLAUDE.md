@@ -123,16 +123,19 @@ apps/console/    the console: TanStack Start built to static files, no server fu
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts is the path of an order, listeners.ts who hears of what
-    services/    what strategies use, a file each: okx.ts is all of OKX, web.ts the outside addresses
+    services.ts  how a strategy's call reaches a tool of a service, and what that is lent
     door.ts      the only way out, for each service to its own addresses
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
-packages/exchanges/ the exchanges, one folder each (OKX so far) behind two entries:
-  request.ts     reads a request out and signs it, for the phone and the engine
-  trading.ts     writes requests and reads answers, for the engine alone
+packages/services/ what strategies use, a folder each: all of OKX is in src/okx, the outside addresses in src/web
+  src/okx/       sign.ts     its keys, reading a request out and signing it; the signing page loads this alone
+                 tools.ts    its tools and which key each takes; the pages and the back end read it too
+                 format.ts   how it writes requests and answers, for the engine alone
+                 run.ts      how each tool is done and how an order goes, for the engine alone
+  src/           sign.ts, tools.ts and run.ts list the services; common/ is what all of them are made of
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```
@@ -169,10 +172,11 @@ are submitted and approved like any other.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - A strategy is a plug-in that uses services (OKX, the web), and all services have the same shape.
-  In `packages/shared` each has a file in `services/`, entered in `services/all.ts`: which tools it offers,
-  what goes in and out of each and which secrets it takes; a manifest's `use` approves them one to a line, each
-  with its why. In the engine a service is one file in `services/` too, entered in `services.ts`, and the
-  engine calls all alike.
+  Each is one folder in `packages/services/src`, all of it, by the owner's decision: `tools.ts` says which tools
+  it offers, what goes in and out of each and which secrets it takes, `run.ts` how they are done. A new one is
+  its folder and a line in each list its files are for (`tools.ts`, `run.ts`, and `sign.ts` when it takes a
+  secret). A manifest's `use` approves tools one to a line, each with its why, and the engine calls all alike.
+  A service knows nothing of the engine, only what it is lent.
 - An exchange names its own secrets, as many as it has, beside how it signs. What the platform goes by is
   `signing` alone: `auto`, the engine keeps it and signs by itself, or `manual`, the owner signs on the phone
   each time. The names stand in no other part of the platform, and a test runs the engine with an exchange that
@@ -196,10 +200,10 @@ are submitted and approved like any other.
   undoes only its own. Not on the bus: what is asked before something is done, as whether an order may
   be sent, and what needs an answer, as a call of a service.
 - The page that signs finds who reads and signs a request in `SIGNERS`, by the service's name.
-- An exchange's folder in `packages/exchanges` alone knows how that exchange writes things, and the
-  engine's `services/` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
-  of another library, since it opens the trade key there; a test holds it to that. Nothing outside
-  the package imports an exchange's folder. They say what a request or an answer means; the service's `onOrder` says what follows. What is written for each product, and how it reads, is kept in tests. How each answer of
+- An exchange's folder alone knows how that exchange writes things and talks to it. The signing page loads
+  `sign.ts` and nothing of its other files or of another library, since it opens the trade key there; a test
+  holds it to that. The platform imports the three lists and never a service's folder. `format.ts` says what a
+  request or an answer means; `onOrder` in `run.ts` says what follows. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
 - All drills are done within two minutes, from the first machine's start to the last

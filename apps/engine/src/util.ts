@@ -1,10 +1,8 @@
 import { setTimeout as after } from "node:timers/promises";
 
-import { Refused } from "@sunshine/exchanges/trading";
+import { logger } from "@sunshine/services/run";
 
-export { Refused };
-/** The place a key is for does not take it any more. */
-export class KeyRefused extends Refused {}
+export { KeyRefused, logger, messageOf, NoAnswer, Refused } from "@sunshine/services/run";
 /** The package's code raised; `said` is the platform's own refusal when that is what it raised. */
 export class Failed extends Error {
   readonly said: string | null;
@@ -15,8 +13,6 @@ export class Failed extends Error {
 }
 /** The process ended, or was ended for not answering. */
 export class Gone extends Error {}
-/** Nothing usable came back; what became of the request is unknown. */
-export class NoAnswer extends Error {}
 /** What was waited for is no longer wanted. */
 export class Stopped extends Error {}
 
@@ -28,21 +24,7 @@ export const plus = (at: Date, seconds: number): Date => new Date(at.getTime() +
 export const cut = (v: unknown, most: number): string =>
   (typeof v === "string" ? v : JSON.stringify(v ?? "")).slice(0, most);
 
-export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 export const nameOf = (e: unknown): string => (e instanceof Error ? e.constructor.name : typeof e);
-
-type Level = "info" | "warn" | "error";
-const write =
-  (level: Level, name: string) =>
-  (text: string, e?: unknown): void => {
-    const trace = e === undefined ? "" : `\n${(e instanceof Error && e.stack) || messageOf(e)}`;
-    console[level](`${new Date().toISOString()} ${level.toUpperCase()} ${name}: ${text}${trace}`);
-  };
-export const logger = (name: string) => ({
-  info: write("info", name),
-  warn: write("warn", name),
-  error: write("error", name),
-});
 
 /** What `work` gives, unless the signal comes first. */
 export function unless<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {

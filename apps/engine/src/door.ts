@@ -2,7 +2,7 @@
 // take. What is asked there, only the service knows.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
-import type { Asking, Net, Reach } from "./services/service.ts";
+import type { Asking, Net, Reach } from "@sunshine/services/run";
 import type { Config } from "./config.ts";
 import { nameOf, NoAnswer, Refused } from "./util.ts";
 

@@ -1,30 +1,15 @@
-// Every service there is, and how a strategy's call reaches a tool of one. The engine calls them all
+// How a strategy's call reaches a tool of a service. The engine calls them all
 // alike and names none: what each may reach, sign and order it is lent here, and only for a tool that
 // says it takes that secret.
-import { MOMENT, SECONDS_IN } from "@sunshine/shared/fields";
-import {
-  granted,
-  type Granted,
-  type ServiceId,
-  type ServiceSpec,
-  type Specs,
-  type Use,
-} from "@sunshine/shared/services";
-import type { Query, SignedOrderRequest } from "@sunshine/exchanges/request";
+import { serviceOf, SERVICES, type Net, type OnOrder } from "@sunshine/services/run";
+import type { Query, SignedOrderRequest } from "@sunshine/services/sign";
+import { MOMENT, SECONDS_IN, type ServiceSpec } from "@sunshine/services/tools";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
+import { granted, type Granted, type Use } from "@sunshine/shared/use";
 import type { Door } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { OrderTools, Wanted } from "./orders.ts";
-import { okx } from "./services/okx.ts";
-import type { Net, OnOrder, Service, Signs } from "./services/service.ts";
-import { web } from "./services/web.ts";
 import { Refused } from "./util.ts";
-
-export const SERVICES: { readonly [K in ServiceId]: Service<Specs[K]> } = { okx, web };
-/** One of them, whichever: its own types are let go of. */
-export type AnyService = Pick<Service<ServiceSpec>, "title" | "reach"> & { signs: Signs | null };
-export const serviceOf = (id: string): AnyService | null =>
-  Object.hasOwn(SERVICES, id) ? SERVICES[id as ServiceId] : null;
 
 /** Who calls: the keys it was given and its orders. */
 export interface Caller {

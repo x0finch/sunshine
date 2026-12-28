@@ -1,4 +1,4 @@
-import { secretOf } from "@sunshine/exchanges/request";
+import { secretOf } from "@sunshine/services/sign";
 import type { RequestState } from "@sunshine/shared/views";
 import { newSecret, secretHash } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";

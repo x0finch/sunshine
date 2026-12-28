@@ -1,7 +1,7 @@
 // Any other site there is: the platform knows none of them.
 import { z } from "zod";
-import { address, SECONDS_IN } from "../fields.ts";
-import type { ServiceSpec } from "./spec.ts";
+import { address, SECONDS_IN } from "../common/address.ts";
+import type { ServiceSpec } from "../common/spec.ts";
 
 const Fetch = z.object({ url: address }).catchall(z.union([z.string(), z.number()]));
 

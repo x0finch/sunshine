@@ -16,7 +16,7 @@
         "@block65/webcrypto-web-push": "^2.0.0",
         "@modelcontextprotocol/server": "^2.5.0",
         "@simplewebauthn/server": "^14.2.1",
-        "@sunshine/exchanges": "workspace:*",
+        "@sunshine/services": "workspace:*",
         "@sunshine/shared": "workspace:*",
         "hono": "^5.0.4",
         "zod": "catalog:",
@@ -37,9 +37,9 @@
       "version": "0.0.0",
       "dependencies": {
         "@simplewebauthn/browser": "^14.0.0",
-        "@sunshine/exchanges": "workspace:*",
         "@sunshine/kit": "workspace:*",
         "@sunshine/page": "workspace:*",
+        "@sunshine/services": "workspace:*",
         "@sunshine/shared": "workspace:*",
         "@tailwindcss/vite": "^4.3.5",
         "@tanstack/react-query": "^5.108.9",
@@ -85,7 +85,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@simplewebauthn/server": "^14.2.1",
-        "@sunshine/exchanges": "workspace:*",
+        "@sunshine/services": "workspace:*",
         "@sunshine/shared": "workspace:*",
         "decimal.js": "^10.6.0",
       },
@@ -107,17 +107,6 @@
         "playwright": "^1.62.0",
         "typescript": "catalog:",
         "wrangler": "^4.176.2",
-      },
-    },
-    "packages/exchanges": {
-      "name": "@sunshine/exchanges",
-      "version": "0.0.0",
-      "dependencies": {
-        "decimal.js": "^10.6.0",
-      },
-      "devDependencies": {
-        "@types/node": "catalog:",
-        "typescript": "catalog:",
       },
     },
     "packages/kit": {
@@ -143,11 +132,23 @@
         "react": "^19.0.0",
       },
     },
+    "packages/services": {
+      "name": "@sunshine/services",
+      "version": "0.0.0",
+      "dependencies": {
+        "decimal.js": "^10.6.0",
+        "zod": "catalog:",
+      },
+      "devDependencies": {
+        "@types/node": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/shared": {
       "name": "@sunshine/shared",
       "version": "0.0.0",
       "dependencies": {
-        "@sunshine/exchanges": "workspace:*",
+        "@sunshine/services": "workspace:*",
         "canonicalize": "catalog:",
         "zod": "catalog:",
       },
@@ -569,11 +570,11 @@
 
     "@sunshine/engine": ["@sunshine/engine@workspace:apps/engine"],
 
-    "@sunshine/exchanges": ["@sunshine/exchanges@workspace:packages/exchanges"],
-
     "@sunshine/kit": ["@sunshine/kit@workspace:packages/kit"],
 
     "@sunshine/page": ["@sunshine/page@workspace:apps/page"],
+
+    "@sunshine/services": ["@sunshine/services@workspace:packages/services"],
 
     "@sunshine/shared": ["@sunshine/shared@workspace:packages/shared"],
 

@@ -1,13 +1,13 @@
 // What the phone and the engine both do with a request to an exchange: read out what it says, sign it,
 // and check who signed it. The page that opens a trade key loads this, so nothing it leads to may
-// lead to trading.ts or to another library; apps/engine/test/request.test.ts holds it to that.
-import { okx } from "./okx/request.ts";
-import { titleOf, type OrderSummary } from "./summary.ts";
-import type { OrderRequest, SecretSpec, Signer } from "./types.ts";
+// lead to the rest of a service or to another library; apps/engine/test/request.test.ts holds it to that.
+import { okx } from "./okx/sign.ts";
+import { titleOf, type OrderSummary } from "./common/summary.ts";
+import type { OrderRequest, SecretSpec, Signer } from "./common/signer.ts";
 
-export { headOf, linesOf, priceOf, sizeOf, titleOf, type OrderSummary } from "./summary.ts";
-export type * from "./types.ts";
-export { urlOf } from "./urls.ts";
+export { headOf, linesOf, priceOf, sizeOf, titleOf, type OrderSummary } from "./common/summary.ts";
+export type * from "./common/signer.ts";
+export { urlOf } from "./common/urls.ts";
 
 /** Who reads and signs the requests of a service, by its name. Not in the list of services
  * itself: that needs a library, and this page may load none. */

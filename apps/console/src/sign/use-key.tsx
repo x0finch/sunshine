@@ -7,7 +7,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
-import { exchangeName, secretWord, signerOf } from "@sunshine/exchanges/request";
+import { exchangeName, secretWord, signerOf } from "@sunshine/services/sign";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";

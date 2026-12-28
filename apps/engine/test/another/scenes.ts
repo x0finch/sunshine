@@ -3,7 +3,7 @@ import "./exchange.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import type { ExchangeKey } from "@sunshine/exchanges/request";
+import type { ExchangeKey } from "@sunshine/services/sign";
 import { expect } from "bun:test";
 import type { Stage } from "../stage.ts";
 

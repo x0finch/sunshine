@@ -5,7 +5,7 @@ import {
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/exchanges/request";
+import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/services/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {

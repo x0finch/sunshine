@@ -4,9 +4,8 @@
 // 2026-12-24. ccxt is taken from the fixed cases of CCXT. An answer that was ever read wrongly gets its file and its line here.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { summaryOf } from "@sunshine/exchanges/request";
-import { priceOf, titleOf } from "@sunshine/exchanges/request";
-import { okx } from "@sunshine/exchanges/trading";
+import { priceOf, summaryOf, titleOf } from "@sunshine/services/sign";
+import { format as okx } from "../../../packages/services/src/okx/format.ts";
 import { Refused } from "../src/util.ts";
 import { scene } from "./made.ts";
 

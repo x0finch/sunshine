@@ -2,7 +2,7 @@
 import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SIGNERS } from "@sunshine/exchanges/request";
+import { SIGNERS } from "@sunshine/services/sign";
 import { ACCOUNT, READ, TRADE, typed } from "./okx.ts";
 import { INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 

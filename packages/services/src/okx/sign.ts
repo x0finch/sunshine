@@ -4,9 +4,9 @@ import type {
   OrderRequest,
   SignedOrderRequest,
   SignedQuery,
-} from "../types.ts";
-import type { Product } from "../summary.ts";
-import { urlOf } from "../urls.ts";
+} from "../common/signer.ts";
+import type { Product } from "../common/summary.ts";
+import { urlOf } from "../common/urls.ts";
 
 const HOST = "https://www.okx.com";
 export const ORDER_PATH = "/api/v5/trade/order";

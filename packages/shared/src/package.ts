@@ -1,21 +1,13 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
+import { SECONDS_IN } from "@sunshine/services/tools";
 import { z } from "zod";
-import { granted, Use, useProblems } from "./services.ts";
-import {
-  few,
-  field,
-  inRange,
-  key,
-  Param,
-  PLATFORM_COMMANDS,
-  SECONDS_IN,
-  slug,
-  text,
-} from "./fields.ts";
+import { granted, Use, useProblems } from "./use.ts";
+import { few, field, inRange, key, Param, PLATFORM_COMMANDS, slug, text } from "./fields.ts";
 import { MAX_PAGE_BYTES, webPageProblems } from "./page.ts";
 
-export { inRange, PLATFORM_COMMANDS, SECONDS_IN, type Param } from "./fields.ts";
+export { SECONDS_IN };
+export { inRange, PLATFORM_COMMANDS, type Param } from "./fields.ts";
 
 const Field = z
   .strictObject({

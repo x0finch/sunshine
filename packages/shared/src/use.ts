@@ -1,23 +1,23 @@
 // How a strategy is given services: a line of manifest.json's `use` approves one tool, which is then
-// there under the service's name on `ctx`. What there is stands in services/, a file each; how the
-// engine does it is in its own services/.
+// there under the service's name on `ctx`. What there is stands in packages/services, a folder each.
+import {
+  address,
+  MOMENT,
+  SPECS,
+  type ServiceId,
+  type ServiceSpec,
+  type Specs,
+  type ToolSpec,
+} from "@sunshine/services/tools";
 import { z } from "zod";
-import { address, field, MOMENT, text } from "./fields.ts";
-import { SERVICES } from "./services/all.ts";
-import type { ServiceSpec, ToolSpec } from "./services/spec.ts";
-
-export { SERVICES };
-export type { InputOf, OutputOf, ServiceSpec, ToolSpec } from "./services/spec.ts";
-
-export type ServiceId = keyof typeof SERVICES;
-export type Specs = { [K in ServiceId]: (typeof SERVICES)[K] };
+import { field, text } from "./fields.ts";
 
 type Tool = { [S in ServiceId]: `${S}.${keyof Specs[S]["tools"] & string}` }[ServiceId];
 /** Which tool it is does not matter here, so their own types are let go of. */
-const toolsOf = (service: ServiceId): Record<string, ToolSpec> => SERVICES[service].tools;
+const toolsOf = (service: ServiceId): Record<string, ToolSpec> => SPECS[service].tools;
 const split = (tool: Tool) => tool.split(".") as [service: ServiceId, name: string];
 /** Those that a line may name. */
-const NAMED = (Object.keys(SERVICES) as ServiceId[]).flatMap((service) => {
+const NAMED = (Object.keys(SPECS) as ServiceId[]).flatMap((service) => {
   const all = toolsOf(service);
   const brought = Object.values(all).flatMap((t) => t.brings ?? []);
   return Object.keys(all)
@@ -81,7 +81,7 @@ export const granted = (use: Use): Granted[] =>
     return [name, ...(all[name]!.brings ?? [])].map((tool): Granted => {
       const as = "as" in line ? line.as : tool;
       const spec = all[tool]!;
-      const { secrets }: ServiceSpec = SERVICES[service];
+      const { secrets }: ServiceSpec = SPECS[service];
       const by = (signing: string) => spec.secrets.filter((n) => secrets[n]!.signing === signing);
       const [auto, manual] = [by("auto"), by("manual")];
       return { service, tool, spec, auto, manual, path: [service, as], line };

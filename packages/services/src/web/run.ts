@@ -1,9 +1,9 @@
 // Any other site there is: it takes no secret. Which address, and what stands in it, the owner approved
 // with the strategy's version.
-import type { Specs } from "@sunshine/shared/services";
-import type { Service } from "./service.ts";
+import type { Service } from "../common/service.ts";
+import type { web as spec } from "./tools.ts";
 
-export const web: Service<Specs["web"]> = {
+export const web: Service<typeof spec> = {
   title: "外部网站",
   reach: "public",
   signs: null,

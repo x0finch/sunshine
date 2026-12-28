@@ -2,7 +2,7 @@ import { Input } from "@/parts/controls";
 import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { exchangeName, secretWord } from "@sunshine/exchanges/request";
+import { exchangeName, secretWord } from "@sunshine/services/sign";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";

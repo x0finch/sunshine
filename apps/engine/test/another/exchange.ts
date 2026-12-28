@@ -2,15 +2,9 @@
 // real one would be added, and nothing else of the platform is told of it. It is loaded before
 // anything reads those lists (another.test.ts), in a process of its own.
 import { createHmac, randomUUID } from "node:crypto";
-import { signerOf, SIGNERS, urlOf, type Signer } from "@sunshine/exchanges/request";
-import { SERVICES as DECLARED } from "@sunshine/shared/services/all";
-import { Orders, type ServiceSpec } from "@sunshine/shared/services/spec";
-import type {
-  LentToOrder,
-  OrderHandle,
-  OrderMessage,
-  Service,
-} from "../../src/services/service.ts";
+import { signerOf, SIGNERS, urlOf, type Signer } from "@sunshine/services/sign";
+import { Orders, SPECS, type ServiceSpec } from "@sunshine/services/tools";
+import type { LentToOrder, OrderHandle, OrderMessage, Service } from "@sunshine/services/run";
 
 export const HOST = "https://another.example";
 const HOSTS = { "/": HOST };
@@ -150,8 +144,8 @@ const service: Service<typeof spec> = {
 };
 
 Object.assign(SIGNERS, { another: format });
-Object.assign(DECLARED, { another: spec });
+Object.assign(SPECS, { another: spec });
 // Only now: it reads the two lists above as it loads.
-const { SERVICES } = await import("../../src/services.ts");
+const { SERVICES } = await import("@sunshine/services/run");
 Object.assign(SERVICES, { another: service });
 if (signerOf("another") === null) throw new Error("the other exchange is not there");

@@ -1,4 +1,4 @@
-import { USE_GUIDE } from "@sunshine/shared/services";
+import { USE_GUIDE } from "@sunshine/shared/use";
 import { example, types } from "./example.ts";
 
 const files = Object.entries(example)

@@ -1,4 +1,4 @@
-// An order in words. What an order is comes from the request that is signed (see request.ts); how
+// An order in words. What an order is comes from the request that is signed (see sign.ts); how
 // that is said is here, the same for every exchange, for the phone and for the engine's messages.
 
 export type Product =

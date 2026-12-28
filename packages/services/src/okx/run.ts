@@ -1,26 +1,28 @@
-// All of OKX: its two keys, its four tools and how an order goes. `format` is how OKX writes things and
-// how its answers read. Nothing here sees a key: `on.sign` signs what is read, the owner signs orders.
+// How OKX does what tools.ts declares: its four tools and how an order goes. `format` is how OKX writes
+// things and how its answers read. Nothing here sees a key: `on.sign` signs what is read, the owner signs orders.
 import { randomBytes } from "node:crypto";
-import {
-  linesOf,
-  sizeOf,
-  titleOf,
-  urlOf,
-  type OrderRequest,
-  type OrderSummary,
-  type Query,
-  type SignedQuery,
-} from "@sunshine/exchanges/request";
-import { Decimal, okx as format, plain } from "@sunshine/exchanges/trading";
-import type { Specs } from "@sunshine/shared/services";
-import { KeyRefused, logger, messageOf, NoAnswer, Refused } from "../util.ts";
-import type { Lent, LentToOrder, Net, OrderHandle, OrderMessage, Service } from "./service.ts";
+import { KeyRefused, messageOf, NoAnswer, Refused } from "../common/errors.ts";
+import { logger } from "../common/log.ts";
+import { Decimal, plain } from "../common/number.ts";
+import type {
+  Lent,
+  LentToOrder,
+  Net,
+  OrderHandle,
+  OrderMessage,
+  Service,
+} from "../common/service.ts";
+import type { OrderRequest, Query, SignedQuery } from "../common/signer.ts";
+import { linesOf, sizeOf, titleOf, type OrderSummary } from "../common/summary.ts";
+import { urlOf } from "../common/urls.ts";
+import { format } from "./format.ts";
+import type { okx as spec } from "./tools.ts";
 
-type Secrets = Specs["okx"]["secrets"];
+type Secrets = (typeof spec)["secrets"];
 type On = LentToOrder<Secrets>;
 const log = logger("engine.okx");
 
-export const okx: Service<Specs["okx"]> = {
+export const okx: Service<typeof spec> = {
   title: format.name,
   reach: { origins: Object.values(format.hosts), demoHeaders: format.demoHeaders },
   signs: {

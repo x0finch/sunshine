@@ -1,7 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
-import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/exchanges/request";
+import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/services/sign";
 import { label } from "@sunshine/shared/machine";
-import { priceOf } from "@sunshine/exchanges/request";
+import { priceOf } from "@sunshine/services/sign";
 import type { OrderRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";

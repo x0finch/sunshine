@@ -1,9 +1,8 @@
 // What a service is to the engine: how it signs, what a key of it may do, and the tools a strategy calls.
-// Its types come from its declaration in packages/shared/src/services/: one that leaves a tool out, or gives it
-// other types, does not compile. No service is ever handed a secret; it asks for a signature.
-import type { OrderRequest, Query, SignedQuery, Signer } from "@sunshine/exchanges/request";
-import type { InputOf, OutputOf, ServiceSpec, ToolSpec } from "@sunshine/shared/services";
-import type { Outcome, Wanted } from "../orders.ts";
+// Its types come from its declaration, its tools.ts: one that leaves a tool out, or gives it other types,
+// does not compile. No service is ever handed a secret; it asks for a signature.
+import type { OrderRequest, Query, SignedQuery, Signer } from "./signer.ts";
+import type { InputOf, OutputOf, ServiceSpec, ToolSpec } from "./spec.ts";
 
 type Given<T> = T | Promise<T>;
 
@@ -32,14 +31,30 @@ type By<S extends Secrets, Signing> = {
 interface Signing<Name> {
   sign(secret: Name, query: Query): Promise<SignedQuery>;
 }
+/** What a service says of an order it asks for. */
+export interface OrderWanted {
+  kind: "open" | "close";
+  /** As the strategy wrote it. */
+  order: Record<string, unknown>;
+  why: string;
+  minutes: number;
+  /** What the owner signs, less what the engine adds to it: what becomes of the position, and what the
+   * order comes to, are for information. */
+  content: { request: OrderRequest; position: string; estimate: [label: string, words: string][] };
+  /** What it is, in one line, and in full. */
+  title: string;
+  lines: string[];
+  /** How long a signature on it is valid. */
+  signatureSeconds: number;
+}
+export type Outcome = { result: "filled"; fill: string } | { result: "unfilled"; note: string };
 /** Asks for the owner's signature, which takes as long as it takes: an order waits for it. */
 interface Ordering<S extends Secrets> {
   orders: {
     create(
-      wanted: Omit<Wanted, "content" | "secret"> & {
+      wanted: OrderWanted & {
         /** Which one the owner is to sign it with. */
         secret: By<S, "manual">;
-        content: Omit<Wanted["content"], "service">;
       },
     ): Promise<string>;
     /** Says what becomes of the order. In memory alone: after a restart it is said again. */

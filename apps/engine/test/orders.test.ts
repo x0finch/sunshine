@@ -1,11 +1,11 @@
 // An order from proposal to the exchange's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/exchanges/request";
+import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/services/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { Config } from "../src/config.ts";
 import { Door } from "../src/door.ts";
-import { SERVICES } from "../src/services.ts";
+import { SERVICES } from "@sunshine/services/run";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
 
