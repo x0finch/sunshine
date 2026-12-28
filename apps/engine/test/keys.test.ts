@@ -173,7 +173,7 @@ play("a strategy gets the keys it declared and no others", async (s) => {
   await s.logged("1");
   // One that needs none gets none.
   const none = await s.submit(trader({ access: ["readMarket"] }));
-  const asked = { hash: s.front.packages.at(-1)!.hash, keys: { trade: null, read: s.keys.read } };
+  const asked = { hash: s.front.packages.at(-1)!.hash, keys: { read: s.keys.read } };
   expect((await s.ask("approve", none, asked)).text).toBe("这个策略不需要只读密钥");
   await s.done(s.approve(none));
 });
@@ -183,7 +183,7 @@ play("an order is signed with the strategy's own key and no other", async (s) =>
   const o = await s.buy();
   expect(o.shown.key).toBe(s.keys.trade);
   const signed = await s.signature(o, { key: READ });
-  expect((await s.send(...signed)).text).toContain("不是这个策略的交易密钥");
+  expect((await s.send(...signed)).text).toContain("不是这张单要的密钥");
   expect(s.okx.sent).toEqual([]);
   expect(await s.sign(o)).toMatchObject({ ok: true });
 });
@@ -273,7 +273,7 @@ play("a key typed on another site is refused", async (s) => {
   await s.up();
   const more = {
     name: "x",
-    role: "read",
+    secret: "read",
     service: "okx",
     signed_at: "2026-01-01T00:00:00.000Z",
   };
@@ -291,7 +291,7 @@ for (const code of ["50001", "50011", "50102"])
     s.okx.account_code = code;
     await s.engine.keys.recheck();
     const question = SIGNERS.okx.buildKeyInfoQuery();
-    expect(await s.engine.keys.sign(s.keys.read, question)).toHaveProperty("headers");
+    expect(await s.engine.keys.sign(s.keys.read!, question)).toHaveProperty("headers");
     s.okx.add(OTHER, s.okx.keys[READ.key!]!);
     expect((await s.addKey("read", OTHER, "新的"))[1].text).toContain("没有回应");
     s.okx.account_code = "0";

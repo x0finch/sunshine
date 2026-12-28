@@ -1,4 +1,4 @@
-import { PERMISSIONS_GUIDE } from "@sunshine/shared/services";
+import { USE_GUIDE } from "@sunshine/shared/services";
 import { example, types } from "./example.ts";
 
 const files = Object.entries(example)
@@ -17,7 +17,7 @@ The platform gives permissions, sends actions and stores the state. All else is 
 
 ### manifest.json: what it may do, and what the engine does for it
 
-${PERMISSIONS_GUIDE}
+${USE_GUIDE}
 why is for the owner, who sees it beside the permission. Declare no more than you use.
 
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry

@@ -1,6 +1,6 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
-import { granted, Permissions, SERVICES as SPECS } from "@sunshine/shared/services";
+import { granted, SERVICES as SPECS, Use } from "@sunshine/shared/services";
 import { SERVICES } from "../src/services.ts";
 import { isPublic, MAX_ANSWER } from "../src/door.ts";
 import type { Lent, LentToOrder } from "../src/services/service.ts";
@@ -13,8 +13,8 @@ const web = (fixed: Json = {}, ...free: string[]): Json[] => [
   { tool: "web.fetch", as: "site", fixed: { url: SITE, ...fixed }, free, why: "试" },
 ];
 /** What one look gives, once it was put on with these permissions. */
-async function looked(s: Stage, permissions: Json[], look: string): Promise<string> {
-  await s.put(doer({ permissions, look }));
+async function looked(s: Stage, use: Json[], look: string): Promise<string> {
+  await s.put(doer({ use, look }));
   const before = s.front.log.length;
   await s.press("look");
   return s.until(() => s.front.log.slice(before).find((l) => /^(got|refused) /.test(l)));
@@ -56,10 +56,9 @@ test("whatever a manifest may be granted, the engine does", () => {
   for (const [id, { secrets, tools }] of Object.entries(SPECS)) {
     const does = SERVICES[id as keyof typeof SERVICES];
     expect(Object.keys(does.tools)).toEqual(Object.keys(tools));
-    expect(Object.keys(does.secrets).sort()).toEqual(Object.keys(secrets).sort());
     expect(does.signs === null).toBe(Object.keys(secrets).length === 0);
   }
-  const all = Permissions.parse([...okx("readMarket", "readAccount", "proposeOrder"), ...web()]);
+  const all = Use.parse([...okx("readMarket", "readAccount", "proposeOrder"), ...web()]);
   expect(granted(all).map((g) => g.path.join("."))).toEqual([
     ...["okx.readMarket", "okx.readAccount", "okx.proposeOrder", "okx.followOrder", "web.site"],
   ]);
@@ -76,8 +75,8 @@ test("a service that is not whole does not compile, and none can be handed a key
   ({ okx: { ...okx, tools: { readMarket } }, web }) satisfies All;
   // @ts-expect-error it takes the owner's keys and does not say how it signs
   ({ okx: { ...okx, signs: null }, web }) satisfies All;
-  // @ts-expect-error a key it does not say how to check
-  ({ okx: { ...okx, secrets: { read: okx.secrets.read } }, web }) satisfies All;
+  // @ts-expect-error it does not say what a key of it may do
+  ({ okx: { ...okx, signs: { format: okx.signs.format } }, web }) satisfies All;
   // @ts-expect-error what it is called with is something else
   okx.tools.proposeOrder satisfies (input: number, on: never) => unknown;
   // @ts-expect-error it gives back the order's id
@@ -87,6 +86,8 @@ test("a service that is not whole does not compile, and none can be handed a key
   const uses = (on: Lent<Okx>, order: LentToOrder<Okx>, site: Lent<{}>): void => {
     // @ts-expect-error the trade key signs nothing by itself
     void on.sign("trade", { path: "/", query: {} });
+    // @ts-expect-error nor is an order signed with the one the engine keeps
+    void on.orders.create({ secret: "read" });
     // @ts-expect-error there is no way to a key
     touch(on.secret);
     // @ts-expect-error nor while an order goes on
@@ -146,9 +147,9 @@ play(
 
 play("one that ever saw the account never fills in an outside address again", async (s) => {
   await s.open();
-  await s.put(doer({ permissions: okx("readAccount") }));
-  await s.put(doer({ permissions: web() }));
-  const next = await s.submit(doer({ permissions: web({}, "instId") }));
+  await s.put(doer({ use: okx("readAccount") }));
+  await s.put(doer({ use: web() }));
+  const next = await s.submit(doer({ use: web({}, "instId") }));
   expect((await s.approve(next)).text).toContain("它以前的版本能看账户或下单");
 });
 
@@ -223,17 +224,14 @@ test("which addresses are the internet's", () => {
 
 play("one strategy reads the account and an outside address, and proposes on both", async (s) => {
   await s.open();
-  const permissions = [
-    ...okx("readMarket", "readAccount", "proposeOrder"),
-    ...web({ instId: "BTC-USD" }),
-  ];
+  const use = [...okx("readMarket", "readAccount", "proposeOrder"), ...web({ instId: "BTC-USD" })];
   const on = `{ look(state, action, ctx) {
     const held = ctx.okx.readAccount({ path: "/api/v5/account/positions" }).length;
     const outside = ctx.web.site().data.length;
     if (held || outside !== 1) return;
     ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "两边都看过" });
   } }`;
-  await s.put(doer({ permissions, on }));
+  await s.put(doer({ use, on }));
   expect(await s.press("look")).toMatchObject({ ok: true, text: "已提出 #1001，还要你签名" });
   const order = await s.order("waiting");
   expect(order.why).toBe("两边都看过");

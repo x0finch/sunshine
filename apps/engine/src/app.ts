@@ -75,10 +75,10 @@ export class Engine {
   #keyUsed(id: string, going: Set<string>): string {
     const names = this.runs.withKey(id);
     if (names.length) return `${names.join("、")} 还在用它，先给它换一把`;
-    // An open order was made for this trade key; to look one up, any key of its account will do.
+    // An open order is to be signed with this very key; to look one up, any of its sort and account will do.
     const k = this.store.get("exchange_key", id);
     if (k === null || k.state === "dead" || !this.orders.needsKey(id)) return "";
-    if (k.data.role === "read" && this.keys.another(id, going)) return "";
+    if (this.keys.signing(k) === "auto" && this.keys.another(id, going)) return "";
     return "还有订单或持仓要用它查询，等它们结束";
   }
 

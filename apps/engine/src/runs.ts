@@ -429,7 +429,7 @@ export class Runs {
     const now = iso(this.#store.now());
     return {
       ...{ now, opens, state: { ...d.memory, ...d.params } },
-      tools: granted(m.permissions).map((g) => g.path),
+      tools: granted(m.use).map((g) => g.path),
       trades: trades(m) ? keyedBy(m) : null,
     };
   }
@@ -522,9 +522,9 @@ export class Runs {
       try {
         if (what === "use") {
           this.#counted(id);
-          const { read: reader } = this.#the(id).data.keys;
-          const caller = { reader, orders };
-          return await this.#services.use(manifest.permissions, given[0], given[1], caller);
+          const { keys } = this.#the(id).data;
+          const caller = { keys, orders };
+          return await this.#services.use(manifest.use, given[0], given[1], caller);
         }
         if (what === "history") {
           const [field, since] = given;
@@ -775,7 +775,7 @@ export class Runs {
     this.#orders.withdraw({ strategy: id }, "你换了密钥");
     this.#store.tx(() => {
       const run = this.#the(id);
-      run.data.keys = { trade: chosen.trade, read: chosen.read };
+      run.data.keys = chosen;
       this.#store.save(run);
       this.report(run);
     });
@@ -784,9 +784,7 @@ export class Runs {
 
   /** The strategies on this key, whether they run or not. */
   onKey(id: string): Run[] {
-    return this.#store
-      .all("strategy_run")
-      .filter((r) => r.data.keys.trade === id || r.data.keys.read === id);
+    return this.#store.all("strategy_run").filter((r) => Object.values(r.data.keys).includes(id));
   }
   /** The names of those that run on it. */
   withKey(id: string): string[] {

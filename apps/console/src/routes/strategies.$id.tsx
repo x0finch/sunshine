@@ -5,6 +5,7 @@ import {
   buttonsOf,
   manifestIn,
   every,
+  keysOf,
   paramsOf,
   PLATFORM_COMMANDS,
   trades,
@@ -277,7 +278,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: Manifest; onClose: () => v
   const ask = useAsk();
   const [picked, setKeys] = useState<Keys>(s.keys);
   const { keys, missing } = needed(manifest, useUsable(picked, true));
-  const same = keys.trade === s.keys.trade && keys.read === s.keys.read;
+  const same = keysOf(manifest).every((secret) => keys[secret] === s.keys[secret]);
   return (
     <Sheet
       open

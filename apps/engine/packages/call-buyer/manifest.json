@@ -1,7 +1,7 @@
 {
   "id": "call-buyer",
   "name": "BTC 看涨期权",
-  "permissions": [
+  "use": [
     { "tool": "okx.readMarket", "why": "看期权报价和波动率" },
     { "tool": "okx.proposeOrder", "why": "买入和卖出看涨期权" }
   ],

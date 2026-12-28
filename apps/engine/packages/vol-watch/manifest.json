@@ -1,7 +1,7 @@
 {
   "id": "vol-watch",
   "name": "期权波动率监控",
-  "permissions": [{ "tool": "okx.readMarket", "why": "看每个期权的隐含波动率" }],
+  "use": [{ "tool": "okx.readMarket", "why": "看每个期权的隐含波动率" }],
   "state": {
     "alert_iv": {
       "label": "超过多少提醒",

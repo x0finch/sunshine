@@ -129,15 +129,17 @@ describe("what the owner asks", () => {
     expect(await from(ORIGIN)).toBe(200);
   });
   it("a trade key is kept locked for the owner alone, and goes when the engine drops the key", async () => {
-    const add = (role: string) =>
+    const add = (secret: string) =>
       request("add_key", crypto.randomUUID(), {
         name: "主账户",
-        role,
+        secret,
         service: "okx",
         signed_at: new Date().toISOString(),
       });
     const [trade, read] = [add("trade"), add("read")];
     for (const r of [trade, read]) expect((await ask(w, owner, r)).status).toBe(200);
+    // What a key is for its exchange says, and this one has no such key.
+    expect((await ask(w, owner, add("constructor"))).status).toBe(400);
     const path = `/api/keys/${trade.target}/locked`;
     expect(await json(w.call(path, { as: owner }))).toMatchObject({ data: "locked" });
     expect((await w.call(path, { as: viewer })).status).toBe(403);
@@ -151,7 +153,7 @@ describe("what the owner asks", () => {
         id: trade.target,
         state,
         name: "主账户",
-        role: "trade",
+        secret: "trade",
         service: "okx",
         account: "1",
       },

@@ -26,7 +26,7 @@ import { Failed, Gone, iso, logger, messageOf } from "./util.ts";
 const log = logger("engine.versions");
 type Version = Thing<"package_version">;
 type Params = RunData["params"];
-export const NO_KEYS: Chosen = { trade: null, read: null };
+export const NO_KEYS: Chosen = {};
 
 function syntaxFault(files: Record<string, string>): string {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dirname, "syntax.ts")], {
@@ -245,9 +245,14 @@ export class Versions {
     const chosen = given ?? had?.keys ?? NO_KEYS;
     const problem = this.#keys.problem(this.manifest(id), chosen);
     if (problem) return problem;
-    const keys = (d?: RunData): string => JSON.stringify([d?.keys.trade, d?.keys.read]);
+    const listed = (of: Chosen = {}): string =>
+      Object.entries(of)
+        .map(([secret, id]) => `${secret} ${id}`)
+        .sort()
+        .join();
+    const keys = (d?: RunData): string => listed(d?.keys);
     // On other keys it is another strategy to the exchange, and starts anew.
-    const display = this.#display(t) && keys(had) === JSON.stringify([chosen.trade, chosen.read]);
+    const display = this.#display(t) && keys(had) === listed(chosen);
     // Asked before any code of it runs: only a version that may still become current is tried out.
     const may = store.step("package_version", t.state, event);
     let start: Start | null = null;
@@ -304,7 +309,7 @@ export class Versions {
     const changes = {
       ...{ version: t.id, manifest },
       params: this.parameters(t).values,
-      keys: { trade: chosen.trade, read: chosen.read },
+      keys: chosen,
       ...{ funds: fundsOf(manifest), memory, failures: 0 },
     };
     const run = store.get("strategy_run", id);

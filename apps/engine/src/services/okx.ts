@@ -9,48 +9,35 @@ import {
   type OrderRequest,
   type OrderSummary,
   type Query,
-  type SignedOrderRequest,
   type SignedQuery,
 } from "@sunshine/exchanges/request";
 import { Decimal, okx as format, plain } from "@sunshine/exchanges/trading";
 import type { Specs } from "@sunshine/shared/services";
-import type { OrderHandle, OrderMessage } from "../orders.ts";
 import { KeyRefused, logger, messageOf, NoAnswer, Refused } from "../util.ts";
-import type { Checks, Lent, LentToOrder, Net, Service } from "./service.ts";
+import type { Lent, LentToOrder, Net, OrderHandle, OrderMessage, Service } from "./service.ts";
 
 type Secrets = Specs["okx"]["secrets"];
 type On = LentToOrder<Secrets>;
 const log = logger("engine.okx");
 
-/** Both keys are checked alike, by the question of what they may do. */
-const keyThat = (what: string, mayNot: (can: Set<string>) => string): Checks => ({
-  signedBy: (proof, at) => format.readSigner(format.buildKeyInfoQuery(), proof, at),
-  async check(proof, on) {
-    const answer = await toOkx(proof, on);
-    const info = format.parseKeyInfo(answer);
-    if (info.kind === "unknown")
-      throw new NoAnswer(`OKX said ${info.reason.slice(0, 80)} of the ${what} key`);
-    if (info.kind === "refused") throw new KeyRefused(info.reason);
-    const why = mayNot(new Set(info.can));
-    if (why) throw new Refused(why);
-    const { account, main, label, bound } = info;
-    return { account, main, label, idleDays: bound ? null : format.idleDays };
-  },
-});
-
 export const okx: Service<Specs["okx"]> = {
   title: format.name,
   reach: { origins: Object.values(format.hosts), demoHeaders: format.demoHeaders },
-  secrets: {
-    read: keyThat("read", (can) =>
-      can.size === 1 && can.has("read") ? "" : "这把密钥有别的权限，请换一把只有读取权限的",
-    ),
-    trade: keyThat("trade", (can) => {
-      if (can.has("withdraw")) return "这把密钥可以提币，请在 OKX 去掉提币权限";
-      return can.has("trade") ? "" : "这把密钥没有交易权限，请在 OKX 打开";
-    }),
+  signs: {
+    format,
+    async whatItMay(proof, on) {
+      const answer = await toOkx(proof, on);
+      const info = format.parseKeyInfo(answer);
+      if (info.kind === "unknown")
+        throw new NoAnswer(`OKX said ${info.reason.slice(0, 80)} of a key`);
+      if (info.kind === "refused") throw new KeyRefused(info.reason);
+      const { account, main, label, bound } = info;
+      const may = (what: string): boolean => info.can.includes(what);
+      const [trade, withdraw] = [may("trade"), may("withdraw")];
+      const can = { trade, withdraw, more: info.can.some((what) => what !== "read") };
+      return { can, account, main, label, idleDays: bound ? null : format.idleDays };
+    },
   },
-  signs: format,
   tools: {
     async readMarket(query, on) {
       if (!isPublic(query.path)) throw new Refused(`readMarket 只读行情，不能读 ${query.path}`);
@@ -70,6 +57,7 @@ export const okx: Service<Specs["okx"]> = {
       const summary = format.summarizeOrder(request);
       if (summary === null) throw new Refused("这张单写不成能看懂的请求");
       const orderId = await on.orders.create({
+        secret: "trade",
         ...{ kind, order, why, minutes },
         content: { request, position, estimate },
         title: titleOf(summary),
@@ -87,21 +75,18 @@ export const okx: Service<Specs["okx"]> = {
 
 /** How an order goes, all of it. Each message runs this once; nothing in here waits for the next. */
 async function onOrder(message: OrderMessage, order: OrderHandle, on: On): Promise<void> {
-  const { request, kind } = order;
+  const { request } = order;
   switch (message.type) {
     // The owner signed. What raises Refused before `send` sends nothing, and it can be signed again.
     case "signed": {
-      const key = format.readSigner(request, message.signed, message.at);
-      if (key === null) throw new Refused("签名的格式不对，没有发送");
-      // readSigner held it to exactly this request and its signature.
-      const signed = message.signed as SignedOrderRequest;
-      if (kind === "close") await stillCloses(order, on);
-      const answer = await order.send(key, () => toOkx(signed, on));
+      if (order.kind === "close") await stillCloses(order, on);
+      const answer = await order.send(message.signed);
       const result = format.parseSubmitResult(answer);
-      if (result.kind === "accepted") return order.accepted();
       if (result.kind === "refused") return order.end({ result: "unfilled", note: result.reason });
       if (result.kind === "expired") return order.again(result.reason);
-      // Unknown: it may have arrived, so it is looked up and never sent again.
+      // It may have arrived, so it is looked up and never sent again.
+      if (result.kind === "unknown")
+        throw new NoAnswer("OKX did not say whether it took the order");
       return;
     }
 
@@ -190,5 +175,4 @@ async function ask(query: Query, on: On | Lent<Secrets>): Promise<unknown> {
   return on.fetch(url);
 }
 
-const toOkx = ({ url, ...how }: SignedQuery | SignedOrderRequest, on: Net): Promise<unknown> =>
-  on.fetch(url, how);
+const toOkx = ({ url, ...how }: SignedQuery, on: Net): Promise<unknown> => on.fetch(url, how);

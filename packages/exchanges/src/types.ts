@@ -27,12 +27,13 @@ export interface SignedOrderRequest extends Signed {
   body: string;
 }
 
-/** A key the owner is asked for. */
-export interface SecretSpec<Where extends "engine" | "signer" = "engine" | "signer"> {
-  title: string;
-  /** "engine": it signs with it whenever something is read. "signer": it never leaves the owner's phone
-   * unlocked, and signs only what they confirm. */
-  keptOn: Where;
+/** A key the owner is asked for. What it is called is the exchange's to say: the platform goes by
+ * `signing` alone. */
+export interface SecretSpec {
+  title: `${string} ${string}密钥`;
+  /** "auto": the engine keeps it and signs with it whenever something is read, so it may do nothing
+   * else. "manual": it never leaves the owner's phone unlocked, and signs only what they confirm. */
+  signing: "auto" | "manual";
   /** What the owner types in once. `wrong` is the reason `parseKeyInfo` gives when it is this part
    * that the exchange does not accept, so the form can mark it. */
   fields: readonly { name: string; label: string; wrong: string }[];
@@ -41,7 +42,7 @@ export interface SecretSpec<Where extends "engine" | "signer" = "engine" | "sign
 /** An exchange as request.ts lists it. */
 export interface Signer {
   name: string;
-  secrets: { read: SecretSpec<"engine">; trade: SecretSpec<"signer"> };
+  secrets: Record<string, SecretSpec>;
   /** Where a path is, by how it begins. Nothing is ever sent anywhere else. */
   hosts: Record<string, string>;
   /** What a strategy may read: whatever begins so of what anyone may, and one by one what is about the

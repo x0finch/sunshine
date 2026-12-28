@@ -8,7 +8,7 @@ const PAST = {
   record: {
     ...{ id: "past", name: "以前的策略", kind: "monitor", trades: false, state: "off" },
     ...{ opens: "open", health: "well", updated_at: "", version: "past@1", trouble: "" },
-    ...{ params: {}, report: {}, overview: [], funds: null, keys: { trade: null, read: null } },
+    ...{ params: {}, report: {}, overview: [], funds: null, keys: {} },
   },
 };
 const past = (): Promise<string> => {

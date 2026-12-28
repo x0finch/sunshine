@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { SIGNERS, type ExchangeKey } from "@sunshine/exchanges/request";
+import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/exchanges/request";
 import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
@@ -83,7 +83,7 @@ export function trader({
   const plain = ["exit", "hang", "raise"].map((n) => [n, { label: n }]);
   const manifest = {
     ...{ id: "trader", name: "试单" },
-    permissions: okx(...access),
+    use: okx(...access),
     state: {
       ...Object.fromEntries(
         Object.entries(params as Json).map(([k, p]) => [k, { ...p, edit: "owner" }]),
@@ -136,7 +136,7 @@ export function doer({
 }: Json = {}): Files {
   const manifest = {
     ...{ id: "trader", name: "试单" },
-    permissions: okx("readMarket", "readAccount", "proposeOrder"),
+    use: okx("readMarket", "readAccount", "proposeOrder"),
     state: {
       size: { label: "大小", default: 1, options: [1, 2, 3], edit: "owner" },
       funds: { label: "权益", unit: "BTC", history: true, overview: true },
@@ -281,7 +281,7 @@ export class Stage {
   config!: Config;
   #engine: Engine | null = null;
   /** The library's keys a strategy approved here gets. */
-  keys: { trade: string | null; read: string | null } = { trade: null, read: null };
+  keys: Record<string, string> = {};
   #shift = 0;
   readonly #passkey: KeyObject;
   readonly #credential = randomBytes(16).toString("base64url");
@@ -437,27 +437,27 @@ export class Stage {
     if (kind === "roll_back") return this.ask(kind, version, { hash });
     const said = JSON.parse(files["manifest.json"]!) as Json;
     // What it could not read has none to pick.
-    const roles = "permissions" in said ? keysOf(manifestIn(said)) : [];
-    const { trade, read } = this.keys;
-    const keys = {
-      trade: roles.includes("trade") ? trade : null,
-      read: roles.includes("read") ? read : null,
-    };
+    const secrets = "use" in said ? keysOf(manifestIn(said)) : [];
+    const chosen = Object.entries(this.keys).filter(([secret]) => secrets.includes(secret));
+    const keys = Object.fromEntries(chosen);
     return this.ask(kind, version, { hash, keys });
   }
 
-  /** What the console does with a key typed in: a read-only one is sealed to the engine, of a
-   * trade key only one signed question. Returns its entry and the answer. */
+  /** What the console does with a key typed in: one the engine signs with is sealed to it, of one the
+   * owner signs with only one signed question. Returns its entry and the answer. */
   async addKey(
-    role: "trade" | "read",
-    key: ExchangeKey = role === "trade" ? TRADE : READ,
-    name: string = role,
+    secret: string,
+    key: ExchangeKey = secret === "trade" ? TRADE : READ,
+    name: string = secret,
+    service = "okx",
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, role, service: "okx", signed_at: at });
-    const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
-    const bound = await keyBinding({ target: id, role, service: "okx" });
+    const r = this.request("add_key", id, { name, secret, service, signed_at: at });
+    const signer = signerOf(service)!;
+    const manual = signer.secrets[secret]!.signing === "manual";
+    const value = manual ? await signer.signQuery(signer.buildKeyInfoQuery(), key, at) : key;
+    const bound = await keyBinding({ target: id, secret, service });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
@@ -467,7 +467,7 @@ export class Stage {
     const at = iso(this.now());
     const r = this.request("use_key", id, { signed_at: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
-    const bound = await keyBinding({ target: id, role: "trade", service: "okx" });
+    const bound = await keyBinding({ target: id, secret: "trade", service: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
   }
 
@@ -485,12 +485,15 @@ export class Stage {
     tamper(shown);
     const at = iso(this.now());
     const content = await hashOf(shown);
-    const sealed = await this.seal(await OKX.signOrder(shown.request, key, at), content);
+    const sealed = await this.seal(
+      await signerOf(shown.service)!.signOrder(shown.request, key, at),
+      content,
+    );
     const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
     return [r, await this.passkey(r), sealed];
   }
-  async sign(order: Json): Promise<Json> {
-    return this.send(...(await this.signature(order)));
+  async sign(order: Json, key?: ExchangeKey): Promise<Json> {
+    return this.send(...(await this.signature(order, { key })));
   }
 
   // Shorthands.
@@ -504,10 +507,10 @@ export class Stage {
     }, seconds);
   }
   async fillLibrary(): Promise<void> {
-    for (const role of ["trade", "read"] as const) {
-      const [id, answer] = await this.addKey(role);
+    for (const secret of ["trade", "read"]) {
+      const [id, answer] = await this.addKey(secret);
       if (!answer.ok) throw new Error(answer.text as string);
-      this.keys[role] = id;
+      this.keys[secret] = id;
     }
   }
   /** An engine with its keys. */

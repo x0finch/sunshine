@@ -139,9 +139,9 @@ contracts/       what all of them must agree on: state machines
 
 A strategy is never added to the platform's code. An agent submits it over MCP (the tool
 `guide` says how), the owner approves that exact version, and it runs in a process of its own with
-no network, no files and nothing of the engine in sight. It is three files: `manifest.json` (its permissions,
+no network, no files and nothing of the engine in sight. It is three files: `manifest.json` (what it uses,
 its state, and the actions the engine sends it), `strategy.ts` (a `reducer`) and `page.html`. The engine
-reads for it, and only by the tools its permissions name: at an exchange `readMarket`, `readAccount` or both, and
+reads for it, and only by the tools its `use` names: at an exchange `readMarket`, `readAccount` or both, and
 outside addresses one by one, without a key, knowing none of those sites itself. One that sees the account
 or trades fills in no part of an outside address, or it could carry what the owner holds away in it.
 A stored version the engine cannot read, as one of the time before reducers, never runs: the engine takes
@@ -169,14 +169,21 @@ are submitted and approved like any other.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - A strategy is a plug-in that uses services (OKX, the web), and all services have the same shape.
-  `services.ts` in `packages/shared` says of each which secrets it needs, where each is kept (`keptOn`), and
-  which tools it offers with what goes in and out; a manifest approves them one to a line, each with its why.
-  In the engine a service is one file in `services/`, entered in `services.ts`, and the engine calls all alike.
+  In `packages/shared` each has a file in `services/`, entered in `services/all.ts`: which tools it offers,
+  what goes in and out of each and which secrets it takes; a manifest's `use` approves them one to a line, each
+  with its why. In the engine a service is one file in `services/` too, entered in `services.ts`, and the
+  engine calls all alike.
+- An exchange names its own secrets, as many as it has, beside how it signs. What the platform goes by is
+  `signing` alone: `auto`, the engine keeps it and signs by itself, or `manual`, the owner signs on the phone
+  each time. The names stand in no other part of the platform, and a test runs the engine with an exchange that
+  has three. What a key may do the engine judges, the same for all: one that signs by itself may only read,
+  and none may withdraw.
 - No service sees a key. It asks for a signature (`on.sign("read", query)`) and gets a signed request; what
-  is signed with the trade key goes to the owner's phone as an order. How it is signed the service's own
+  the owner signs is an order, which names its secret (`create({ secret: "trade", … })`) and is sent with
+  that key alone. How it is signed the service's own
   exchange says (`signs`), which only computes.
 - The engine lends a service its orders (`create`, `on`), and the service hands back one function, `onOrder`.
-  It is woken by a message, `signed` or `look`, does one step and says what follows (`send`, `accepted`,
+  It is woken by a message, `signed` or `look`, does one step and says what follows (`send`,
   `again`, `end`), so how an order goes is read in one place, in the service's file. `orders.ts` knows no
   service and keeps what must hold for all: stored before it is sent, sent once for a signature, when to
   look again, what a restart does. That function is in memory alone. After a restart a strategy follows its

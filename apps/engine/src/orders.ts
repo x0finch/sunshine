@@ -8,7 +8,7 @@
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
-import type { OwnerRequest, Sealed } from "@sunshine/shared/requests";
+import type { Keys as Chosen, OwnerRequest, Sealed } from "@sunshine/shared/requests";
 import type { Config } from "./config.ts";
 import { NO_KEY, type Keys } from "./keys.ts";
 import type { Seal } from "./seal.ts";
@@ -50,6 +50,8 @@ export interface Wanted {
   order: Order;
   why: string;
   minutes: number;
+  /** Which of the strategy's keys the owner is to sign it with, by its service's name for it. */
+  secret: string;
   content: Content;
   /** What it is, in one line, and in full. */
   title: string;
@@ -66,26 +68,21 @@ export type OrderMessage =
 export type Outcome = { result: "filled"; fill: string } | { result: "unfilled"; note: string };
 /** An order as its function has it while it takes in one message. It says what is so; whether that
  * moves the order, its state decides. */
-export interface OrderHandle {
+export interface OrderStep {
   readonly id: string;
   readonly kind: "open" | "close";
   readonly request: ShownOrder["request"];
   /** Stores that it is about to be sent, then runs `send`, once for each signature. Raises Refused,
    * and sends nothing, when it was signed with another key or may not go now. */
   send(key: string, send: () => Promise<unknown>): Promise<unknown>;
-  /** It is there, and its result is still to come. */
-  accepted(): void;
   /** It is not there. The owner is asked to sign again as soon as the last signature can no longer be
    * accepted, and not before. */
   again(note?: string): void;
   end(outcome: Outcome): void;
 }
-/** `reader`: the read-only key it was proposed with. */
-export type OnMessage = (
-  message: OrderMessage,
-  order: OrderHandle,
-  reader: string | null,
-) => Promise<void>;
+/** `keys`: those the strategy had when it proposed the order. When it was sent and this says nothing
+ * more, the exchange took it; when this raises after that, nobody knows whether it did. */
+export type OnMessage = (message: OrderMessage, order: OrderStep, keys: Chosen) => Promise<void>;
 /** What a service has of the orders while a strategy calls it. */
 export interface OrderTools {
   create(wanted: Wanted): Promise<string>;
@@ -127,7 +124,7 @@ export class Orders {
   needsKey(id: string): boolean {
     return this.#store
       .all("order", ...OPEN)
-      .some((o) => id === o.data.reader || id === o.data.shown.key);
+      .some((o) => [o.data.shown.key, ...Object.values(o.data.keys)].includes(id));
   }
 
   // A strategy proposes.
@@ -170,7 +167,7 @@ export class Orders {
     const store = this.#store;
     const run = store.the("strategy_run", strategy);
     const { manifest, keys: chosen, version } = run.data;
-    const { kind, order, content, title, lines, signatureSeconds } = wanted;
+    const { kind, order, content, title, lines, secret, signatureSeconds } = wanted;
     const why = wanted.why.trim();
     if (run.state === "finishing") throw new Refused("策略正在下线，不能再提单");
     if (kind === "open" && this.#paused(strategy)) throw new Refused("已暂停开仓");
@@ -180,12 +177,13 @@ export class Orders {
     const now = store.now();
     const keep = Math.min(Math.max(wanted.minutes || 0, 2), LONGEST_MINUTES);
     const id = String(store.next("order"));
-    const trade = chosen.trade!;
+    const key = chosen[secret];
+    if (key === undefined) throw new Refused(NO_KEY);
     const shown: ShownOrder = {
       ...content,
       id,
-      key: trade,
-      account: this.#keys.accountName(trade),
+      key,
+      account: this.#keys.accountName(key),
       strategy: manifest.name,
       demo: this.#config.demo,
       expires_at: iso(plus(now, keep * 60)),
@@ -193,7 +191,7 @@ export class Orders {
     const hash = await hashOf(shown);
     return {
       ...{ id, strategy, version, kind, order, why, shown, title, lines },
-      reader: chosen.read,
+      keys: chosen,
       signature_seconds: signatureSeconds,
       hash: hex(hash),
       created_at: iso(now),
@@ -280,7 +278,7 @@ export class Orders {
       said = true;
       work();
     };
-    const send: OrderHandle["send"] = async (key, go) => {
+    const send: OrderStep["send"] = async (key, go) => {
       if (sent) throw new Error("a signature is sent once");
       this.#record(o, key, request);
       sent = true;
@@ -293,14 +291,9 @@ export class Orders {
     };
     const refused = (expired: boolean, note: string): void =>
       void this.#move(o, "REFUSED", { signature_expired: expired }, { note: cut(note, 200) });
-    let accepted = false;
-    const handle: OrderHandle = {
+    const handle: OrderStep = {
       ...this.#handle(o),
       send,
-      accepted: says(() => {
-        accepted = true;
-        this.#keys.answered(o.data.shown.key);
-      }),
       again: (note = "") => says(() => refused(true, note))(),
       end: (outcome) =>
         says(() => {
@@ -308,9 +301,11 @@ export class Orders {
           else refused(false, outcome.note);
         })(),
     };
+    let taken = true;
     try {
-      await onMessage({ type: "signed", signed, at }, handle, o.data.reader);
+      await onMessage({ type: "signed", signed, at }, handle, o.data.keys);
     } catch (e) {
+      taken = false;
       if (!sent) {
         if (e instanceof Refused) return e.message;
         log.error(`order ${o.id}`, e);
@@ -320,15 +315,17 @@ export class Orders {
       log.warn(`order ${o.id}: no answer to sending that can be read: ${messageOf(e)}`);
     }
     if (!sent) return "这张单没有发送，请再签一次";
-    if (!said) this.#move(o, "NO_ANSWER");
-    if (accepted) {
+    if (said) return "";
+    if (!taken) this.#move(o, "NO_ANSWER");
+    else {
+      this.#keys.answered(o.data.shown.key);
       await this.#look(o);
       if (o.state === "sent") this.#watch(o.id);
     }
     return "";
   }
 
-  #handle({ id, data }: Stored): Pick<OrderHandle, "id" | "kind" | "request"> {
+  #handle({ id, data }: Stored): Pick<OrderStep, "id" | "kind" | "request"> {
     return { id, kind: data.kind, request: data.shown.request };
   }
 
@@ -336,7 +333,7 @@ export class Orders {
    * as it is now, for checking it took a while, and nothing in here waits. */
   #record(o: Stored, key: string, request: SignOrder): void {
     if (!this.#keys.signs(o.data.shown.key, key))
-      throw new Refused("签名用的不是这个策略的交易密钥，没有发送");
+      throw new Refused("签名用的不是这张单要的密钥，没有发送");
     const signedAt = new Date(request.signed_at);
     const why = this.#refusal(o, signedAt);
     if (why) {
@@ -392,10 +389,9 @@ export class Orders {
       moved = true;
       this.#move(o, ...given);
     };
-    const handle: OrderHandle = {
+    const handle: OrderStep = {
       ...this.#handle(o),
       send: () => Promise.reject(new Error("only what was just signed is sent")),
-      accepted: () => {},
       again: () => {
         if (this.#store.the("order", o.id).state !== "checking") return;
         move("NOT_FOUND", { request_window_closed: closed }, {});
@@ -406,7 +402,7 @@ export class Orders {
           : move("CANCEL_FOUND", {}, { note: outcome.note }),
     };
     try {
-      await onMessage({ type: "look" }, handle, o.data.reader);
+      await onMessage({ type: "look" }, handle, o.data.keys);
     } catch (e) {
       log.warn(`order ${o.id}: looking it up failed: ${nameOf(e)}`);
     }

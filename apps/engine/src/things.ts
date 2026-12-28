@@ -4,7 +4,6 @@ import type { Manifest } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
-export type Role = "trade" | "read";
 /** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
 export interface EndedOrder {
@@ -20,7 +19,8 @@ export interface OrderData {
   id: string;
   strategy: string;
   version: string;
-  reader: string | null;
+  /** The keys the strategy had when it asked for it: the order is looked up with them. */
+  keys: Keys;
   kind: "open" | "close";
   order: Order;
   why: string;
@@ -75,8 +75,9 @@ export interface VersionData {
 
 export interface KeyData {
   name: string;
-  role: Role;
   service: string;
+  /** Which of the service's keys it is. */
+  secret: string;
   account: string;
   account_name: string;
   main: boolean;

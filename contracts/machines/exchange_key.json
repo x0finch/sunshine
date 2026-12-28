@@ -21,7 +21,7 @@
     "removed": { "label": "已移除", "meaning": "The administrator removed it.", "final": true }
   },
   "events": {
-    "CONFIRMED": "The exchange said whose it is, and its permissions fit its role.",
+    "CONFIRMED": "The exchange said whose it is, and its permissions fit what it is for.",
     "REFUSED": "The exchange refused it, did not answer, or it may do too much or too little.",
     "EXCHANGE_REFUSED": "A later check: the exchange accepts it no more.",
     "REMOVED": "The administrator removed it."

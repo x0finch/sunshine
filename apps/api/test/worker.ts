@@ -134,7 +134,7 @@ export const request = (
 export async function ask(w: Worker, owner: Session, r: OwnerRequest): Promise<Response> {
   const assertion = needsPasskey(r.kind) ? await owner.key.sign(r) : null;
   const locked =
-    r.kind === "add_key" && r.role === "trade"
+    r.kind === "add_key" && r.secret === "trade"
       ? { credential: "c", iv: "i", data: "locked" }
       : null;
   const sealed = SEALED.has(r.kind) ? { key: "k", iv: "i", data: "d" } : null;

@@ -8,7 +8,7 @@ import type { Keys } from "./requests.ts";
 export interface ShownOrder {
   id: string;
   service: string;
-  /** The trade key it is to be signed with. */
+  /** The key it is to be signed with. */
   key: string;
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
   account: string;
@@ -88,8 +88,10 @@ export interface KeyRecord {
   id: string;
   state: string;
   name: string;
-  role: "trade" | "read";
   service: string;
+  /** Which of the service's keys it is, and who signs with it: the engine by itself or the owner. */
+  secret: string;
+  signing: "auto" | "manual";
   /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
   account_name: string;

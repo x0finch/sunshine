@@ -1,12 +1,11 @@
 // Any other site there is: it takes no secret. Which address, and what stands in it, the owner approved
 // with the strategy's version.
-import type { WebSpec } from "@sunshine/shared/services";
+import type { Specs } from "@sunshine/shared/services";
 import type { Service } from "./service.ts";
 
-export const web: Service<WebSpec> = {
+export const web: Service<Specs["web"]> = {
   title: "外部网站",
   reach: "public",
-  secrets: {},
   signs: null,
   tools: {
     fetch({ url, ...given }, on) {

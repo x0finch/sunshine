@@ -7,7 +7,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
-import { exchangeName, signerOf } from "@sunshine/exchanges/request";
+import { exchangeName, secretWord, signerOf } from "@sunshine/exchanges/request";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
@@ -16,10 +16,11 @@ import { Do, Sheet } from "@/parts/sheet";
 import { alone } from "./alone";
 import { open as unlock, timed, touch, whyUnsigned, wipe } from "./vault";
 
-/** Uses a trade key for one signed question that trades nothing: the exchange stops one that is
+/** Uses a key the owner signs with for one signed question that trades nothing: the exchange stops one that is
  * bound to no IP and lies unused. */
 export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }) {
   const { of, engine, onClose } = p;
+  const word = `${secretWord(of.service, of.secret)}密钥`;
   const me = useMe();
   const client = useQueryClient();
   const [state, setState] = useState(() => initial("confirm_dialog"));
@@ -56,7 +57,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
           exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signed_at),
         )
         .finally(() => wipe(secret));
-      const bound = await keyBinding({ target: of.id, role: of.role, service: of.service });
+      const bound = await keyBinding({ target: of.id, secret: of.secret, service: of.service });
       envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
     } catch (e) {
       move("SIGN_FAILED");
@@ -67,7 +68,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
     try {
       const r = await send(envelope);
       if (r.state === "applied") {
-        toast.success(`交易密钥“${of.name}” 可以继续用了`);
+        toast.success(`${word}“${of.name}” 可以继续用了`);
         await client.invalidateQueries();
         return onClose();
       }
@@ -94,7 +95,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       }
     >
       <p className="text-muted-foreground">
-        太久没用的交易密钥会被 {exchangeName(of.service)} 停用。用一次只是查询账户，不下单。
+        太久没用的{word}会被 {exchangeName(of.service)} 停用。用一次只是查询账户，不下单。
       </p>
     </Sheet>
   );

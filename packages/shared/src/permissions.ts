@@ -20,7 +20,7 @@ function wordsFor(line: Line, title: string): Permission {
   return { says: `${title} ${url}`, more, why };
 }
 export const permissionsOf = (m: Manifest): Permission[] =>
-  m.permissions.map((line) => {
+  m.use.map((line) => {
     // What the line brings along needs no words of its own.
     const [named] = granted([line]) as [Granted];
     return wordsFor(line, named.spec.title);
@@ -56,7 +56,7 @@ function typeOfService(id: string, all: Granted[]): string {
   });
   if (outside.length) return `{ ${outside.join("; ")} }`;
   const names = all.map((g) => JSON.stringify(g.tool)).join(" | ");
-  const trading = all.some((g) => g.spec.secrets.includes("trade"));
+  const trading = all.some((g) => g.manual.length);
   return `Pick<${type}Tools, ${names}>${trading ? " & Trading" : ""}`;
 }
 /** The types of one package, to stand beside its strategy.ts: what `sunshine` holds follows from the
@@ -65,7 +65,7 @@ export function typesOf(m: Manifest): string {
   const owned = Object.fromEntries(
     Object.entries(m.state).flatMap(([name, f]) => (f.edit ? [[name, f as Param]] : [])),
   );
-  const byService = Map.groupBy(granted(m.permissions), (g) => g.service);
+  const byService = Map.groupBy(granted(m.use), (g) => g.service);
   const permitted = [...byService].map(([id, all]) => `${id}: ${typeOfService(id, all)};`);
   const actions = [
     "start: {};",

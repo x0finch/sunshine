@@ -146,11 +146,11 @@ const FIELDS = [
   { name: "passphrase", label: "Passphrase", wrong: KEY_WRONG.passphrase },
 ];
 
-export const okx: Signer = {
+export const okx = {
   name: "OKX",
   secrets: {
-    read: { title: "OKX 只读密钥", keptOn: "engine", fields: FIELDS },
-    trade: { title: "OKX 交易密钥", keptOn: "signer", fields: FIELDS },
+    read: { title: "OKX 只读密钥", signing: "auto", fields: FIELDS },
+    trade: { title: "OKX 交易密钥", signing: "manual", fields: FIELDS },
   },
   hosts: HOSTS,
   publicPaths: ["/api/v5/public", "/api/v5/market"],
@@ -199,4 +199,4 @@ export const okx: Signer = {
     if (order && headers.expTime !== deadline(at)) return null;
     return headers["OK-ACCESS-KEY"] as string;
   },
-};
+} as const satisfies Signer;

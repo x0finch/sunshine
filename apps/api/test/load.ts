@@ -185,7 +185,8 @@ export async function fill(w: h.Worker) {
       JSON.stringify({
         id,
         name: `密钥 ${i}`,
-        role: i % 2 ? "read" : "trade",
+        secret: i % 2 ? "read" : "trade",
+        signing: i % 2 ? "auto" : "manual",
         service: "okx",
         account: String(i >> 1),
         state: "usable",

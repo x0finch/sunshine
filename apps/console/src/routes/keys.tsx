@@ -2,7 +2,7 @@ import { Input } from "@/parts/controls";
 import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { exchangeName } from "@sunshine/exchanges/request";
+import { exchangeName, secretWord } from "@sunshine/exchanges/request";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -29,11 +29,11 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { ROLE, USE_OF, type Role } from "@/words";
+import { useOf } from "@/words";
 
 export const Route = createFileRoute("/keys")({
   validateSearch: z.object({
-    add: z.enum(["read", "trade"]).optional().catch(undefined),
+    add: z.boolean().optional().catch(undefined),
     use: z.string().optional().catch(undefined),
   }),
   component: Keys,
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/keys")({
 function Keys() {
   const { add, use } = Route.useSearch();
   const go = Route.useNavigate();
-  const adding = (add: Role | undefined) => void go({ search: { add }, replace: true });
+  const adding = (add: boolean | undefined) => void go({ search: { add }, replace: true });
   const using = (use: string | undefined) => void go({ search: { use }, replace: true });
   const owner = useOwner();
   const { data } = useQuery({ ...queries.keys, enabled: owner });
@@ -56,7 +56,7 @@ function Keys() {
       <GlassButton
         aria-label="添加密钥"
         disabled={!data}
-        onClick={() => adding("read")}
+        onClick={() => adding(true)}
         className={beside}
       >
         <Plus />
@@ -83,10 +83,12 @@ function Keys() {
     });
   };
   const usersOf = (k: KeyRecord) =>
-    strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
+    strategies.filter((s) => Object.values(s.keys).includes(k.id)).map((s) => s.name);
   const nameOf = (k: KeyRecord) => k.name || "新密钥";
   const shown = data.keys.find((k) => k.id === open);
-  const used = data.keys.find((k) => k.id === use && k.role === "trade" && k.state === "usable");
+  const used = data.keys.find(
+    (k) => k.id === use && k.signing === "manual" && k.state === "usable",
+  );
   const idle = (k: KeyRecord) => k.state === "usable" && k.use === "idle";
   return (
     <Sub title="密钥" back="/settings">
@@ -132,11 +134,11 @@ function Keys() {
                 <Row
                   key={k.id}
                   onClick={() => setOpen(k.id)}
-                  face={<Emblem icon={k.role === "trade" ? FingerprintPattern : Eye} />}
+                  face={<Emblem icon={k.signing === "manual" ? FingerprintPattern : Eye} />}
                   title={nameOf(k)}
                   under={
                     <Parts>
-                      <span>{ROLE[k.role]}</span>
+                      <span>{secretWord(k.service, k.secret)}</span>
                       {k.state !== "usable" && (
                         <span className={k.state === "dead" ? "text-destructive" : ""}>
                           {label("exchange_key", k.state)}
@@ -204,7 +206,7 @@ function Keys() {
           <div className="-mx-5 -mt-4">
             <Facts
               list={[
-                ["用途", USE_OF[shown.role]],
+                ["用途", useOf(shown.service, shown.secret)],
                 ["账户", shown.account],
                 [
                   "状态",
@@ -227,7 +229,7 @@ function Keys() {
       {!data.keys.length && <Empty>还没有密钥</Empty>}
       {plus}
       <Sheets>
-        {add && <AddKey library={data} role={add} onClose={() => adding(undefined)} />}
+        {add && <AddKey library={data} onClose={() => adding(undefined)} />}
         {used && <UseKey of={used} engine={data.seal_key} onClose={() => using(undefined)} />}
       </Sheets>
       <Sheet

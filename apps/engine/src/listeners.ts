@@ -6,7 +6,6 @@ import type { Message } from "@sunshine/shared/records";
 import { readPackage } from "@sunshine/shared/package";
 import type { Engine } from "./app.ts";
 import { CREATED, type Change } from "./bus.ts";
-import { wordOf } from "./keys.ts";
 import { endOf } from "./orders.ts";
 
 /** After this many falls in a row the owner hears of it once more. */
@@ -133,10 +132,10 @@ export function listen(engine: Engine): void {
 
   bus.on("exchange_key", "owner", ({ thing, effects }) => {
     if (!effects.includes("notify")) return;
-    const { name, role, reason } = thing.data;
+    const { name, reason } = thing.data;
     const names = runs.withKey(thing.id).join("、");
     notices.say("key", {
-      ...{ tone: "bad", what: "不能用了", of: `${wordOf(role)}密钥“${name}”`, quote: null },
+      ...{ tone: "bad", what: "不能用了", of: `${keys.word(thing)}密钥“${name}”`, quote: null },
       lines: [reason, names && `${names} 要换一把才能继续下单`],
       open: { label: "去看密钥", path: "/keys" },
     });
@@ -144,9 +143,14 @@ export function listen(engine: Engine): void {
   bus.on("key_use", "owner", ({ thing, effects }) => {
     const idle = keys.idle(thing.id);
     if (!effects.includes("notify") || idle === null) return;
-    const { name } = store.the("exchange_key", thing.id).data;
+    const key = store.the("exchange_key", thing.id);
     notices.say("key", {
-      ...{ tone: "bad", what: "快被停用", of: `交易密钥“${name}”`, quote: null },
+      ...{
+        tone: "bad",
+        what: "快被停用",
+        of: `${keys.word(key)}密钥“${key.data.name}”`,
+        quote: null,
+      },
       lines: [`已经 ${idle.days} 天没用了，满 ${idle.most} 天交易所会停用它`, "用一次，就能继续用"],
       open: { label: "去用一次", path: `/keys?use=${thing.id}` },
     });

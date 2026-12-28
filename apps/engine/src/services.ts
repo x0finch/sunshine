@@ -5,28 +5,30 @@ import { MOMENT, SECONDS_IN } from "@sunshine/shared/fields";
 import {
   granted,
   type Granted,
-  type Permissions,
   type ServiceId,
   type ServiceSpec,
   type Specs,
+  type Use,
 } from "@sunshine/shared/services";
+import type { Query, SignedOrderRequest } from "@sunshine/exchanges/request";
+import type { Keys as Chosen } from "@sunshine/shared/requests";
 import type { Door } from "./door.ts";
 import type { Keys } from "./keys.ts";
-import type { OrderTools } from "./orders.ts";
+import type { OrderTools, Wanted } from "./orders.ts";
 import { okx } from "./services/okx.ts";
-import type { Net, OnOrder, Service } from "./services/service.ts";
+import type { Net, OnOrder, Service, Signs } from "./services/service.ts";
 import { web } from "./services/web.ts";
 import { Refused } from "./util.ts";
 
 export const SERVICES: { readonly [K in ServiceId]: Service<Specs[K]> } = { okx, web };
 /** One of them, whichever: its own types are let go of. */
-export type AnyService = Pick<Service<ServiceSpec>, "title" | "reach" | "signs" | "secrets">;
+export type AnyService = Pick<Service<ServiceSpec>, "title" | "reach"> & { signs: Signs | null };
 export const serviceOf = (id: string): AnyService | null =>
-  Object.hasOwn(SERVICES, id) ? (SERVICES[id as ServiceId] as AnyService) : null;
+  Object.hasOwn(SERVICES, id) ? SERVICES[id as ServiceId] : null;
 
-/** Who calls: the read-only key it was given and its orders. */
+/** Who calls: the keys it was given and its orders. */
 export interface Caller {
-  reader: string | null;
+  keys: Chosen;
   orders: OrderTools;
 }
 const object = (v: unknown): v is Record<string, unknown> =>
@@ -41,14 +43,9 @@ export class Services {
   }
 
   /** Runs the tool a strategy asks for. Raises Refused unless the owner approved it. */
-  async use(
-    permissions: Permissions,
-    asked: unknown,
-    given: unknown,
-    caller: Caller,
-  ): Promise<unknown> {
+  async use(use: Use, asked: unknown, given: unknown, caller: Caller): Promise<unknown> {
     const said = JSON.stringify(asked);
-    const found = granted(permissions).find((g) => JSON.stringify(g.path) === said);
+    const found = granted(use).find((g) => JSON.stringify(g.path) === said);
     if (found === undefined) throw new Refused(`它的 manifest 没有写要用 ${said}`);
     const { service, tool, spec, path } = found;
     const net = this.#door.for(service, SERVICES[service].reach);
@@ -68,21 +65,43 @@ export class Services {
     return spec.output.parse(answer);
   }
 
-  #lent({ service, spec }: Granted, net: Net, { reader, orders }: Caller): object {
+  /** What a tool may do with the secrets it names, which is all it gets of them: those the engine signs
+   * with it signs with, and with those the owner signs with it may only ask for an order. */
+  #lent({ service, auto, manual }: Granted, net: Net, { keys, orders }: Caller): object {
+    const signer = (keyOf: (secret: string) => string | null) => ({
+      sign: (secret: string, query: Query) => {
+        if (!auto.includes(secret)) throw new Refused(`the engine does not sign with ${secret}`);
+        return this.#keys.sign(keyOf(secret), query);
+      },
+    });
     const lent: Record<string, unknown> = {};
-    if (spec.secrets.includes("read"))
-      lent.sign = (_: "read", query: Parameters<Keys["sign"]>[1]) => this.#keys.sign(reader, query);
-    if (spec.secrets.includes("trade"))
+    if (auto.length)
+      Object.assign(
+        lent,
+        signer((secret) => keys[secret] ?? null),
+      );
+    if (manual.length)
       lent.orders = {
-        create: (wanted: Parameters<OrderTools["create"]>[0]) =>
-          orders.create({ ...wanted, content: { ...wanted.content, service } }),
+        create: (wanted: Wanted) => {
+          if (!manual.includes(wanted.secret))
+            throw new Refused(`the owner signs no order with ${wanted.secret}`);
+          return orders.create({ ...wanted, content: { ...wanted.content, service } });
+        },
         on: (id: string, onOrder: OnOrder<ServiceSpec["secrets"]>) =>
-          orders.on(id, (message, order, by) =>
-            onOrder(message, order, {
-              ...net,
-              sign: (_, query) => this.#keys.sign(this.#keys.usable(by), query),
-            }),
-          ),
+          orders.on(id, (message, step, had) => {
+            const send = (signed: unknown): Promise<unknown> => {
+              if (message.type !== "signed") throw new Error("only what was just signed is sent");
+              const { format } = serviceOf(service)!.signs!;
+              const key = format.readSigner(step.request, signed, message.at);
+              if (key === null) throw new Refused("签名的格式不对，没有发送");
+              // readSigner held it to exactly this request and its signature.
+              const { url, ...how } = signed as SignedOrderRequest;
+              return step.send(key, () => net.fetch(url, how));
+            };
+            // Another key of the same account will do once the one it had is gone.
+            const on = { ...net, ...signer((secret) => this.#keys.usable(had[secret] ?? null)) };
+            return onOrder(message, { ...step, send }, on);
+          }),
       };
     return lent;
   }

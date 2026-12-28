@@ -1,7 +1,7 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
 import { z } from "zod";
-import { granted, permissionProblems, Permissions } from "./services.ts";
+import { granted, Use, useProblems } from "./services.ts";
 import {
   few,
   field,
@@ -80,7 +80,7 @@ export const every = (said: string): number =>
 export const Manifest = z.strictObject({
   id: slug,
   name: z.string().max(40).regex(/\S/, "名字不能是空的"),
-  permissions: Permissions,
+  use: Use,
   state: few(60, z.record(field, Field)).default({}),
   actions: few(30, z.record(key, Act)).default({}),
 });
@@ -92,29 +92,29 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
   const read = Manifest.safeParse(source);
   if (read.success) return { readable: true, manifest: read.data };
   const { id = "", name = "" } = (source ?? {}) as Record<string, unknown>;
-  const nothing = { permissions: [], state: {}, actions: {} };
+  const nothing = { use: [], state: {}, actions: {} };
   return { readable: false, manifest: { id: String(id), name: String(name || id), ...nothing } };
 }
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
-const personalTools = (m: Manifest) => granted(m.permissions).filter((g) => g.spec.secrets.length);
+const personalTools = (m: Manifest) => granted(m.use).filter((g) => g.spec.secrets.length);
 /** The one service it has that takes the owner's keys, or null. */
 export const keyedBy = (m: Manifest): string | null => personalTools(m)[0]?.service ?? null;
 /** What it stores may hold what the owner has, so nothing it writes itself may go out. */
 export const personal = (m: Manifest): boolean => personalTools(m).length > 0;
-/** The keys the owner picks for it: those its tools take. */
-export const keysOf = (m: Manifest): ("trade" | "read")[] => {
-  const taken = new Set(personalTools(m).flatMap((g) => g.spec.secrets));
-  return (["trade", "read"] as const).filter((role) => taken.has(role));
+/** The keys the owner picks for it, by the service's own names: those its tools take, first the ones
+ * the owner signs with. */
+export const keysOf = (m: Manifest): string[] => {
+  const all = personalTools(m);
+  return [...new Set([...all.flatMap((g) => g.manual), ...all.flatMap((g) => g.auto)])];
 };
 /** Whether it asks the owner to sign anything. */
-export const trades = (m: Manifest): boolean => keysOf(m).includes("trade");
+export const trades = (m: Manifest): boolean => personalTools(m).some((g) => g.manual.length);
 /** Whether it reads the account itself, and not only the platform for its orders. */
-export const reads = (m: Manifest): boolean =>
-  personalTools(m).some((g) => !g.spec.secrets.includes("trade"));
+export const reads = (m: Manifest): boolean => personalTools(m).some((g) => !g.manual.length);
 /** Whether its code fills in anything that a stranger reads. */
 export const varies = (m: Manifest): boolean =>
-  m.permissions.some((line) => "free" in line && line.free.length > 0);
+  m.use.some((line) => "free" in line && line.free.length > 0);
 
 const pick = <T, U>(of: Record<string, T>, take: (v: T) => U | null): Record<string, U> =>
   Object.fromEntries(
@@ -155,7 +155,7 @@ function manifestProblems(m: Manifest): string[] {
     if (taken.includes(name)) out.push(`manifest.json actions.${name}: the name is taken`);
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)
     out.push(`manifest.json state: at most ${MOST_ON_OVERVIEW} fields stand on the overview`);
-  out.push(...permissionProblems(m.permissions).map((problem) => `manifest.json ${problem}`));
+  out.push(...useProblems(m.use).map((problem) => `manifest.json ${problem}`));
   if (!Object.keys(m.actions).length)
     out.push("manifest.json actions: nothing would ever call the reducer");
   return out;

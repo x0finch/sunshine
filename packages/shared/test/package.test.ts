@@ -30,12 +30,11 @@ const why = (edit: (m: any) => void): string => {
   return r.ok ? "" : r.problems.join("\n");
 };
 const SITE = "https://www.deribit.com/api/v2/public/ticker";
-const trading = (m: any): void =>
-  void m.permissions.push({ tool: "okx.proposeOrder", why: "买卖期权" });
+const trading = (m: any): void => void m.use.push({ tool: "okx.proposeOrder", why: "买卖期权" });
 const web =
   (fixed: object = {}, more: object = {}) =>
   (m: any): void =>
-    void m.permissions.push({
+    void m.use.push({
       ...{ tool: "web.fetch", as: "dvol", fixed: { url: SITE, ...fixed }, why: "判断贵不贵" },
       ...more,
     });
@@ -62,20 +61,16 @@ describe("a package", () => {
   it.each([
     [
       "a tool nobody knows",
-      (v: any) => (v.permissions[0].tool = "okx.withdraw"),
+      (v: any) => (v.use[0].tool = "okx.withdraw"),
       "tool is one of okx.readMarket, okx.readAccount, okx.proposeOrder, web.fetch",
     ],
     [
       "one that comes with another",
-      (v: any) => (v.permissions[0].tool = "okx.followOrder"),
+      (v: any) => (v.use[0].tool = "okx.followOrder"),
       "tool is one of",
     ],
-    ["no reason for one", (v: any) => delete v.permissions[0].why, "why"],
-    [
-      "a line said twice",
-      (v: any) => v.permissions.push(v.permissions[0]),
-      "ctx.okx.readMarket is there twice",
-    ],
+    ["no reason for one", (v: any) => delete v.use[0].why, "why"],
+    ["a line said twice", (v: any) => v.use.push(v.use[0]), "ctx.okx.readMarket is there twice"],
     ["two of a name", (v: any) => (web()(v), web()(v)), "ctx.web.dvol is there twice"],
     ["an address with a query", web({ url: `${SITE}?a=1` }), "url"],
     ["one that is not https", web({ url: "http://a.com/x" }), "url"],
@@ -92,7 +87,7 @@ describe("a package", () => {
     [
       "one that sees the account and does",
       (v: any) => {
-        v.permissions[0].tool = "okx.readAccount";
+        v.use[0].tool = "okx.readAccount";
         web({}, { free: ["q"] })(v);
       },
       "fills in nothing of an outside address",
@@ -163,7 +158,7 @@ describe("what a package may do", () => {
   it("is said to the owner in words, each with what it is held to and why", () => {
     const m = manifest((v) => {
       trading(v);
-      v.permissions.push({ tool: "okx.readAccount", why: "看持仓" });
+      v.use.push({ tool: "okx.readAccount", why: "看持仓" });
       web({ currency: "BTC", from: "{now-30d}" })(v);
     });
     expect(permissionsOf(m)).toEqual([

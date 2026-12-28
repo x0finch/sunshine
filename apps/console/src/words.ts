@@ -1,3 +1,4 @@
+import { secretOf, secretWord } from "@sunshine/exchanges/request";
 import type { StrategyRecord, Transition } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
 
@@ -75,9 +76,12 @@ export const story = (t: Transition, owner: boolean): [string, string] => {
   return [who === "你" && !owner ? "管理员" : who, what];
 };
 
-export const ROLE = { trade: "交易", read: "只读" } as const;
-export const USE_OF = { trade: "交易，你下单时签名用", read: "只读，引擎查询用" } as const;
-export type Role = keyof typeof ROLE;
+const SIGNED_BY = { manual: "你下单时签名用", auto: "引擎查询用" } as const;
+/** What a key is for, by who signs with it. */
+export const useOf = (service: string, secret: string): string => {
+  const { signing } = secretOf(service, secret) ?? { signing: "manual" as const };
+  return `${secretWord(service, secret)}，${SIGNED_BY[signing]}`;
+};
 
 const ORDER_NOW: Record<string, string> = {
   recorded: "已签名，引擎正在发送",

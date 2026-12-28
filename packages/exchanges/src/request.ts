@@ -3,7 +3,7 @@
 // lead to trading.ts or to another library; apps/engine/test/request.test.ts holds it to that.
 import { okx } from "./okx/request.ts";
 import { titleOf, type OrderSummary } from "./summary.ts";
-import type { OrderRequest, Signer } from "./types.ts";
+import type { OrderRequest, SecretSpec, Signer } from "./types.ts";
 
 export { headOf, linesOf, priceOf, sizeOf, titleOf, type OrderSummary } from "./summary.ts";
 export type * from "./types.ts";
@@ -15,6 +15,17 @@ export const SIGNERS = { okx } satisfies Record<string, Signer>;
 export const signerOf = (service: string): Signer | null =>
   Object.hasOwn(SIGNERS, service) ? SIGNERS[service as keyof typeof SIGNERS] : null;
 export const exchangeName = (service: string): string => signerOf(service)?.name ?? service;
+
+/** One of a service's keys, by the name the service gave it. */
+export const secretOf = (service: string, secret: string): SecretSpec | null => {
+  const secrets = signerOf(service)?.secrets ?? {};
+  return Object.hasOwn(secrets, secret) ? secrets[secret]! : null;
+};
+/** What sort of key it is, for where the exchange is named already: "交易" of "OKX 交易密钥". */
+export const secretWord = (service: string, secret: string): string => {
+  const title = secretOf(service, secret)?.title ?? secret;
+  return title.replace(`${exchangeName(service)} `, "").replace(/密钥$/, "");
+};
 
 interface Proposed {
   service: string;
