@@ -3,7 +3,7 @@
 // An example of a strategy that trades: every order waits for the owner's signature. It counts in
 // BTC, the coin these options are priced and settled in.
 import Decimal from "decimal.js";
-import type { Context, EndedOrder, Owned, Reducer } from "sunshine";
+import type { Action, Context, Owned, Reducer } from "sunshine";
 
 interface Held {
   instrument: string;
@@ -12,8 +12,9 @@ interface Held {
   unit: string;
   cost: string;
 }
+type Status = "watching" | "opening" | "holding" | "closing";
 interface State {
-  status: "watching" | "opening" | "holding" | "closing";
+  status: Status;
   /** The order that is out, and what it would bring or give away. */
   asked: (Held & { id: string }) | null;
   held: Held | null;
@@ -27,6 +28,9 @@ interface State {
   spot: number;
 }
 type Now = State & Readonly<Owned>;
+type On<K extends Action["type"]> = Action & { type: K };
+type Moves = { [K in Action["type"]]?: (state: Now, action: On<K>, ctx: Context) => void };
+
 export const initial: State = {
   ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quiet_until: 0 },
   ...{ funds: 0, summary: "等机会", iv: null, spot: 0 },
@@ -39,29 +43,50 @@ const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
 const expiryOf = (day: string): number =>
   Date.UTC(2000 + Number(day.slice(0, 2)), Number(day.slice(2, 4)) - 1, Number(day.slice(4)), 8);
 
+// What it does in each state when something happens. What is not here is ignored there.
+const machine: Record<Status, Moves> = {
+  watching: { look: lookToBuy, close: nothingToClose },
+  opening: { start: followAgain, look: readMarket, close: nothingToClose, order_ended: opened },
+  holding: { look: lookToSell, close: closeNow },
+  closing: { start: followAgain, look: readMarket, close: nothingToClose, order_ended: closed },
+};
+
 export const reducer: Reducer<State> = (state, action, ctx) => {
-  if (action.type === "start") {
-    if (state.asked) ctx.okx.follow(state.asked.id);
-    return;
-  }
-  if (action.type === "look") {
-    const instrument = readMarket(state, ctx);
-    // It ended while it was held; what it was worth last is what it made.
-    if (state.status === "holding" && over(state.held!, ctx)) settle(state);
-    if (state.status === "watching") maybeBuy(state, ctx, instrument);
-    if (state.status === "holding") maybeSell(state, ctx);
-  }
-  if (action.type === "close") {
-    if (state.status === "holding") sell(state, ctx, "你点了“平仓”。", action.share);
-    else ctx.notify("没有平仓", "现在没有可以平的仓位");
-  }
-  if (action.type === "order_ended") ended(state, action.order, ctx);
+  const go = <K extends Action["type"]>(type: K, it: On<K>) =>
+    machine[state.status][type]?.(state, it, ctx);
+  go(action.type, action);
+  if (action.type === "start") return;
   value(state, ctx);
   state.summary = SUMMARY[state.status];
 };
 
+/** Started anew while it waits for an order: only it knows which, and nobody follows it instead. */
+function followAgain(state: Now, _: Action, ctx: Context): void {
+  if (state.asked) ctx.okx.follow(state.asked.id);
+}
+
+function lookToBuy(state: Now, action: Action, ctx: Context): void {
+  maybeBuy(state, ctx, readMarket(state, action, ctx));
+}
+
+function lookToSell(state: Now, action: Action, ctx: Context): void {
+  const instrument = readMarket(state, action, ctx);
+  if (!over(state.held!, ctx)) return maybeSell(state, ctx);
+  // It ended while it was held; what it was worth last is what it made.
+  settle(state);
+  maybeBuy(state, ctx, instrument);
+}
+
+function closeNow(state: Now, { share }: On<"close">, ctx: Context): void {
+  sell(state, ctx, "你点了“平仓”。", share);
+}
+
+function nothingToClose(_: Now, __: Action, ctx: Context): void {
+  ctx.notify("没有平仓", "现在没有可以平的仓位");
+}
+
 /** Reads the market into the state, and gives the call it would buy. */
-function readMarket(state: Now, ctx: Context): string | null {
+function readMarket(state: Now, _: Action, ctx: Context): string | null {
   const [index] = ctx.okx.get("/api/v5/market/index-tickers", { instId: "BTC-USD" }) as {
     idxPx: string;
   }[];
@@ -144,31 +169,40 @@ function sell(state: Now, ctx: Context, why: string, share: number): void {
   state.status = "closing";
 }
 
-function ended(state: Now, order: EndedOrder, ctx: Context): void {
-  const { asked, held } = state;
+function opened(state: Now, { order }: On<"order_ended">, ctx: Context): void {
+  const { asked } = state;
   if (asked?.id !== order.id) return;
-  const filled = order.result === "filled";
-  state.asked = null;
-  state.quiet_until = ctx.now.getTime() + 3_600_000;
-  if (order.kind === "open") {
-    if (filled) {
-      const { id: _, ...bought } = asked;
-      state.held = bought;
-    }
-    state.status = filled ? "holding" : "watching";
+  rest(state, ctx);
+  if (order.result !== "filled") {
+    state.status = "watching";
     return;
   }
+  const { id: _, ...bought } = asked;
+  state.held = bought;
   state.status = "holding";
-  if (!filled || held === null) return;
+}
+
+function closed(state: Now, { order }: On<"order_ended">, ctx: Context): void {
+  const { asked, held } = state;
+  if (asked?.id !== order.id) return;
+  rest(state, ctx);
+  state.status = "holding";
+  if (order.result !== "filled" || held === null) return;
   const cost = new Decimal(held.cost).mul(asked.size).div(held.size);
   state.banked = plain(new Decimal(state.banked).plus(asked.cost).minus(cost));
   const left = new Decimal(held.size).minus(asked.size);
-  if (left.gt(0))
+  if (left.gt(0)) {
     state.held = { ...held, size: plain(left), cost: plain(new Decimal(held.cost).minus(cost)) };
-  else {
-    state.held = null;
-    state.status = "watching";
+    return;
   }
+  state.held = null;
+  state.status = "watching";
+}
+
+/** An order ended: nothing new is proposed for an hour. */
+function rest(state: Now, ctx: Context): void {
+  state.asked = null;
+  state.quiet_until = ctx.now.getTime() + 3_600_000;
 }
 
 const over = (held: Held, ctx: Context): boolean =>
