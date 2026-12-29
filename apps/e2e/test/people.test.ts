@@ -57,7 +57,8 @@ it("an agent's name is used once", async () => {
   await d.owner.menu("添加 Agent", "添加");
   await add.click();
   await d.owner.sees("先写名字");
-  await d.owner.page.getByLabel("名字").fill("claude");
+  // The message that says so has the word in its name too.
+  await d.owner.page.getByLabel("名字", { exact: true }).fill("claude");
   await add.click();
   await d.owner.sees("这个名字已经用了");
 });

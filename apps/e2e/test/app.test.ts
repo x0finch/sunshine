@@ -200,7 +200,7 @@ it("the overview says what there is in its own coin, and the day pointed at", as
   await d.owner.past({}, { "call-buyer": days });
   await d.owner.go("/");
   await d.owner.page.getByRole("img", { name: "BTC 资金历史，30 天" }).waitFor();
-  await d.owner.press("7 天");
+  await d.owner.tab("7 天");
   const chart = d.owner.page.getByRole("img", { name: "BTC 资金历史，7 天" });
   await chart.waitFor();
   const box = (await chart.boundingBox())!;

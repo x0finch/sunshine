@@ -131,6 +131,8 @@ it("with the wrong finger nothing changes", async () => {
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
   await d.owner.sees("什么都没改");
   await d.owner.press("取消");
+  // The question is gone before the next is asked.
+  await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
   await d.owner.sees("暂停中");
   await d.owner.finger(true);
   await d.owner.chosen("恢复开仓", "确定");
