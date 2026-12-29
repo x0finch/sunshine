@@ -81,10 +81,7 @@ it("a viewer sees the same and can do nothing", async () => {
     .first()
     .waitFor();
   await viewer.go("/strategies/call-buyer");
-  await viewer
-    .own()
-    .getByRole("img", { name: /盈亏图/ })
-    .waitFor();
+  await viewer.own().locator("#sum:visible, #none:visible").waitFor();
   await d.shot(viewer, "desk-viewer");
   // The page has its button all the same; what it asks for in a viewer's hands is dropped.
   await viewer
@@ -121,10 +118,7 @@ it("a viewer sees the same and can do nothing", async () => {
   await viewer.sees("动态");
   expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.go("/strategies/call-buyer");
-  await viewer
-    .own()
-    .getByRole("img", { name: /盈亏图/ })
-    .waitFor();
+  await viewer.own().locator("#sum:visible, #none:visible").waitFor();
   await d.owner.go("/people");
   await d.owner.confirm("移除 林晓", "移除");
   await d.owner.sees("已移除");
