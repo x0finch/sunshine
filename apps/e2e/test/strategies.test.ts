@@ -102,28 +102,37 @@ it("a setting changes with one signature on what it was and what it will be, or 
   const close = d.owner.own().getByRole("button", { name: "全部平仓" });
   await close.evaluate((e) => e.setAttribute("data-same", ""));
 
-  // What is set stands in the page's menu, not on the page. Chosen, nothing is signed yet: a button
-  // comes beneath that says what changes, and the passkey is asked for when it is pressed.
+  // What is set stands in the page's menu, not on the page. Chosen, nothing is signed yet: its line
+  // says what changes, and beneath there is one button that signs it and one that takes it back.
   await d.owner.menu("参数");
+  const confirm = sheet.getByRole("button", { name: "确认", exact: true });
+  const reset = sheet.getByRole("button", { name: "重置", exact: true });
   await d.owner.pick("一次最多花", "0.002 BTC");
-  const change = sheet.getByRole("button", { name: "一次最多花 0.001 BTC → 0.002 BTC" });
-  await change.waitFor();
+  await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
+  await reset.click();
+  await confirm.waitFor({ state: "detached" });
+  expect(await shown.textContent()).toBe("0.001 BTC");
+
+  // Several at once are signed as one.
+  await d.owner.pick("一次最多花", "0.002 BTC");
+  await d.owner.pick("止盈", "100%");
+  await sheet.getByText("50% → 100%").waitFor();
   await d.shot(d.owner, "phone-settings");
   expect(await params()).toEqual(before);
-  // With the wrong finger nothing changes, and why is said in its place.
+  // With the wrong finger nothing changes, and what was chosen is still there to be signed.
   await d.owner.finger(false);
-  await change.click();
-  await d.owner.sees("什么都没改");
+  await confirm.click();
+  await expect.poll(() => confirm.isEnabled()).toBe(true);
   expect(await params()).toEqual(before);
   await d.owner.finger(true);
 
-  await change.click();
+  await confirm.click();
   await d.owner.sees("参数已修改");
   // The sheet stays, with what it is now and nothing left to sign.
   await expect.poll(() => shown.textContent()).toBe("0.002 BTC");
-  await change.waitFor({ state: "detached" });
+  await confirm.waitFor({ state: "detached" });
   await d.owner.away();
-  expect(await params()).toEqual({ ...before, budget: 0.002 });
+  expect(await params()).toEqual({ ...before, budget: 0.002, takeProfit: 100 });
   // New figures go into the page that is there; it is not built again under a finger.
   expect(await close.getAttribute("data-same")).toBe("");
   await d.owner.menu("历史版本");

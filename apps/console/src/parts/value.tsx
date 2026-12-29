@@ -66,8 +66,23 @@ export function SettingOf(o: {
   was: Value;
   change: (v: Value) => void;
   readOnly: boolean;
+  /** What it is still, where `was` is only chosen and not signed yet: both stand under its name. */
+  still?: Value;
 }) {
   const { p, was, change } = o;
+  const named =
+    o.still === undefined ? (
+      p.label
+    ) : (
+      <span className="flex flex-col">
+        {p.label}
+        <span className="text-[0.8125rem] leading-5 text-new tabular-nums">
+          {o.still}
+          {p.unit} → {was}
+          {p.unit}
+        </span>
+      </span>
+    );
   const choices = choicesOf(p);
   const [held, setHeld] = useState<number | null>(null);
   const settle = () => {
@@ -75,7 +90,7 @@ export function SettingOf(o: {
     setHeld(null);
   };
   return (
-    <Line label={p.label}>
+    <Line label={named}>
       {o.readOnly || (!choices && !ranged(p)) ? (
         <Fixed p={p} value={was} />
       ) : choices ? (
