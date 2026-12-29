@@ -1,5 +1,5 @@
 {
-  "description": "What runs of a strategy. Whether it may open positions is another machine (opens_switch): a paused strategy that crashes comes back paused.",
+  "description": "What runs of a strategy. Whether it may open positions is another machine (opensSwitch): a paused strategy that crashes comes back paused.",
   "owner": "engine",
   "scope": "one per strategy",
   "initial": "draft",
@@ -48,91 +48,91 @@
       "from": ["draft", "off"],
       "on": "VERSION_CURRENT",
       "to": "starting",
-      "do": ["start_process"]
+      "do": ["startProcess"]
     },
     {
       "from": ["starting", "running", "restarting"],
       "on": "VERSION_CURRENT",
       "to": "starting",
-      "do": ["replace_process"]
+      "do": ["replaceProcess"]
     },
     {
       "from": ["starting"],
       "on": "HEARTBEAT",
       "to": "running",
-      "do": ["reconcile_positions"]
+      "do": ["reconcilePositions"]
     },
     {
       "from": ["starting", "running"],
       "on": "EXITED",
       "to": "restarting",
-      "do": ["start_backoff"]
+      "do": ["startBackoff"]
     },
     {
       "from": ["starting", "running"],
       "on": "BEAT_LOST",
       "to": "restarting",
-      "do": ["kill_process", "start_backoff"]
+      "do": ["killProcess", "startBackoff"]
     },
     {
       "from": ["restarting"],
       "on": "BACKOFF_ENDED",
       "to": "starting",
-      "do": ["start_process"]
+      "do": ["startProcess"]
     },
     {
       "from": ["starting", "running", "restarting"],
       "on": "RESTARTED",
       "to": "starting",
-      "do": ["start_process"]
+      "do": ["startProcess"]
     },
     {
       "from": ["starting", "running", "restarting"],
       "on": "TAKEN_OFF",
-      "when": "order_open",
+      "when": "orderOpen",
       "to": "finishing"
     },
     {
       "from": ["starting", "running", "restarting", "finishing"],
       "on": "TAKEN_OFF",
       "to": "stopping",
-      "do": ["wind_down"]
+      "do": ["windDown"]
     },
     {
       "from": ["finishing"],
       "on": "ORDERS_ENDED",
       "to": "stopping",
-      "do": ["wind_down"]
+      "do": ["windDown"]
     },
     {
       "from": ["finishing"],
       "on": "VERSION_CURRENT",
       "to": "starting",
-      "do": ["replace_process"]
+      "do": ["replaceProcess"]
     },
     {
       "from": ["finishing"],
       "on": "EXITED",
       "to": "finishing",
-      "do": ["start_backoff"]
+      "do": ["startBackoff"]
     },
     {
       "from": ["finishing"],
       "on": "BEAT_LOST",
       "to": "finishing",
-      "do": ["kill_process", "start_backoff"]
+      "do": ["killProcess", "startBackoff"]
     },
     {
       "from": ["finishing"],
       "on": "BACKOFF_ENDED",
       "to": "finishing",
-      "do": ["start_process"]
+      "do": ["startProcess"]
     },
     {
       "from": ["finishing"],
       "on": "RESTARTED",
       "to": "finishing",
-      "do": ["start_process"]
+      "do": ["startProcess"]
     },
     {
       "from": ["stopping"],

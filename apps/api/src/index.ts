@@ -46,7 +46,7 @@ const setupCode = async (c: C, code: unknown) => {
 const invited = async (c: C, token: unknown) => {
   await sweep(c.env.DB);
   const u = await c.env.DB.prepare(
-    "SELECT id, name FROM users WHERE invite_hash = ? AND state = 'invited'",
+    "SELECT id, name FROM users WHERE inviteHash = ? AND state = 'invited'",
   )
     .bind(await secretHash(String(token)))
     .first<{ id: string; name: string }>();
@@ -77,7 +77,7 @@ export const ROUTES: Route[] = (
           role,
           name,
           setup: owner === null,
-          rp_id: c.env.RP_ID,
+          rpId: c.env.RP_ID,
           origin: c.env.ORIGIN,
           now: iso(),
         });
@@ -136,7 +136,7 @@ export const ROUTES: Route[] = (
         const key = await passkeys.readRegistration(c.env, "setup", b.response as Registration);
         await c.env.DB.batch([
           c.env.DB.prepare(
-            "INSERT INTO users (id, role, name, state, created_at) VALUES ('owner', 'owner', '管理员', 'active', ?)",
+            "INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', ?)",
           ).bind(iso()),
           addKey(c.env, "owner", key),
         ]);
@@ -316,7 +316,7 @@ async function whoIs(c: C): Promise<Caller> {
   if (bearer !== undefined) {
     const hash = await secretHash(bearer);
     if (hash === c.env.ENGINE_HASH) return { role: "engine", id: "engine", name: "engine" };
-    const a = await c.env.DB.prepare("SELECT id, name, state FROM agents WHERE credential_hash = ?")
+    const a = await c.env.DB.prepare("SELECT id, name, state FROM agents WHERE credentialHash = ?")
       .bind(hash)
       .first<{ id: string; name: string; state: string }>();
     if (a?.state === "added") {
@@ -328,7 +328,7 @@ async function whoIs(c: C): Promise<Caller> {
   const session = getCookie(c, cookieName(c.env));
   if (session === undefined) return nobody;
   const u = await c.env.DB.prepare(
-    "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.hash = ? AND s.expires_at > ? AND u.state = 'active'",
+    "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.userId WHERE s.hash = ? AND s.expiresAt > ? AND u.state = 'active'",
   )
     .bind(await secretHash(session), iso())
     .first<Caller>();

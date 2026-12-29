@@ -37,13 +37,13 @@ export async function signedByOwner(
   a: Assertion | null,
   config: Config,
 ): Promise<boolean> {
-  const key = config.owner.find((k) => k.credential_id === a?.credentialId);
+  const key = config.owner.find((k) => k.credentialId === a?.credentialId);
   if (a === null || key === undefined) return false;
   try {
     const r = await verifyAuthenticationResponse({
       response: {
-        id: key.credential_id,
-        rawId: key.credential_id,
+        id: key.credentialId,
+        rawId: key.credentialId,
         type: "public-key",
         clientExtensionResults: {},
         response: {
@@ -56,7 +56,7 @@ export async function signedByOwner(
       expectedOrigin: config.origin,
       expectedRPID: config.rpId,
       requireUserVerification: true,
-      credential: { id: key.credential_id, publicKey: await coseOf(key.spki), counter: 0 },
+      credential: { id: key.credentialId, publicKey: await coseOf(key.spki), counter: 0 },
     });
     return r.verified;
   } catch {

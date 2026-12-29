@@ -21,7 +21,7 @@ interface State {
   /** What it could be sold for now, in BTC; null without a quote. */
   worth: string | null;
   banked: string;
-  quiet_until: number;
+  quietUntil: number;
   funds: number;
   summary: string;
   iv: number | null;
@@ -37,7 +37,7 @@ type Move<K extends Action["type"]> = (
 type Moves = { [K in Action["type"]]?: Move<K> };
 
 export const initial: State = {
-  ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quiet_until: 0 },
+  ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quietUntil: 0 },
   ...{ funds: 0, summary: "等机会", iv: null, spot: 0 },
 };
 
@@ -51,9 +51,9 @@ const expiryOf = (day: string): number =>
 // What it does in each state when something happens. What is not here is ignored there.
 const machine: Record<Status, Moves> = {
   watching: { look: lookToBuy, close: nothingToClose },
-  opening: { start: followAgain, look: lookOnly, close: nothingToClose, order_ended: opened },
+  opening: { start: followAgain, look: lookOnly, close: nothingToClose, orderEnded: opened },
   holding: { look: lookToSell, close: closeNow },
-  closing: { start: followAgain, look: lookOnly, close: nothingToClose, order_ended: closed },
+  closing: { start: followAgain, look: lookOnly, close: nothingToClose, orderEnded: closed },
 };
 
 export const reducer: Reducer<State> = async (state, action, ctx) => {
@@ -134,8 +134,8 @@ async function quote(ctx: Context, instrument: string, side: Side): Promise<Deci
 }
 
 async function maybeBuy(state: Now, ctx: Context, instrument: string | null): Promise<void> {
-  if (ctx.now.getTime() < state.quiet_until) return;
-  if (instrument === null || state.iv === null || state.iv >= state.buy_below) return;
+  if (ctx.now.getTime() < state.quietUntil) return;
+  if (instrument === null || state.iv === null || state.iv >= state.buyBelow) return;
   const price = await quote(ctx, instrument, "askPx");
   if (price === null) return;
   const instFamily = instrument.split("-").slice(0, 2).join("-");
@@ -147,7 +147,7 @@ async function maybeBuy(state: Now, ctx: Context, instrument: string | null): Pr
   if (lots.lt(1)) return;
   const size = lots.mul(made!.lotSz);
   const order = { instrument, side: "buy" as const, size: plain(size), price: plain(price) };
-  const why = `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`;
+  const why = `平值波动率 ${state.iv}%，低于你设的 ${state.buyBelow}%。最多亏掉付的权利金。`;
   let orderId: string;
   try {
     const proposed = await ctx.okx.proposeOrder({ kind: "open", order, why, minutes: 30 });
@@ -162,12 +162,12 @@ async function maybeBuy(state: Now, ctx: Context, instrument: string | null): Pr
 }
 
 async function maybeSell(state: Now, ctx: Context): Promise<void> {
-  if (ctx.now.getTime() < state.quiet_until) return;
+  if (ctx.now.getTime() < state.quietUntil) return;
   await value(state, ctx);
   if (state.worth === null) return;
   const gain = new Decimal(state.worth).div(state.held!.cost).mul(100).minus(100);
-  if (gain.lt(state.take_profit)) return;
-  const why = `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${state.take_profit}%。`;
+  if (gain.lt(state.takeProfit)) return;
+  const why = `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${state.takeProfit}%。`;
   await sell(state, ctx, why, 100);
 }
 
@@ -185,7 +185,7 @@ async function sell(state: Now, ctx: Context, why: string, share: number): Promi
   state.status = "closing";
 }
 
-function opened(state: Now, { order }: On<"order_ended">, ctx: Context): void {
+function opened(state: Now, { order }: On<"orderEnded">, ctx: Context): void {
   const { asked } = state;
   if (asked?.id !== order.id) return;
   rest(state, ctx);
@@ -198,7 +198,7 @@ function opened(state: Now, { order }: On<"order_ended">, ctx: Context): void {
   state.status = "holding";
 }
 
-function closed(state: Now, { order }: On<"order_ended">, ctx: Context): void {
+function closed(state: Now, { order }: On<"orderEnded">, ctx: Context): void {
   const { asked, held } = state;
   if (asked?.id !== order.id) return;
   rest(state, ctx);
@@ -218,7 +218,7 @@ function closed(state: Now, { order }: On<"order_ended">, ctx: Context): void {
 /** An order ended: nothing new is proposed for an hour. */
 function rest(state: Now, ctx: Context): void {
   state.asked = null;
-  state.quiet_until = ctx.now.getTime() + 3_600_000;
+  state.quietUntil = ctx.now.getTime() + 3_600_000;
 }
 
 const over = (held: Held, ctx: Context): boolean =>

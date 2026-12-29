@@ -22,19 +22,19 @@ export interface OrderData {
   shown: ShownOrder;
   title: string;
   lines: string[];
-  signature_seconds: number;
+  signatureSeconds: number;
   hash: string;
-  created_at: string;
+  createdAt: string;
   /** What the owner reads of how it went. */
   note: string;
   fill: string;
   /** What its capability said of how it ended; null while it has not, and for one that never got there. */
   ended: Ended | null;
-  window_ends: string | null;
+  windowEnds: string | null;
   /** When it was signed last. */
   since: string | null;
   /** Whether the owner was told that it takes long. */
-  signed_by?: string;
+  signedBy?: string;
 }
 
 /** What the engine sends a strategy: what happened, by its name, and what belongs to it. */
@@ -55,8 +55,8 @@ export interface RunData {
   began: number | null;
   failures: number;
   todo: Todo[];
-  came_of?: Record<string, [ok: boolean, text: string]>;
-  worked_at?: string;
+  cameOf?: Record<string, [ok: boolean, text: string]>;
+  workedAt?: string;
   /** When each of its timed actions is due next; made when it starts. */
   timers?: Record<string, string>;
 }
@@ -73,16 +73,16 @@ export interface KeyData {
   /** Which of the capability's keys it is. */
   secret: string;
   account: string;
-  account_name: string;
+  accountName: string;
   label: string;
   reason: string;
   sealed: Sealed | null;
   mark?: string;
   /** Days without use after which the exchange stops it; null when it does not. */
-  idle_days?: number | null;
+  idleDays?: number | null;
 }
 export interface KeyUse {
-  used_at: string;
+  usedAt: string;
 }
 
 /** A request as the frontend hands it over; the engine believes none of it. */
@@ -90,7 +90,7 @@ export interface Asked {
   id: string;
   kind: string;
   target: string;
-  expires_at: string;
+  expiresAt: string;
   [field: string]: unknown;
 }
 export interface CommandData {
@@ -102,18 +102,18 @@ export interface CommandData {
 
 export interface Kinds {
   order: OrderData;
-  strategy_run: RunData;
-  package_version: VersionData;
-  exchange_key: KeyData;
-  key_use: KeyUse;
+  strategyRun: RunData;
+  packageVersion: VersionData;
+  exchangeKey: KeyData;
+  keyUse: KeyUse;
   command: CommandData;
-  emergency_stop: object;
-  opens_switch: object;
-  strategy_health: object;
-  strategy_falls: object;
-  /** `told_at`: when the owner was last told, from which the hour is counted. */
-  fault_notice: { told_at?: string };
-  order_reminder: object;
+  emergencyStop: object;
+  opensSwitch: object;
+  strategyHealth: object;
+  strategyFalls: object;
+  /** `toldAt`: when the owner was last told, from which the hour is counted. */
+  faultNotice: { toldAt?: string };
+  orderReminder: object;
 }
 export type Kind = keyof Kinds & MachineName;
 

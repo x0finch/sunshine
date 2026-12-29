@@ -10,14 +10,14 @@ const hash = z.string().regex(/^[0-9a-f]{64}$/);
 /** The key chosen for each secret a strategy needs, by the capability's own name of it. */
 const Keys = z.record(name, id);
 export type Keys = z.infer<typeof Keys>;
-const base = { id, expires_at: z.iso.datetime({ precision: 3 }) };
+const base = { id, expiresAt: z.iso.datetime({ precision: 3 }) };
 
 const Input = z.record(z.string().max(40), z.union([z.string().max(200), z.number()]));
 export type Input = z.infer<typeof Input>;
 
 const Signed = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("approve"), target: name, hash, keys: Keys }),
-  z.strictObject({ ...base, kind: z.literal("roll_back"), target: name, hash }),
+  z.strictObject({ ...base, kind: z.literal("rollBack"), target: name, hash }),
   z.strictObject({
     ...base,
     kind: z.literal("command"),
@@ -30,48 +30,48 @@ const Signed = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("lift"), target: z.literal("engine") }),
   z.strictObject({
     ...base,
-    kind: z.literal("sign_order"),
+    kind: z.literal("signOrder"),
     target: name,
     hash,
-    signed_at: z.iso.datetime({ precision: 3 }),
+    signedAt: z.iso.datetime({ precision: 3 }),
   }),
   z.strictObject({
     ...base,
-    kind: z.literal("add_key"),
+    kind: z.literal("addKey"),
     target: id,
     /** Empty when the owner gave none: the engine then finds one. */
     name: z.string().trim().max(40),
     /** Which of the capability's keys it is, by the name the capability gave it. */
     secret: name,
     capability: name,
-    signed_at: z.iso.datetime({ precision: 3 }),
+    signedAt: z.iso.datetime({ precision: 3 }),
   }),
   /** Uses a trade key for one question, so the exchange does not stop it for lying unused. */
   z.strictObject({
     ...base,
-    kind: z.literal("use_key"),
+    kind: z.literal("useKey"),
     target: id,
-    signed_at: z.iso.datetime({ precision: 3 }),
+    signedAt: z.iso.datetime({ precision: 3 }),
   }),
   z.strictObject({
     ...base,
-    kind: z.literal("set_params"),
+    kind: z.literal("setParams"),
     target: name,
     params: Input.refine((p) => Object.keys(p).length > 0),
   }),
-  z.strictObject({ ...base, kind: z.literal("set_keys"), target: name, keys: Keys }),
-  z.strictObject({ ...base, kind: z.literal("add_agent"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("setKeys"), target: name, keys: Keys }),
+  z.strictObject({ ...base, kind: z.literal("addAgent"), target: name }),
   z.strictObject({ ...base, kind: z.literal("invite"), target: name }),
 ]);
 const Plain = z.discriminatedUnion("kind", [
-  z.strictObject({ ...base, kind: z.literal("reject_order"), target: name }),
-  z.strictObject({ ...base, kind: z.literal("reject_version"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("rejectOrder"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("rejectVersion"), target: name }),
   z.strictObject({ ...base, kind: z.literal("ban"), target: name }),
   z.strictObject({ ...base, kind: z.literal("stop"), target: z.literal("engine") }),
   z.strictObject({ ...base, kind: z.literal("rename"), target: name, name: label }),
-  z.strictObject({ ...base, kind: z.literal("remove_key"), target: name }),
-  z.strictObject({ ...base, kind: z.literal("remove_agent"), target: name }),
-  z.strictObject({ ...base, kind: z.literal("remove_viewer"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("removeKey"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("removeAgent"), target: name }),
+  z.strictObject({ ...base, kind: z.literal("removeViewer"), target: name }),
 ]);
 
 export const OwnerRequest = z.union([Signed, Plain]);
@@ -94,23 +94,23 @@ export const MAX_TELLING = 8_000;
 
 /** These the frontend answers itself; the rest go to the engine. */
 export const ANSWERED_HERE: ReadonlySet<RequestKind> = new Set([
-  "add_agent",
+  "addAgent",
   "invite",
-  "remove_agent",
-  "remove_viewer",
+  "removeAgent",
+  "removeViewer",
 ]);
 const PLAIN: ReadonlySet<RequestKind> = new Set([
-  "reject_order",
-  "reject_version",
+  "rejectOrder",
+  "rejectVersion",
   "ban",
   "stop",
   "rename",
-  "remove_key",
-  "remove_agent",
-  "remove_viewer",
+  "removeKey",
+  "removeAgent",
+  "removeViewer",
 ]);
 /** These carry something the phone sealed for the engine: a signed order, a signed question or a key. */
-export const SEALED: ReadonlySet<RequestKind> = new Set(["sign_order", "add_key", "use_key"]);
+export const SEALED: ReadonlySet<RequestKind> = new Set(["signOrder", "addKey", "useKey"]);
 export const needsPasskey = (kind: RequestKind): boolean => !PLAIN.has(kind);
 
 export const Assertion = z.strictObject({

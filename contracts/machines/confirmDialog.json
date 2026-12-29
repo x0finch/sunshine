@@ -51,7 +51,7 @@
       "from": ["asking"],
       "on": "CONFIRM",
       "to": "signing",
-      "do": ["ask_passkey"]
+      "do": ["askPasskey"]
     },
     {
       "from": ["asking"],
@@ -62,13 +62,13 @@
       "from": ["signing"],
       "on": "SIGNED",
       "to": "sending",
-      "do": ["hand_over"]
+      "do": ["handOver"]
     },
     {
       "from": ["signing"],
       "on": "SIGN_FAILED",
       "to": "asking",
-      "do": ["show_why"]
+      "do": ["showWhy"]
     },
     {
       "from": ["sending"],
@@ -79,7 +79,7 @@
       "from": ["sending"],
       "on": "EXPIRED",
       "to": "undelivered",
-      "do": ["show_nothing_changed"]
+      "do": ["showNothingChanged"]
     },
     {
       "from": ["sending"],

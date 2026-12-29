@@ -29,14 +29,14 @@ const logs = (store: Store): string[] =>
 
 apart("whoever listens hears of every change once, from what to what", (store) => {
   const heard: unknown[] = [];
-  store.bus.on("opens_switch", "one", {}, ({ thing, event, from }) =>
+  store.bus.on("opensSwitch", "one", {}, ({ thing, event, from }) =>
     heard.push([thing.id, event, from, thing.state]),
   );
-  const it = store.create("opens_switch", "a", {});
+  const it = store.create("opensSwitch", "a", {});
   store.move(it, "PAUSE");
   // Nothing comes of it, so there is nothing to say.
   store.move(it, "PAUSE");
-  store.create("strategy_health", "a", {});
+  store.create("strategyHealth", "a", {});
   expect(heard).toEqual([
     ["a", "CREATED", "", "open"],
     ["a", "PAUSE", "open", "paused"],
@@ -46,55 +46,55 @@ apart("whoever listens hears of every change once, from what to what", (store) =
 apart("one hears only the changes it named, by the machine's own names", (store) => {
   const heard: string[] = [];
   const hears = (who: string) => (): void => void heard.push(who);
-  store.bus.on("opens_switch", "event", { event: "RESUME" }, hears("event"));
-  store.bus.on("opens_switch", "effect", { effect: "withdraw_unsigned_opens" }, hears("effect"));
-  store.bus.on("opens_switch", "state", { to: "open" }, hears("state"));
-  store.bus.on("opens_switch", "both", { event: "CREATED", to: "paused" }, hears("both"));
-  const it = store.create("opens_switch", "a", {});
+  store.bus.on("opensSwitch", "event", { event: "RESUME" }, hears("event"));
+  store.bus.on("opensSwitch", "effect", { effect: "withdrawUnsignedOpens" }, hears("effect"));
+  store.bus.on("opensSwitch", "state", { to: "open" }, hears("state"));
+  store.bus.on("opensSwitch", "both", { event: "CREATED", to: "paused" }, hears("both"));
+  const it = store.create("opensSwitch", "a", {});
   expect(heard.splice(0)).toEqual(["state"]);
   store.move(it, "PAUSE");
   expect(heard.splice(0)).toEqual(["effect"]);
   store.move(it, "RESUME");
   expect(heard.splice(0)).toEqual(["event", "state"]);
   // One that could never hear anything is a mistake, and is said when it is put there.
-  const on = (when: object) => (): void => store.bus.on("opens_switch", "wrong", when, hears(""));
-  expect(on({ event: "RESUMED" })).toThrow("opens_switch has no event RESUMED");
-  expect(on({ effect: "notify" })).toThrow("opens_switch does no notify");
-  expect(on({ to: "closed" })).toThrow("opens_switch has no state closed");
+  const on = (when: object) => (): void => store.bus.on("opensSwitch", "wrong", when, hears(""));
+  expect(on({ event: "RESUMED" })).toThrow("opensSwitch has no event RESUMED");
+  expect(on({ effect: "notify" })).toThrow("opensSwitch does no notify");
+  expect(on({ to: "closed" })).toThrow("opensSwitch has no state closed");
 });
 
 apart("one that fails stops neither the change nor the others, and leaves nothing", (store) => {
-  store.bus.on("opens_switch", "broken", {}, ({ thing }) => {
+  store.bus.on("opensSwitch", "broken", {}, ({ thing }) => {
     alert(store, "broken");
-    const health = store.create("strategy_health", thing.id, {});
+    const health = store.create("strategyHealth", thing.id, {});
     store.move(health, "FAILED");
     throw new Error("said by the test");
   });
-  store.bus.on("strategy_health", "nested", {}, () => alert(store, "nested"));
-  store.bus.on("opens_switch", "whole", {}, () => alert(store, "whole"));
-  store.create("opens_switch", "a", {});
-  expect(store.get("opens_switch", "a")?.state).toBe("open");
-  expect(store.get("strategy_health", "a")).toBeNull();
+  store.bus.on("strategyHealth", "nested", {}, () => alert(store, "nested"));
+  store.bus.on("opensSwitch", "whole", {}, () => alert(store, "whole"));
+  store.create("opensSwitch", "a", {});
+  expect(store.get("opensSwitch", "a")?.state).toBe("open");
+  expect(store.get("strategyHealth", "a")).toBeNull();
   expect(logs(store)).toEqual(["whole"]);
 });
 
 apart("what follows counts with the change or not at all", (store) => {
   const done: string[] = [];
-  store.bus.on("opens_switch", "within", {}, () => alert(store, "within"));
-  store.bus.after("opens_switch", "after", {}, ({ thing, event }) => {
+  store.bus.on("opensSwitch", "within", {}, () => alert(store, "within"));
+  store.bus.after("opensSwitch", "after", {}, ({ thing, event }) => {
     // It is stored for good by now.
-    expect(store.get("opens_switch", thing.id)).not.toBeNull();
+    expect(store.get("opensSwitch", thing.id)).not.toBeNull();
     done.push(event);
   });
   const turnedDown = (): void =>
     store.tx(() => {
-      store.create("opens_switch", "a", {});
+      store.create("opensSwitch", "a", {});
       throw new Error("said by the test");
     });
   expect(turnedDown).toThrow("said by the test");
   expect([logs(store), done]).toEqual([[], []]);
   store.tx(() => {
-    const it = store.create("opens_switch", "a", {});
+    const it = store.create("opensSwitch", "a", {});
     store.move(it, "PAUSE");
     expect(done).toEqual([]);
   });
@@ -116,7 +116,7 @@ play("an order goes on although nobody can be told of it", async (s) => {
 
 play("an order that is not found is asked for ever more seldom", async (s) => {
   await s.trading();
-  s.okx.mode = "lost_absent";
+  s.okx.mode = "lostAbsent";
   const o = await s.buy();
   const asked: number[] = [];
   const { http } = s;

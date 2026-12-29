@@ -44,21 +44,21 @@
     {
       "from": ["submitted"],
       "on": "APPROVED",
-      "when": "page_only",
+      "when": "pageOnly",
       "to": "current",
-      "do": ["retire_current", "switch_page"]
+      "do": ["retireCurrent", "switchPage"]
     },
     {
       "from": ["submitted"],
       "on": "APPROVED",
       "to": "current",
-      "do": ["retire_current", "switch_run"]
+      "do": ["retireCurrent", "switchRun"]
     },
     {
       "from": ["submitted"],
       "on": "REJECTED",
       "to": "rejected",
-      "do": ["tell_agent"]
+      "do": ["tellAgent"]
     },
     {
       "from": ["submitted"],
@@ -69,20 +69,20 @@
       "from": ["current"],
       "on": "OTHER_CURRENT",
       "to": "retired",
-      "do": ["withdraw_unsigned_orders"]
+      "do": ["withdrawUnsignedOrders"]
     },
     {
       "from": ["retired"],
       "on": "ROLL_BACK",
-      "when": "page_only",
+      "when": "pageOnly",
       "to": "current",
-      "do": ["retire_current", "switch_page"]
+      "do": ["retireCurrent", "switchPage"]
     },
     {
       "from": ["retired"],
       "on": "ROLL_BACK",
       "to": "current",
-      "do": ["retire_current", "switch_run"]
+      "do": ["retireCurrent", "switchRun"]
     },
     {
       "from": ["retired"],

@@ -23,10 +23,10 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
   const word = `${secretWord(of.capability, of.secret)}密钥`;
   const me = useMe();
   const client = useQueryClient();
-  const [state, setState] = useState(() => initial("confirm_dialog"));
+  const [state, setState] = useState(() => initial("confirmDialog"));
   const now = useRef(state);
   const move = (event: string) => {
-    const next = step("confirm_dialog", now.current, event);
+    const next = step("confirmDialog", now.current, event);
     if (next === null) return false;
     now.current = next.state;
     setState(next.state);
@@ -41,20 +41,20 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
     let envelope: Envelope;
     try {
       const locked = await lockedKey(of.id);
-      const request: Extract<OwnerRequest, { kind: "use_key" }> = {
+      const request: Extract<OwnerRequest, { kind: "useKey" }> = {
         id: crypto.randomUUID(),
-        kind: "use_key",
+        kind: "useKey",
         target: of.id,
         ...timed(await clockAhead()),
       };
       const { assertion, secret } = await touch(
         await challengeText(request),
-        me.rp_id,
+        me.rpId,
         locked.credential,
       );
       const signed = await unlock(of.id, locked, secret)
         .then((opened) =>
-          exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signed_at),
+          exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signedAt),
         )
         .finally(() => wipe(secret));
       const bound = await keyBinding({
@@ -83,7 +83,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       move("RECEIVED");
       toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
-    now.current = initial("confirm_dialog");
+    now.current = initial("confirmDialog");
     setState(now.current);
   };
 
@@ -94,7 +94,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       title={`用一次“${of.name}”`}
       foot={
         <Do signs disabled={state !== "asking"} onClick={() => void use()}>
-          {state === "asking" ? "用一次" : label("confirm_dialog", state)}
+          {state === "asking" ? "用一次" : label("confirmDialog", state)}
         </Do>
       }
     >

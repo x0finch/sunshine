@@ -56,7 +56,7 @@ it("what it is not allowed to ask for is dropped", async () => {
     const say = (it: unknown) => parent.postMessage(it, "*");
     for (const [name, input] of [
       ["look", {}],
-      ["take_off", {}],
+      ["takeOff", {}],
       ["close", { share: 7 }],
       ["close", { other: 10 }],
       ["set", { funds: 1 }],
@@ -70,7 +70,7 @@ it("what it is not allowed to ask for is dropped", async () => {
   await d.owner.page.waitForTimeout(500);
   expect(await d.owner.page.getByRole("dialog").count()).toBe(0);
   await frame.evaluate(() =>
-    parent.postMessage({ says: "dispatch", name: "set", input: { take_profit: 30 } }, "*"),
+    parent.postMessage({ says: "dispatch", name: "set", input: { takeProfit: 30 } }, "*"),
   );
   await d.owner.page.getByRole("dialog").getByText("现在 50%").waitFor();
   await d.shot(d.owner, "phone-asks-to-set");

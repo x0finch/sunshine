@@ -19,13 +19,13 @@
   },
   "transitions": [
     { "from": ["current"], "on": "FOUND", "to": "found" },
-    { "from": ["found"], "on": "MOVED", "to": "loading", "do": ["load_anew"] },
+    { "from": ["found"], "on": "MOVED", "to": "loading", "do": ["loadAnew"] },
     {
       "from": ["current", "found"],
       "on": "PAGE_GONE",
-      "when": "not_just_loaded",
+      "when": "notJustLoaded",
       "to": "loading",
-      "do": ["load_anew"]
+      "do": ["loadAnew"]
     }
   ]
 }

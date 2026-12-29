@@ -109,5 +109,5 @@ it("an answer that never came is said, after the question was left, in words tha
 });
 
 it("no state was left out", () => {
-  expect([...seen].sort()).toEqual(Object.keys(MACHINES.confirm_dialog.states).sort());
+  expect([...seen].sort()).toEqual(Object.keys(MACHINES.confirmDialog.states).sort());
 });

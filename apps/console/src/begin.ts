@@ -1,4 +1,4 @@
-// How the console opens (`app_start`).
+// How the console opens (`appStart`).
 import type { QueryClient } from "@tanstack/react-query";
 import type { AnyRouter } from "@tanstack/react-router";
 import { queries } from "./api";
@@ -22,10 +22,10 @@ const ask = () => {
   void client.prefetchQuery(queries.me);
   void client.prefetchQuery(queries.board);
 };
-export const start = new Running("app_start", {
+export const start = new Running("appStart", {
   ask,
-  open_overview: () => void router.navigate({ to: "/", replace: true }),
-  open_door: () => {
+  openOverview: () => void router.navigate({ to: "/", replace: true }),
+  openDoor: () => {
     const { pathname } = router.history.location;
     const setup = client.getQueryData(queries.me.queryKey)?.setup;
     void router.navigate(

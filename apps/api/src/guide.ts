@@ -36,9 +36,9 @@ actions {name: {...}}: what the engine sends the reducer
   at: "09:00"            once a day, UTC; one that was missed comes late, once
   label                  a button. The owner confirms it with a passkey. danger: true paints it red; input holds
                          what it takes, {name: {label, unit, default, and options or min, max, step}}
-  from: "agent"          you send it with tell_strategy; it has from (your name) and message
+  from: "agent"          you send it with tellStrategy; it has from (your name) and message
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
-engine too; order_ended {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
+engine too; orderEnded {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
 
 ### strategy.ts: a reducer
 
@@ -49,7 +49,7 @@ It exports
                                Without it the state goes on as it is, and fields it lacks come from initial
 Unlike Redux's it changes the state it is given, reads and proposes. What one call did, the state, the
 orders and the messages, is stored whole when it returns, and none of it when it throws. An
-start or an order_ended that throws comes again until it is taken. State is JSON, 200 KB at most, and survives
+start or an orderEnded that throws comes again until it is taken. State is JSON, 200 KB at most, and survives
 restarts. Whoever may open the strategy's page can read all of it.
 
 How you write it is yours. A few ifs do for one that only watches. One that trades does better as a
@@ -76,12 +76,12 @@ rarely, in 400 characters at most, and leave time to answer.
 Keep the orderId that it gives in the state, with the state you are in, and do not propose it again. On
 start, when you still wait for that order, call the tool that follows it, of the same capability, with
 {orderId}: the engine has forgotten that you do.
-Until you did, the order can be neither signed nor looked up. If it ended meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
+Until you did, the order can be neither signed nor looked up. If it ended meanwhile, orderEnded comes at once. Compare order.id with the one you wait for.
 order.result is "filled" with size and price as the exchange filled it, "unfilled", "rejected" with its reason, or
 "void" when it was never sent: not signed in time, turned down by the owner, or taken back by the platform.
 All you know of the platform is the tools you named. While the owner has paused opening, an open is refused
 and that call counts for nothing; one that wants to stop by itself keeps that in its own state.
-When the owner takes you off while an order is on its way, you still hear start and order_ended, but
+When the owner takes you off while an order is on its way, you still hear start and orderEnded, but
 nothing else, and can propose nothing; then you are ended.
 
 ctx.notify(what, more): what is said right after the strategy's name as one line, so leave the name

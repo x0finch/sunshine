@@ -82,7 +82,7 @@ export class Engine {
     const names = this.runs.withKey(id);
     if (names.length) return `${names.join("、")} 还在用它，先给它换一把`;
     // An open order is to be signed with this very key; to look one up, any of its sort and account will do.
-    const k = this.store.get("exchange_key", id);
+    const k = this.store.get("exchangeKey", id);
     if (k === null || k.state === "dead" || !this.orders.needsKey(id)) return "";
     if (this.keys.signing(k) === "auto" && this.keys.another(id, going)) return "";
     return "还有订单或持仓要用它查询，等它们结束";
@@ -92,10 +92,10 @@ export class Engine {
 
   report(): void {
     this.store.report("engine", {
-      stop: this.store.the("emergency_stop", "engine").state,
-      seal_key: this.#seal.public,
+      stop: this.store.the("emergencyStop", "engine").state,
+      sealKey: this.#seal.public,
       version: "3",
-      owner: this.config.owner.map((k) => k.credential_id),
+      owner: this.config.owner.map((k) => k.credentialId),
     });
   }
 
@@ -153,8 +153,8 @@ export class Engine {
       });
       rmSync(mark);
     }
-    if (this.store.get("emergency_stop", "engine") === null)
-      this.store.create("emergency_stop", "engine", {});
+    if (this.store.get("emergencyStop", "engine") === null)
+      this.store.create("emergencyStop", "engine", {});
     this.report();
     this.keys.restarted();
     this.orders.restarted((capability) => capabilityOf(capability) !== null);

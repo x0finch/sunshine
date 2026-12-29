@@ -39,7 +39,7 @@ export const reducer: Reducer<State> = async (state, action, ctx) => {
   const day = ctx.now.toISOString().slice(0, 10);
   if (state.count.day !== day) state.count = { day, orders: 0 };
   if (action.type === "idea") await hear(state, action.from, action.message, ctx);
-  if (action.type === "order_ended") ended(state, action.order);
+  if (action.type === "orderEnded") ended(state, action.order);
   await value(state, ctx);
   state.summary = state.asked ? "等你签名" : "等 Agent";
 };
@@ -66,7 +66,7 @@ async function answer(state: Now, message: Said, why: string, ctx: Context): Pro
   if (typeof instrument !== "string" || !instrument.startsWith("BTC-USD-"))
     return "只做 BTC 的币本位期权";
   if (state.asked) return "上一张单还没有结束";
-  if (state.count.orders >= state.per_day) return "今天提的单够多了";
+  if (state.count.orders >= state.perDay) return "今天提的单够多了";
   const { price, unit } = await quote(ctx, instrument, what === "buy" ? "askPx" : "bidPx");
   if (price === null) return "这个合约现在没有报价";
   const many = plain(String(size));

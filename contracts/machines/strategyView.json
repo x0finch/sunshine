@@ -34,10 +34,10 @@
     "LEAVE": "The console shows something else."
   },
   "transitions": [
-    { "from": ["closed"], "on": "SHOW", "when": "key_open", "to": "aside" },
-    { "from": ["closed"], "on": "SHOW", "when": "hung_before", "to": "held" },
+    { "from": ["closed"], "on": "SHOW", "when": "keyOpen", "to": "aside" },
+    { "from": ["closed"], "on": "SHOW", "when": "hungBefore", "to": "held" },
     { "from": ["closed"], "on": "SHOW", "to": "opening", "do": ["load"] },
-    { "from": ["opening"], "on": "READY", "to": "starting", "do": ["hand_over"] },
+    { "from": ["opening"], "on": "READY", "to": "starting", "do": ["handOver"] },
     { "from": ["starting", "running"], "on": "READY", "to": "failed", "do": ["remove"] },
     { "from": ["starting"], "on": "ANSWERED", "to": "running" },
     {
@@ -46,7 +46,7 @@
       "to": "failed",
       "do": ["remove"]
     },
-    { "from": ["held", "failed", "aside"], "on": "OPEN", "when": "key_open", "to": "aside" },
+    { "from": ["held", "failed", "aside"], "on": "OPEN", "when": "keyOpen", "to": "aside" },
     { "from": ["held", "failed", "aside"], "on": "OPEN", "to": "opening", "do": ["load"] },
     {
       "from": ["opening", "starting", "running"],

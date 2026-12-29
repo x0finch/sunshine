@@ -4,7 +4,7 @@ import { z } from "zod";
 export const slug = z
   .string()
   .regex(/^[a-z][a-z0-9-]{1,38}[a-z0-9]$/, "小写字母、数字和连字符，3 到 40 个字符");
-export const key = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+export const key = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/);
 export const text = z.string().min(1).max(200);
 export const field = z
   .string()
@@ -26,9 +26,9 @@ export type Param = z.infer<typeof Param>;
 
 /** Commands every strategy has, which the platform itself runs. */
 export const PLATFORM_COMMANDS: Record<string, { label: string; danger: boolean }> = {
-  pause_open: { label: "暂停开仓", danger: false },
-  resume_open: { label: "恢复开仓", danger: false },
-  take_off: { label: "下线", danger: true },
+  pauseOpen: { label: "暂停开仓", danger: false },
+  resumeOpen: { label: "恢复开仓", danger: false },
+  takeOff: { label: "下线", danger: true },
   start: { label: "重新上线", danger: false },
 };
 

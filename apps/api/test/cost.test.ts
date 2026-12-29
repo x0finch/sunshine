@@ -64,7 +64,7 @@ it("the engine calling again and again with nothing to say writes nothing", asyn
   const [call] = await sync.calls(1);
   await record(w.db, vars, call!);
   // Heard of just now, so that writing down every few seconds that it is there does not come due.
-  await w.db.prepare("UPDATE engine_link SET last_seen = ?").bind(new Date().toISOString()).run();
+  await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(new Date().toISOString()).run();
   expect((await record(w.db, vars, call!)).tape.cost.written).toBe(0);
 });
 
@@ -80,5 +80,5 @@ it("no endpoint and no tool is left out", () => {
       return !names.some((n) => like.test(n));
     });
   // Setting up is done once in a lifetime; telling waits for the engine and does nothing else.
-  expect(missing).toEqual(["POST /api/setup", "MCP tell_strategy"]);
+  expect(missing).toEqual(["POST /api/setup", "MCP tellStrategy"]);
 });

@@ -115,14 +115,14 @@ interface Sheet {
 /** Whether something over the page is open: going back closes it and leaves the page. */
 export function useSheet(p: {
   asked: boolean;
-  may_close: boolean;
-  tell_page: () => void;
-  let_go?: () => void;
+  mayClose: boolean;
+  tellPage: () => void;
+  letGo?: () => void;
 }) {
   const { history } = useRouter();
   const [sheet] = useState(() => new Running("sheet"));
-  const { asked, may_close } = p;
-  useLayoutEffect(() => sheet.does({ tell_page: p.tell_page, let_go: () => p.let_go?.() }));
+  const { asked, mayClose } = p;
+  useLayoutEffect(() => sheet.does({ tellPage: p.tellPage, letGo: () => p.letGo?.() }));
   useLayoutEffect(() => {
     if (asked) sheet.send("ASKED");
     else if (sheet.state === "open") sheet.send("DROPPED");
@@ -134,14 +134,14 @@ export function useSheet(p: {
       enableBeforeUnload: false,
       blockerFn: ({ action }) => {
         if (action !== "BACK" && action !== "GO") return false;
-        sheet.send("PUT_AWAY", { may_close });
+        sheet.send("PUT_AWAY", { mayClose });
         return true;
       },
     });
-  }, [history, open, sheet, may_close]);
+  }, [history, open, sheet, mayClose]);
   return {
     open,
-    putAway: () => sheet.send("PUT_AWAY", { may_close }),
+    putAway: () => sheet.send("PUT_AWAY", { mayClose }),
     down: () => sheet.send("DOWN"),
   };
 }
@@ -156,9 +156,9 @@ export function Sheet(p: Sheet) {
   const it = asked ? p : said;
   const { open, putAway, down } = useSheet({
     asked,
-    may_close: !!it.onClose,
-    tell_page: () => it.onClose!(),
-    let_go: () => leaving?.(),
+    mayClose: !!it.onClose,
+    tellPage: () => it.onClose!(),
+    letGo: () => leaving?.(),
   });
   useKeyboard(open);
   return (

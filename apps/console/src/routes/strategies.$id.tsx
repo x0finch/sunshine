@@ -68,7 +68,7 @@ function Strategy() {
       const wish = { kind: "command", target: id, name } as const;
       ask({
         // The one thing nobody would guess: what it holds stays open.
-        title: `${manifest!.name}：${c.label}${name === "take_off" && trades(manifest!) ? "，持仓不会自动平掉" : ""}？`,
+        title: `${manifest!.name}：${c.label}${name === "takeOff" && trades(manifest!) ? "，持仓不会自动平掉" : ""}？`,
         button: "确定",
         danger: c.danger,
         wish: { ...wish, value: null },
@@ -93,13 +93,13 @@ function Strategy() {
       title,
       change: [`${data!.strategy!.params[name]}${unit}`, `${value}${unit}`],
       button: "签名确认",
-      wish: { kind: "set_params", target: id, params: { [name]: value } },
+      wish: { kind: "setParams", target: id, params: { [name]: value } },
       done: `${manifest!.name} 参数已修改`,
     });
   };
   const set = (values: Record<string, Value>) => {
     const of = Object.entries(paramsOf(manifest!)).filter(([k]) => Object.hasOwn(values, k));
-    const wish = { kind: "set_params", target: id } as const;
+    const wish = { kind: "setParams", target: id } as const;
     ask({
       title: `修改 ${manifest!.name} 的参数？`,
       button: "签名确认",
@@ -133,7 +133,7 @@ function Strategy() {
   const paused = !!s && pausedNow(s, board);
   // Said only once a call or two were missed: while all is well it would always be "just now".
   const late =
-    !!s?.updated_at && dataUpdatedAt - Date.parse(s.updated_at) > (2 * beat(manifest) + 60) * 1000;
+    !!s?.updatedAt && dataUpdatedAt - Date.parse(s.updatedAt) > (2 * beat(manifest) + 60) * 1000;
   const to = (which?: "versions" | "logs" | "keys") =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
@@ -153,7 +153,7 @@ function Strategy() {
             {owner && s?.trades && s.state !== "off" && (
               <Item
                 icon={s.opens === "paused" ? CirclePlay : CirclePause}
-                onSelect={() => command(s.opens === "paused" ? "resume_open" : "pause_open")}
+                onSelect={() => command(s.opens === "paused" ? "resumeOpen" : "pauseOpen")}
               >
                 {s.opens === "paused" ? "恢复开仓" : "暂停开仓"}
               </Item>
@@ -185,7 +185,7 @@ function Strategy() {
                   重新上线
                 </Item>
               ) : (
-                <Item icon={Power} danger onSelect={() => command("take_off")}>
+                <Item icon={Power} danger onSelect={() => command("takeOff")}>
                   下线
                 </Item>
               ))}
@@ -197,12 +197,12 @@ function Strategy() {
             <RunChip s={s} paused={paused} />
             {s.state === "running" && saysOf(s).map((t) => <Chip key={t}>{t}</Chip>)}
             {s.state === "running" && s.health === "failing" && (
-              <Chip warn>{label("strategy_health", s.health)}</Chip>
+              <Chip warn>{label("strategyHealth", s.health)}</Chip>
             )}
             <Chip dim to={`/versions/${encodeURIComponent(s.version)}`}>
               v{s.version.split("@")[1]}
             </Chip>
-            {late && <Chip dim>{ago(s.updated_at)}更新</Chip>}
+            {late && <Chip dim>{ago(s.updatedAt)}更新</Chip>}
           </Chips>
         )}
         {s && s.state !== "off" && s.trouble && (
@@ -267,7 +267,7 @@ const RunChip = ({ s, paused }: { s: StrategyRecord; paused: boolean }) => (
     ) : (
       <>
         <Mark state={s.state} />
-        {label("strategy_run", s.state)}
+        {label("strategyRun", s.state)}
       </>
     )}
   </Chip>
@@ -293,7 +293,7 @@ function ChangeKeys(p: { s: StrategyRecord; manifest: Manifest; onClose: () => v
             ask({
               title: "更换密钥",
               button: "更换",
-              wish: { kind: "set_keys", target: s.id, keys },
+              wish: { kind: "setKeys", target: s.id, keys },
               done: `${s.name} 已更换密钥`,
               asked: true,
             });
@@ -342,12 +342,12 @@ function Versions({ data, onClose }: { data: Data; onClose: () => void }) {
             under={
               <Parts>
                 <span>第 {v.n} 版</span>
-                <span className={VERSION_TONE[v.state]}>{label("package_version", v.state)}</span>
+                <span className={VERSION_TONE[v.state]}>{label("packageVersion", v.state)}</span>
                 <span>{v.author}</span>
                 {v.result !== null && funds && <Moved n={v.result} funds={funds} />}
               </Parts>
             }
-            end={ago(v.created_at)}
+            end={ago(v.createdAt)}
           />
         ))}
         {data.params.length > 0 && <Label>改过的参数</Label>}

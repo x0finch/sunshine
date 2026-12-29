@@ -63,8 +63,8 @@ play("a signature is used once", async (s) => {
 });
 
 for (const [mode, end] of [
-  ["lost_filled", "filled"],
-  ["lost_absent", "resign"],
+  ["lostFilled", "filled"],
+  ["lostAbsent", "resign"],
 ] as const)
   play(`no answer is looked up and never sent again: ${mode}`, async (s) => {
     await s.trading();
@@ -183,7 +183,7 @@ play("a close never exceeds the position at the exchange", async (s) => {
 
 for (const [mode, end, note, heard] of [
   ["refuse", "unfilled", "余额不足", "rejected"],
-  ["no_fill", "unfilled", "没有人成交", "unfilled"],
+  ["noFill", "unfilled", "没有人成交", "unfilled"],
   ["expired", "resign", "50102", null],
 ] as const)
   play(`the exchange says no: ${mode}`, async (s) => {
@@ -200,7 +200,7 @@ for (const [mode, end, note, heard] of [
 
 play("a strategy hears how its order ended, in figures and not in words", async (s) => {
   const code = `
-does.order_ended = (state, { order }) => void state.ended.push(order);
+does.orderEnded = (state, { order }) => void state.ended.push(order);
 `;
   await s.trading(trader({ code }));
   const filled = await s.buy();
@@ -211,7 +211,7 @@ does.order_ended = (state, { order }) => void state.ended.push(order);
   expect(await s.sign(refused)).toMatchObject({ ok: true });
   await s.until(() => s.trader.report.ended.length === 2);
   const never = await s.buy();
-  expect(await s.ask("reject_order", never.id)).toMatchObject({ ok: true });
+  expect(await s.ask("rejectOrder", never.id)).toMatchObject({ ok: true });
   await s.until(() => s.trader.report.ended.length === 3);
   expect(s.trader.report.ended).toEqual([
     { id: filled.id, kind: "open", result: "filled", size: "1", price: "0.05" },
@@ -228,11 +228,11 @@ does.order_ended = (state, { order }) => void state.ended.push(order);
 play("a proposal goes when its ground does", async (s) => {
   await s.trading();
   const o = await s.buy();
-  expect(await s.ask("set_params", "trader", { params: { size: 2 } })).toMatchObject({ ok: true });
+  expect(await s.ask("setParams", "trader", { params: { size: 2 } })).toMatchObject({ ok: true });
   expect((await s.order("void")).note).toBe("你改了参数“大小”");
   expect(await s.sign(o)).toMatchObject({ ok: false });
   await s.buy();
-  expect(await s.command("pause_open")).toMatchObject({ ok: true });
+  expect(await s.command("pauseOpen")).toMatchObject({ ok: true });
   expect((await s.order("void")).note).toBe("你暂停了开仓");
   await s.press("buy", { size: 1 });
   await s.logged("已暂停开仓");

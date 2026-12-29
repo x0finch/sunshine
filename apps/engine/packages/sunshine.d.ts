@@ -32,7 +32,7 @@ declare module "sunshine" {
     log(text: string): void;
   }
 
-  /** Comes with order_ended: how the order ended. */
+  /** Comes with orderEnded: how the order ended. */
   export type EndedOrder = { id: string; kind: "open" | "close" } &
     /** In part counts too: `size` is what was filled, `price` what it came to on average. */
     (

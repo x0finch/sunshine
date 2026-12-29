@@ -27,7 +27,7 @@ play("it is sent what happens, and its state is shown as it left it", async (s) 
   expect(await s.sign(o)).toMatchObject(DONE);
   await s.until(() => seen(s).length);
   expect(seen(s)).toEqual([["1001", "open", "filled"]]);
-  expect(await s.ask("set_params", "trader", { params: { size: 3 } })).toMatchObject(DONE);
+  expect(await s.ask("setParams", "trader", { params: { size: 3 } })).toMatchObject(DONE);
   await s.until(() => seen(s).length === 2);
   expect(seen(s)[1]).toEqual(["set", "size", 3]);
 });
@@ -42,7 +42,7 @@ play("a button takes what its manifest says and nothing else", async (s) => {
   ] as const)
     expect(await s.press("buy", input)).toMatchObject({ ok: false, text: why });
   // Neither what comes by itself nor what an agent says is a button.
-  for (const name of ["tick", "idea", "order_ended", "set"])
+  for (const name of ["tick", "idea", "orderEnded", "set"])
     expect(await s.press(name)).toMatchObject({ ok: false, text: "这个策略没有这个指令" });
   expect(s.front.ids("order")).toEqual([]);
 });
@@ -81,14 +81,14 @@ play(
 );
 
 play("how an order ended is told until it took it", async (s) => {
-  const on = `{ order_ended(state, action, ctx) {
+  const on = `{ orderEnded(state, action, ctx) {
     if (ctx.now.getTime() < state.from) throw new Error("还没准备好");
-    does.order_ended(state, action);
+    does.orderEnded(state, action);
   }, look(state, action, ctx) { state.from = ctx.now.getTime() + 6000; } }`;
   await s.trading(doer({ on }));
   await s.press("look");
   await s.press("buy", { size: 1 });
-  expect(await s.ask("reject_order", (await s.order("waiting")).id)).toMatchObject(DONE);
+  expect(await s.ask("rejectOrder", (await s.order("waiting")).id)).toMatchObject(DONE);
   await s.logged("还没准备好");
   // Meanwhile it goes on with the rest, and a restart forgets none of it.
   const { ticks } = report(s);
@@ -139,7 +139,7 @@ play(
     await s.trading(doer());
     await s.press("buy", { size: 1 });
     await s.order("waiting");
-    expect(await s.press("pause_open")).toMatchObject(DONE);
+    expect(await s.press("pauseOpen")).toMatchObject(DONE);
     expect((await s.order("void")).note).toBe("你暂停了开仓");
     await s.until(() => seen(s).length);
     expect(seen(s)).toEqual([["1001", "open", "void"]]);
@@ -148,7 +148,7 @@ play(
       ok: false,
       text: "没有做成：已暂停开仓",
     });
-    expect(await s.press("resume_open")).toMatchObject(DONE);
+    expect(await s.press("resumeOpen")).toMatchObject(DONE);
     expect(await s.press("buy", { size: 1 })).toMatchObject(DONE);
   },
 );
@@ -177,7 +177,7 @@ play("a version that only looks different is put on without stopping anything", 
 play("a version takes the state on, and one that cannot run is not put on", async (s) => {
   await s.trading(doer());
   await s.press("buy", { size: 1 });
-  await s.ask("reject_order", (await s.order("waiting")).id);
+  await s.ask("rejectOrder", (await s.order("waiting")).id);
   await s.until(() => seen(s).length);
   for (const [files, why] of [
     [{ ...doer(), "strategy.ts": "export const initial = {};" }, "exports no function reducer"],
@@ -192,7 +192,7 @@ play("a version takes the state on, and one that cannot run is not put on", asyn
     await s.logged(why);
   }
   expect(s.trader).toMatchObject({ version: "trader@1", state: "running" });
-  await s.ask("set_params", "trader", { params: { size: 3 } });
+  await s.ask("setParams", "trader", { params: { size: 3 } });
   await s.until(() => seen(s).length === 2);
   // Without a word on it the state goes on as it is, and what is new starts as it says.
   await s.put(doer({ code: `initial.fresh = "新字段";` }));
@@ -218,6 +218,6 @@ play("one that keeps falling is started again and its order is not forgotten", a
   expect(await s.press("exit")).toMatchObject({ ok: false });
   await s.told("试单 挂了");
   await s.until(() => s.trader.state === "running");
-  await s.ask("reject_order", (await s.order("waiting")).id);
+  await s.ask("rejectOrder", (await s.order("waiting")).id);
   await s.until(() => seen(s).length);
 });

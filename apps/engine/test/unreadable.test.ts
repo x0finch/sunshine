@@ -25,7 +25,7 @@ function age(s: Stage): void {
     files["ui.json"] = "{}";
     delete files["page.html"];
   });
-  change("things", "machine = 'strategy_run' AND id = 'trader'", (d) =>
+  change("things", "machine = 'strategyRun' AND id = 'trader'", (d) =>
     Object.assign(d, {
       manifest: OLD,
       ...{ own: "holding", own_label: "持仓中", report: { a: 1 }, memory: { a: 1 }, metrics: [] },
@@ -81,17 +81,17 @@ play("a new version takes its place, starts from nothing, and there is no way ba
   await s.logged("got [0.02]");
   await s.until(() => s.front.record("version", "trader@1").state === "retired");
   expect(s.front.record("version", "trader@1").blocked).toBe("引擎不支持它的 manifest.json 写法");
-  const back = await s.approve("trader@1", "roll_back");
+  const back = await s.approve("trader@1", "rollBack");
   expect(back.text).toBe("引擎不支持它的 manifest.json 写法，不能切换");
 });
 
 play("nobody follows an order it had on the way: the owner is told to look himself", async (s) => {
   await s.trading();
-  Object.assign(s.okx, { mode: "lost_filled", lookups_fail: true });
+  Object.assign(s.okx, { mode: "lostFilled", lookupsFail: true });
   await s.sign(await s.buy());
   await s.order("checking");
   // Taken off, it still waited for that order.
-  expect(await s.command("take_off")).toMatchObject(DONE);
+  expect(await s.command("takeOff")).toMatchObject(DONE);
   await s.until(() => s.trader.state === "finishing");
   await s.crash();
   age(s);
@@ -114,7 +114,7 @@ play(
     await s.crash();
     const db = new Database(join(s.config.data, "engine.db"));
     const rows = db
-      .query("SELECT machine, id, data FROM things WHERE machine IN ('exchange_key', 'order')")
+      .query("SELECT machine, id, data FROM things WHERE machine IN ('exchangeKey', 'order')")
       .all() as { machine: string; id: string; data: string }[];
     for (const { machine, id, data } of rows) {
       const of = JSON.parse(data) as Json;
@@ -137,3 +137,44 @@ play(
     expect(await s.ask("stop", "engine")).toMatchObject(DONE);
   },
 );
+
+/** Has the storage be as an engine left it that wrote names with an underscore. */
+function underscore(s: Stage): void {
+  const snake = (name: string): string => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  const old = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(old);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [snake(key), old(v)]));
+  };
+  const db = new Database(join(s.config.data, "engine.db"));
+  db.run("ALTER TABLE history RENAME COLUMN fromState TO from_state");
+  db.run("ALTER TABLE history RENAME COLUMN toState TO to_state");
+  const things = db.query("SELECT machine, id, data FROM things").all() as Json[];
+  for (const { machine, id, data } of things)
+    db.query("UPDATE things SET machine = ?, data = ? WHERE machine = ? AND id = ?").run(
+      snake(machine),
+      JSON.stringify(old(JSON.parse(data))),
+      machine,
+      id,
+    );
+  for (const { machine } of db.query("SELECT DISTINCT machine FROM history").all() as Json[])
+    db.query("UPDATE history SET machine = ? WHERE machine = ?").run(snake(machine), machine);
+  db.close();
+}
+
+play("what an engine stored with underscores in its names is read as it is now", async (s) => {
+  await s.trading();
+  await s.buy();
+  expect(await s.ask("stop", "engine")).toMatchObject(DONE);
+  await s.crash();
+  underscore(s);
+  await s.up();
+  // The stop holds, the order is there to be signed once it is lifted, and the strategy runs.
+  await s.until(() => s.front.record("engine", "").stop === "stopped");
+  await s.until(() => s.trader.state === "running");
+  expect((await s.order("waiting")).id).toBeTruthy();
+  const db = new Database(join(s.config.data, "engine.db"));
+  const machines = db.query("SELECT DISTINCT machine FROM things ORDER BY machine").all() as Json[];
+  expect(machines.map((m) => m.machine).filter((m: string) => m.includes("_"))).toEqual([]);
+  db.close();
+});

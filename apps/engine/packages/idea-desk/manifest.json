@@ -21,7 +21,7 @@
       "options": [0.0005, 0.001, 0.002],
       "edit": "owner"
     },
-    "per_day": {
+    "perDay": {
       "label": "一天最多提几张单",
       "unit": " 张",
       "default": 3,

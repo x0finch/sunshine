@@ -31,8 +31,8 @@ async function turnOn(manager: PushManager): Promise<void> {
     endpoint,
     p256dh: keys!.p256dh,
     auth: keys!.auth,
-    public_key: toBase64Url(key),
-    private_key: d,
+    publicKey: toBase64Url(key),
+    privateKey: d,
   });
 }
 
@@ -55,7 +55,7 @@ export function usePush(owner: boolean) {
     },
     enabled: owner,
   });
-  const [task, at] = useRunning("page_task");
+  const [task, at] = useRunning("pageTask");
   const known = phones !== undefined && !here.isPending;
   const set = async (on: boolean) => {
     const manager = window.pushManager;

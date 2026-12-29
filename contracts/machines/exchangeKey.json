@@ -32,9 +32,9 @@
   },
   "transitions": [
     { "from": ["checking"], "on": "CONFIRMED", "to": "usable" },
-    { "from": ["checking"], "on": "REFUSED", "to": "refused", "do": ["forget_key"] },
+    { "from": ["checking"], "on": "REFUSED", "to": "refused", "do": ["forgetKey"] },
     { "from": ["usable"], "on": "EXCHANGE_REFUSED", "to": "dead", "do": ["notify"] },
     { "from": ["usable"], "on": "UNREADABLE", "to": "dead", "do": ["notify"] },
-    { "from": ["usable", "dead"], "on": "REMOVED", "to": "removed", "do": ["forget_key"] }
+    { "from": ["usable", "dead"], "on": "REMOVED", "to": "removed", "do": ["forgetKey"] }
   ]
 }

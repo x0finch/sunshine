@@ -22,7 +22,7 @@
       "from": ["open"],
       "on": "PAUSE",
       "to": "paused",
-      "do": ["withdraw_unsigned_opens"]
+      "do": ["withdrawUnsignedOpens"]
     },
     {
       "from": ["paused"],

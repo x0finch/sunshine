@@ -167,5 +167,5 @@ it("an order that runs out while it is read can no longer be signed", async () =
 });
 
 it("no state was left out", () => {
-  expect([...seen].sort()).toEqual(Object.keys(MACHINES.signing_page.states).sort());
+  expect([...seen].sort()).toEqual(Object.keys(MACHINES.signingPage.states).sort());
 });

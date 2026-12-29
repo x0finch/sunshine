@@ -43,14 +43,14 @@ export class Sandbox {
   private quiet = 0;
   private readonly stops: (() => void)[] = [];
 
-  constructor(box: HTMLElement, of: Hosted, view = new Running("strategy_view")) {
+  constructor(box: HTMLElement, of: Hosted, view = new Running("strategyView")) {
     this.box = box;
     this.of = of;
     this.state = of.state;
     this.view = view;
     view.does({
       load: () => this.load(),
-      hand_over: () => {
+      handOver: () => {
         // Kept until it answers: a page that hangs may take the console with it, and then this is all
         // that is left to tell the next visit.
         this.remember(true);
@@ -72,7 +72,7 @@ export class Sandbox {
       () => removeEventListener("message", hear),
       whenAlone(() => this.view.send("KEY")),
     );
-    view.send("SHOW", { key_open: isAlone(), hung_before: this.hung() });
+    view.send("SHOW", { keyOpen: isAlone(), hungBefore: this.hung() });
   }
   shows(state: Record<string, unknown>): void {
     this.state = state;

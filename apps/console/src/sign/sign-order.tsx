@@ -75,7 +75,7 @@ const secondsOf = (capability: string): number => signerOf(capability)?.signatur
 export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useMe();
   const client = useQueryClient();
-  const [state, setState] = useState(() => initial("signing_page"));
+  const [state, setState] = useState(() => initial("signingPage"));
   useLayoutEffect(alone, []);
   const [page, setPage] = useState<{ order: OrderRecord; engine: string } | null>(null);
   const [key, setKey] = useState<Locked | null>(null);
@@ -97,7 +97,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const [, tick] = useState(0);
 
   const move = useCallback((event: string) => {
-    const next = step("signing_page", now.current, event);
+    const next = step("signingPage", now.current, event);
     if (next === null) return false;
     now.current = next.state;
     setState(next.state);
@@ -116,12 +116,12 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       // The order being read stays as it is: only whether it can still be signed is news.
       setPage((p) => ({
         order: SHOWN.includes(now.current) && p ? p.order : order,
-        engine: r.seal_key,
+        engine: r.sealKey,
       }));
       const open = ["waiting", "resign"].includes(order.state);
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
-        Date.parse(order.shown.expires_at) - Date.now() - off >
+        Date.parse(order.shown.expiresAt) - Date.now() - off >
         secondsOf(order.shown.capability) * 1000;
       if (open && time) move("SIGNABLE");
       // One handed over meanwhile is no news to who signed it.
@@ -156,7 +156,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const t = setInterval(() => {
       tick((n) => n + 1);
       const s = o?.shown;
-      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.capability) * 1000)
+      if (s && Date.parse(s.expiresAt) - Date.now() - ahead <= secondsOf(s.capability) * 1000)
         if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
     }, 1000);
     return () => clearInterval(t);
@@ -174,21 +174,21 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const at = new Date(Date.now() + ahead);
     const request: OwnerRequest = {
       id: crypto.randomUUID(),
-      kind: "sign_order",
+      kind: "signOrder",
       target: id,
       hash: hex(content),
-      signed_at: at.toISOString(),
-      expires_at: new Date(at.getTime() + REQUEST_SECONDS * 1000).toISOString(),
+      signedAt: at.toISOString(),
+      expiresAt: new Date(at.getTime() + REQUEST_SECONDS * 1000).toISOString(),
     };
     let envelope: Envelope;
     try {
       const { assertion, secret } = await touch(
         await challengeText(request),
-        me.rp_id,
+        me.rpId,
         key.credential,
       );
       const signed = await unlock(shown.key, key, secret)
-        .then((opened) => exchange.signOrder(shown.request, opened, request.signed_at))
+        .then((opened) => exchange.signOrder(shown.request, opened, request.signedAt))
         .finally(() => wipe(secret));
       const sealed = await seal(page.engine, signed, content);
       envelope = { request, assertion, sealed, locked: null };
@@ -241,7 +241,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         <span className="min-w-11 text-right text-[0.8125rem] text-muted-foreground tabular-nums">
           {o &&
             state !== "closed" &&
-            left(new Date(Date.parse(o.shown.expires_at) - ahead).toISOString())}
+            left(new Date(Date.parse(o.shown.expiresAt) - ahead).toISOString())}
         </span>
       }
       foot={

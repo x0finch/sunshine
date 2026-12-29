@@ -5,7 +5,7 @@ declare module "sunshine" {
   interface Owned {
     capital: 0.01 | 0.02 | 0.05 | 0.1;
     budget: 0.0005 | 0.001 | 0.002;
-    per_day: number;
+    perDay: number;
   }
   interface Granted {
     okx: {
@@ -34,6 +34,6 @@ declare module "sunshine" {
     idea: Told;
     value: {};
     set: { changed: (keyof Owned)[] };
-    order_ended: { order: EndedOrder };
+    orderEnded: { order: EndedOrder };
   }
 }

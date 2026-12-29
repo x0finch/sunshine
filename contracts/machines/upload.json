@@ -35,7 +35,7 @@
       "from": ["uploading"],
       "on": "CONFIRMED",
       "to": "stored",
-      "do": ["delete_local_copy"]
+      "do": ["deleteLocalCopy"]
     },
     {
       "from": ["uploading"],

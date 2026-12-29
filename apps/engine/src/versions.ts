@@ -24,7 +24,7 @@ import type { RunData, Thing } from "./things.ts";
 import { Failed, Gone, iso, logger, messageOf } from "./util.ts";
 
 const log = logger("engine.versions");
-type Version = Thing<"package_version">;
+type Version = Thing<"packageVersion">;
 type Params = RunData["params"];
 export const NO_KEYS: Chosen = {};
 
@@ -41,7 +41,7 @@ function syntaxFault(files: Record<string, string>): string {
 
 /** How often a new version's state is worked out again because the strategy went on meanwhile. */
 /** What is kept of a strategy beside its run, each a machine of its own. */
-const ALONGSIDE = ["opens_switch", "strategy_health", "strategy_falls", "fault_notice"] as const;
+const ALONGSIDE = ["opensSwitch", "strategyHealth", "strategyFalls", "faultNotice"] as const;
 const TRIES = 5;
 const MOST_BYTES = 200_000;
 type State = RunData["memory"];
@@ -91,7 +91,7 @@ export class Versions {
   things(name: string): Version[] {
     return this.#store
       .versionsOf(name)
-      .map((v) => this.#store.get("package_version", v))
+      .map((v) => this.#store.get("packageVersion", v))
       .filter((t) => t !== null);
   }
   current(name: string): string | null {
@@ -114,7 +114,7 @@ export class Versions {
   #sawAccount(name: string): boolean {
     return this.things(name).some(
       (t) =>
-        this.#store.history("package_version", t.id).some(([, to]) => to === "current") &&
+        this.#store.history("packageVersion", t.id).some(([, to]) => to === "current") &&
         personal(this.manifest(t.id)),
     );
   }
@@ -140,7 +140,7 @@ export class Versions {
       for (const t of this.things(p.package))
         if (t.state === "submitted") store.move(t, "NEWER_SUBMITTED");
       const data = { package: p.package, result: null, fault };
-      const t = store.create("package_version", p.id, data);
+      const t = store.create("packageVersion", p.id, data);
       if (read.ok) return;
       store.move(t, "REJECTED");
       log.error(`version ${p.id}: ${read.problems.join("; ")}`);
@@ -151,7 +151,7 @@ export class Versions {
 
   /** Present values where still in range, defaults for the rest, and which those are. */
   parameters(t: Version): { values: Params; dropped: string[] } {
-    const old = this.#store.get("strategy_run", t.data.package)?.data.params ?? {};
+    const old = this.#store.get("strategyRun", t.data.package)?.data.params ?? {};
     const values: Params = {};
     const dropped: string[] = [];
     for (const [name, param] of Object.entries(paramsOf(this.manifest(t.id)))) {
@@ -177,7 +177,7 @@ export class Versions {
 
   /** What stands in the way may be another thing for the engine that starts now. */
   restarted(): void {
-    for (const t of this.#store.all("package_version", "submitted", "retired")) this.report(t);
+    for (const t of this.#store.all("packageVersion", "submitted", "retired")) this.report(t);
   }
 
   reportAll(name: string): void {
@@ -192,7 +192,7 @@ export class Versions {
     const box = await this.#startBox(this.files(t.id));
     try {
       // Read only once its code is loaded, which takes longer than some strategies rest.
-      const run = this.#store.get("strategy_run", name);
+      const run = this.#store.get("strategyRun", name);
       // Of one it cannot read nothing is kept.
       const none = run === null || !this.readable(run.data.version);
       const old = none ? null : { ...run.data.memory, ...run.data.params };
@@ -233,7 +233,7 @@ export class Versions {
     given: Chosen | null,
   ): Promise<string | null> {
     const store = this.#store;
-    const t = store.get("package_version", id);
+    const t = store.get("packageVersion", id);
     const p = store.package(id);
     if (t === null || p === null) return "引擎没有这个版本";
     if (p.hash !== hash) return "你看到的内容和引擎收到的不一样，没有批准";
@@ -242,7 +242,7 @@ export class Versions {
     const fault = this.fault(t);
     if (fault) return `${fault}，不能切换`;
     const name = t.data.package;
-    const had = store.get("strategy_run", name)?.data;
+    const had = store.get("strategyRun", name)?.data;
     // Nobody can follow that order any more, and while it is open the new one could propose none.
     if (had && !this.readable(had.version) && this.#orderOf(name))
       return "旧版本还有一张订单没有结果，引擎查不了它。请用另一个 id 提交新策略";
@@ -258,10 +258,10 @@ export class Versions {
     // On other keys it is another strategy to the exchange, and starts anew.
     const display = this.#display(t) && keys(had) === listed(chosen);
     // Asked before any code of it runs: only a version that may still become current is tried out.
-    const guards = { page_only: display };
-    const may = store.step("package_version", t.state, event, guards);
+    const guards = { pageOnly: display };
+    const may = store.step("packageVersion", t.state, event, guards);
     let start: Start | null = null;
-    if (may?.effects.includes("switch_run"))
+    if (may?.effects.includes("switchRun"))
       try {
         start = await this.#start(t);
       } catch (e) {
@@ -275,18 +275,17 @@ export class Versions {
       }
     const before = t.state;
     return store.tx(() => {
-      const now = store.get("strategy_run", name)?.data;
+      const now = store.get("strategyRun", name)?.data;
       const same = (a?: RunData, b?: RunData): boolean =>
         a?.version === b?.version &&
         JSON.stringify([a?.memory, a?.params]) === JSON.stringify([b?.memory, b?.params]);
       if (had?.version !== now?.version || keys(had) !== keys(now)) return null;
       if (!same(start ? start.had : had, now)) return null;
       const effects = store.move(t, event, guards);
-      if (effects === null)
-        return `这个版本现在是“${label("package_version", before)}”，不能这样做`;
-      if (effects.includes("retire_current")) this.#retire(t);
-      if (effects.includes("switch_page")) this.#redraw(t);
-      if (effects.includes("switch_run") && start !== null) this.#takeOver(t, start, chosen);
+      if (effects === null) return `这个版本现在是“${label("packageVersion", before)}”，不能这样做`;
+      if (effects.includes("retireCurrent")) this.#retire(t);
+      if (effects.includes("switchPage")) this.#redraw(t);
+      if (effects.includes("switchRun") && start !== null) this.#takeOver(t, start, chosen);
       // What stands in the way of the others follows from which one is current.
       this.reportAll(name);
       return "";
@@ -295,7 +294,7 @@ export class Versions {
 
   /** The same strategy with another page: its state, orders and process stay as they are. */
   #redraw(t: Version): void {
-    const run = this.#store.the("strategy_run", t.data.package);
+    const run = this.#store.the("strategyRun", t.data.package);
     Object.assign(run.data, { version: t.id, began: run.data.has });
     this.#store.save(run);
   }
@@ -315,17 +314,17 @@ export class Versions {
       keys: chosen,
       ...{ funds: fundsOf(manifest), memory, failures: 0 },
     };
-    const run = store.get("strategy_run", id);
+    const run = store.get("strategyRun", id);
     if (run === null) {
       const blank = { has: null, began: null, todo: [] };
-      store.create("strategy_run", id, { ...changes, ...blank });
+      store.create("strategyRun", id, { ...changes, ...blank });
       for (const machine of ALONGSIDE) store.create(machine, id, {});
       return;
     }
     delete run.data.timers;
-    const health = store.get("strategy_health", id);
+    const health = store.get("strategyHealth", id);
     if (health) store.move(health, "NEW_VERSION");
-    const falls = store.get("strategy_falls", id);
+    const falls = store.get("strategyFalls", id);
     if (falls) store.move(falls, "STEADY");
     // What it has goes on, unless it is counted in another coin now.
     const [now, was] = [changes.funds, run.data.funds];
@@ -337,12 +336,12 @@ export class Versions {
 
   /** Rejects or bans a version. Returns why not, or an empty text. */
   drop(id: string, event: "REJECTED" | "BANNED"): string {
-    const t = this.#store.get("package_version", id);
+    const t = this.#store.get("packageVersion", id);
     if (t === null) return "引擎没有这个版本";
     const before = t.state;
     return this.#store.tx(() => {
       if (this.#store.move(t, event) === null)
-        return `这个版本现在是“${label("package_version", before)}”，不能这样做`;
+        return `这个版本现在是“${label("packageVersion", before)}”，不能这样做`;
       return "";
     });
   }

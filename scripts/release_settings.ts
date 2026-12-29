@@ -35,7 +35,7 @@ if (page && host && site(page) === site(host) && !page.endsWith(".workers.dev"))
   problems.push("PAGE_HOST 不能和 CONSOLE_HOST 在同一个域名下");
 
 const keys = env.OWNER_KEYS ?? "[]";
-const wanted = ["credential_id", "spki"];
+const wanted = ["credentialId", "spki"];
 try {
   const found: unknown = JSON.parse(keys);
   for (const item of Array.isArray(found) ? found : [found]) {

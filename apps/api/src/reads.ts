@@ -24,7 +24,7 @@ import { messageOf, type Said } from "./messages.ts";
 import { sweep } from "./state.ts";
 
 const VERSION =
-  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, state, hash, author, base, note, created_at, blocked, dropped, result, display";
+  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, state, hash, author, base, note, createdAt, blocked, dropped, result, display";
 type VersionRow = Omit<VersionRecord, "dropped" | "display"> & {
   dropped: string;
   display: number;
@@ -42,8 +42,8 @@ const OPEN = "('waiting', 'recorded', 'sent', 'checking', 'resign')";
 
 /** Signed, handed over and not answered. Once its deadline passed with the engine there, the
  * engine never had it: then nothing hangs on it. */
-const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'sign_order' AND (state = 'waiting'
-  OR (state = 'expired' AND (SELECT state FROM engine_link) = 'offline'))`;
+const SIGNED = `SELECT DISTINCT target FROM requests WHERE kind = 'signOrder' AND (state = 'waiting'
+  OR (state = 'expired' AND (SELECT state FROM engineLink) = 'offline'))`;
 
 /** How many orders and versions wait for the owner, as the console counts them (`toDo`). */
 export const toDo = async (db: D1Database): Promise<number> =>
@@ -62,7 +62,7 @@ export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
   const [link, engine, strategies, orders, signed, versions, stop, known] = await db.batch([
-    db.prepare("SELECT state, last_seen FROM engine_link"),
+    db.prepare("SELECT state, lastSeen FROM engineLink"),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     // What each has is for its own page: together they would be megabytes every few seconds.
     db.prepare(
@@ -78,7 +78,7 @@ export async function board(env: Env): Promise<Board> {
     db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
     db.prepare(
       `SELECT 1 FROM records e, json_each(e.data, '$.owner') k JOIN passkeys p ON p.id = k.value
-         JOIN users u ON u.id = p.user_id WHERE e.kind = 'engine' AND u.role = 'owner' LIMIT 1`,
+         JOIN users u ON u.id = p.userId WHERE e.kind = 'engine' AND u.role = 'owner' LIMIT 1`,
     ),
   ]);
   return {
@@ -89,7 +89,7 @@ export async function board(env: Env): Promise<Board> {
     signed: (signed!.results as { target: string }[]).map((r) => r.target),
     versions: (versions!.results as VersionRow[]).map(version),
     stopping: stop!.results.length > 0,
-    knows_owner: known!.results.length > 0,
+    knowsOwner: known!.results.length > 0,
   };
 }
 
@@ -121,7 +121,7 @@ export async function funds(env: Env, offset: number): Promise<Funds> {
 
 const steps = (env: Env, machine: string, id: string) =>
   env.DB.prepare(
-    "SELECT machine, id, seq, event, from_state AS 'from', to_state AS 'to', at FROM transitions WHERE machine = ? AND id = ? ORDER BY seq LIMIT 200",
+    "SELECT machine, id, seq, event, fromState AS 'from', toState AS 'to', at FROM transitions WHERE machine = ? AND id = ? ORDER BY seq LIMIT 200",
   ).bind(machine, id);
 
 export async function orders(env: Env, strategy: string | null): Promise<OrderRecord[]> {
@@ -139,7 +139,7 @@ export async function order(env: Env, id: string): Promise<OrderPage> {
     env.DB.prepare("SELECT data FROM records WHERE kind = 'order' AND id = ?").bind(id),
     steps(env, "order", id),
     env.DB.prepare("SELECT data FROM records WHERE kind = 'engine'"),
-    env.DB.prepare("SELECT state FROM engine_link"),
+    env.DB.prepare("SELECT state FROM engineLink"),
     env.DB.prepare(`${SIGNED} AND target = ?`).bind(id),
   ]);
   const found = data<OrderRecord>(o!.results as { data: string }[])[0];
@@ -148,7 +148,7 @@ export async function order(env: Env, id: string): Promise<OrderPage> {
   return {
     order: found,
     steps: s!.results as Transition[],
-    seal_key: engine?.seal_key ?? "",
+    sealKey: engine?.sealKey ?? "",
     engine,
     signed: ["waiting", "resign"].includes(found.state) && signed!.results.length > 0,
     link: (link!.results[0] as { state: string }).state,
@@ -183,11 +183,11 @@ export async function strategy(env: Env, id: string): Promise<StrategyPage> {
   const [s, versions, history, params] = await db.batch([
     db.prepare("SELECT data FROM records WHERE kind = 'strategy' AND id = ?").bind(id),
     VERSION_ROW(env, "package = ? ORDER BY n DESC LIMIT 100", id),
-    steps(env, "strategy_run", id),
+    steps(env, "strategyRun", id),
     db
       .prepare(
-        `SELECT created_at at, j.key name, json_quote(j.value) value FROM requests, json_each(request, '$.params') j
-         WHERE kind = 'set_params' AND target = ? AND state = 'applied' ORDER BY created_at DESC LIMIT 50`,
+        `SELECT createdAt at, j.key name, json_quote(j.value) value FROM requests, json_each(request, '$.params') j
+         WHERE kind = 'setParams' AND target = ? AND state = 'applied' ORDER BY createdAt DESC LIMIT 50`,
       )
       .bind(id),
   ]);
@@ -248,7 +248,7 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
     version: version(v),
     files: await files(id),
     against: other === null ? null : { id: other, files: await files(other) },
-    steps: (await steps(env, "package_version", id).all<Transition>()).results,
+    steps: (await steps(env, "packageVersion", id).all<Transition>()).results,
   };
 }
 
@@ -291,7 +291,7 @@ export async function keys(env: Env): Promise<KeysPage> {
   ]);
   return {
     keys: data<KeyRecord>(found!.results as { data: string }[]),
-    seal_key: data<EngineRecord>(engine!.results as { data: string }[])[0]?.seal_key ?? "",
+    sealKey: data<EngineRecord>(engine!.results as { data: string }[])[0]?.sealKey ?? "",
   };
 }
 
@@ -308,13 +308,13 @@ export async function people(env: Env): Promise<People> {
   const [owner, keys, agents, viewers] = await env.DB.batch([
     env.DB.prepare("SELECT name FROM users WHERE role = 'owner'"),
     env.DB.prepare(
-      "SELECT p.id, p.spki FROM passkeys p JOIN users u ON u.id = p.user_id WHERE u.role = 'owner'",
+      "SELECT p.id, p.spki FROM passkeys p JOIN users u ON u.id = p.userId WHERE u.role = 'owner'",
     ),
     env.DB.prepare(
-      "SELECT id, name, state, created_at, (SELECT COUNT(*) FROM versions WHERE author = agents.name AND created_at >= agents.created_at) submitted FROM agents ORDER BY created_at",
+      "SELECT id, name, state, createdAt, (SELECT COUNT(*) FROM versions WHERE author = agents.name AND createdAt >= agents.createdAt) submitted FROM agents ORDER BY createdAt",
     ),
     env.DB.prepare(
-      "SELECT id, name, state, created_at FROM users WHERE role = 'viewer' ORDER BY created_at",
+      "SELECT id, name, state, createdAt FROM users WHERE role = 'viewer' ORDER BY createdAt",
     ),
   ]);
   return {

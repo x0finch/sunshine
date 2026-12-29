@@ -60,20 +60,20 @@ async function phone(): Promise<Record<string, string>> {
   ])) as CryptoKeyPair;
   const raw = (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer;
   const { d } = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
-  const public_key = toBase64Url(new Uint8Array(raw));
-  return { endpoint, ...keys, public_key, private_key: d! };
+  const publicKey = toBase64Url(new Uint8Array(raw));
+  return { endpoint, ...keys, publicKey, privateKey: d! };
 }
 
 export async function fill(w: h.Worker) {
   const owner = await h.setUp(w);
-  const agent = await h.add(w, owner, "add_agent", "claude");
+  const agent = await h.add(w, owner, "addAgent", "claude");
   await h.tool(w, agent, "list_strategies");
   const put = async (sql: string, rows: unknown[][]) => {
     for (let i = 0; i < rows.length; i += 50)
       await w.db.batch(rows.slice(i, i + 50).map((r) => w.db.prepare(sql).bind(...r)) as never);
   };
   const V =
-    "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
+    "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
   // Ten strategies with a hundred versions each; one of them as large as a package may be.
   for (let s = 0; s < 10; s++) {
     const id = `strategy-${s}`;
@@ -111,7 +111,7 @@ export async function fill(w: h.Worker) {
         state: "running",
         version: `strategy-${s}@99`,
         funds: { metric: "funds", coin: "BTC", now: 0.03 },
-        params: { capital: 0.02, budget: 0.001, buy_below: 55, take_profit: 50 },
+        params: { capital: 0.02, budget: 0.001, buyBelow: 55, takeProfit: 50 },
         overview: [{ label: "资金", value: 0.03, unit: "BTC" }],
         keys: { trade: crypto.randomUUID(), read: crypto.randomUUID() },
         report: Object.fromEntries(
@@ -151,10 +151,10 @@ export async function fill(w: h.Worker) {
           },
         },
         hash: "f".repeat(64),
-        created_at: ago((1000 - i) * HOUR),
+        createdAt: ago((1000 - i) * HOUR),
         note: "",
         fill: "2 张，均价 0.05 BTC",
-        window_ends: ago(0),
+        windowEnds: ago(0),
       }),
     ]),
   );
@@ -204,7 +204,7 @@ export async function fill(w: h.Worker) {
       {
         rev: 5000,
         kind: "engine",
-        data: { stop: "running", seal_key: "k".repeat(88), version: "3" },
+        data: { stop: "running", sealKey: "k".repeat(88), version: "3" },
       },
     ],
     1e6,
@@ -221,8 +221,8 @@ export async function fill(w: h.Worker) {
         .run();
   for (const [machine, id] of [
     ["order", "1995"],
-    ["strategy_run", "strategy-0"],
-    ["package_version", "strategy-1@99"],
+    ["strategyRun", "strategy-0"],
+    ["packageVersion", "strategy-1@99"],
   ])
     await put(
       "INSERT INTO transitions VALUES (?,?,?,?,?,?,?)",
@@ -249,7 +249,7 @@ export async function fill(w: h.Worker) {
     ]),
   );
   await put(
-    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?,'set_params','strategy-0',?,'applied',?,?)",
+    "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?,'setParams','strategy-0',?,'applied',?,?)",
     Array.from({ length: 60 }, () => [
       crypto.randomUUID(),
       JSON.stringify({ params: { size: 2, iv: 50 } }),
@@ -277,8 +277,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
   const request = (kind: never, target: (i: number) => string, more: object = {}) =>
     each(`POST /api/requests ${kind as string}`, "/api/requests", async (i) => {
       const r = h.request(kind, target(i), more, 100);
-      const signs = !["stop", "rename", "remove_agent"].includes(kind);
-      const seals = ["sign_order", "add_key"].includes(kind);
+      const signs = !["stop", "rename", "removeAgent"].includes(kind);
+      const seals = ["signOrder", "addKey"].includes(kind);
       return {
         ...h.post({
           request: r,
@@ -401,8 +401,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/keys"),
     get(`/api/keys/${o.key}/locked`),
     get("/api/people"),
-    request("sign_order" as never, () => "1995", { hash: "f".repeat(64), signed_at: ago(0) }),
-    request("add_agent" as never, (i) => `agent-${rev++}-${i}`),
+    request("signOrder" as never, () => "1995", { hash: "f".repeat(64), signedAt: ago(0) }),
+    request("addAgent" as never, (i) => `agent-${rev++}-${i}`),
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
     get("/api/phones"),

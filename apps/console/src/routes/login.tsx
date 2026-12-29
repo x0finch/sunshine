@@ -21,7 +21,7 @@ function Login() {
       go={async () => {
         if (!me) throw new ApiError(0, "连不上服务，请检查网络");
         const { challenge } = await post<{ challenge: string }>("/api/session/challenge");
-        await post("/api/session", await assertion(challenge, me.rp_id));
+        await post("/api/session", await assertion(challenge, me.rpId));
       }}
     />
   );

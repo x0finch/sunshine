@@ -114,7 +114,7 @@ it("the exchange says no: the reason is shown", async () => {
   await d.owner.status("已成交");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.chosen("平仓", "确定");
-  await d.s.okx({ mode: "no_fill" });
+  await d.s.okx({ mode: "noFill" });
   await d.owner.sign(await d.next());
   await d.owner.status("未成交");
   await d.owner.sees("这个价格没有人成交");

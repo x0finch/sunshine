@@ -54,7 +54,7 @@ export interface Me {
   role: "owner" | "viewer" | "anyone";
   name: string;
   setup: boolean;
-  rp_id: string;
+  rpId: string;
   origin: string;
   now: string;
 }
@@ -117,7 +117,7 @@ export const readOrder = (id: string) => call<OrderPage>(`/api/orders/${encodeUR
 /** What the owner asks for, before it has an id and a deadline. */
 export type Wish = OwnerRequest extends infer R
   ? R extends OwnerRequest
-    ? Omit<R, "id" | "expires_at">
+    ? Omit<R, "id" | "expiresAt">
     : never
   : never;
 
@@ -138,12 +138,12 @@ export async function sign(wish: Wish, me: Me) {
   const request = {
     ...wish,
     id: crypto.randomUUID(),
-    expires_at: new Date(Date.now() + secondsFor(wish.kind) * 1000).toISOString(),
+    expiresAt: new Date(Date.now() + secondsFor(wish.kind) * 1000).toISOString(),
   } as OwnerRequest;
   return {
     request,
     assertion: needsPasskey(request.kind)
-      ? await assertion(await challengeText(request), me.rp_id)
+      ? await assertion(await challengeText(request), me.rpId)
       : null,
     sealed: null,
     locked: null,

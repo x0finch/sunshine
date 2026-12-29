@@ -36,7 +36,7 @@ export const Route = createFileRoute("/versions/$id")({
 const StateChip = ({ state }: { state: string }) => (
   <Chip live>
     <Mark state={state} />
-    {label("package_version", state)}
+    {label("packageVersion", state)}
   </Chip>
 );
 
@@ -134,7 +134,7 @@ function Shown({ data }: { data: VersionPage }) {
   const picked = useUsable(chosen ?? strategy?.keys ?? NO_KEYS, owner);
   const { keys, missing } = needed(manifest, picked);
   const name = manifest.name;
-  const change = (kind: "approve" | "roll_back") =>
+  const change = (kind: "approve" | "rollBack") =>
     ask({
       title: `${kind === "approve" ? "批准并切换到" : "回退到"} ${name} v${v.n}？`,
       button: kind === "approve" ? "批准" : "回退",
@@ -144,7 +144,7 @@ function Shown({ data }: { data: VersionPage }) {
           : { kind, target: v.id, hash: v.hash },
       done: `${name} v${v.n} 已生效`,
     });
-  const drop = (kind: "reject_version" | "ban") =>
+  const drop = (kind: "rejectVersion" | "ban") =>
     ask({
       title: `${kind === "ban" ? "禁用" : "拒绝"} ${name} v${v.n}？`,
       button: kind === "ban" ? "禁用" : "拒绝",
@@ -166,7 +166,7 @@ function Shown({ data }: { data: VersionPage }) {
             <Item
               icon={v.state === "submitted" ? X : Ban}
               danger
-              onSelect={() => drop(v.state === "submitted" ? "reject_version" : "ban")}
+              onSelect={() => drop(v.state === "submitted" ? "rejectVersion" : "ban")}
             >
               {v.state === "submitted" ? "拒绝这个版本" : "禁用这个版本"}
             </Item>
@@ -180,7 +180,7 @@ function Shown({ data }: { data: VersionPage }) {
             {v.author}
           </Chip>
           {v.base && <Chip dim>改自 v{v.base.split("@")[1]}</Chip>}
-          <Chip dim>{ago(v.created_at)}</Chip>
+          <Chip dim>{ago(v.createdAt)}</Chip>
         </Chips>
         <Changed data={data} />
         {!against && may}
@@ -208,7 +208,7 @@ function Shown({ data }: { data: VersionPage }) {
         {/* What it may do more stands above; the rest would push what changed out of sight. */}
         {against && may}
         <Steps>
-          <Step who={v.author} did="提交了" what={`第 ${v.n} 版`} at={v.created_at} />
+          <Step who={v.author} did="提交了" what={`第 ${v.n} 版`} at={v.createdAt} />
           {steps.map((t) => {
             const [who, what] = story(t, owner);
             return <Step key={t.seq} who={who} what={what} at={t.at} />;
@@ -221,7 +221,7 @@ function Shown({ data }: { data: VersionPage }) {
             {missing || "批准并切换"}
           </Act>
         ) : (
-          <Act disabled={!!v.blocked} onClick={() => change("roll_back")}>
+          <Act disabled={!!v.blocked} onClick={() => change("rollBack")}>
             回退到第 {v.n} 版
           </Act>
         ))}

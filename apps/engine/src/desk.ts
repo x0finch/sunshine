@@ -75,7 +75,7 @@ export class Desk {
   /** One request after the other, but neither a strategy at work on a command, a new version that is
    * tried out nor an order that is checked holds up another, least of all the emergency stop. */
   async #start(c: Thing<"command">): Promise<void> {
-    if (!["command", "approve", "roll_back", "sign_order"].includes(c.data.request.kind))
+    if (!["command", "approve", "rollBack", "signOrder"].includes(c.data.request.kind))
       return this.#run(c);
     void this.#tasks.run(`command ${c.id}`, () => this.#run(c));
   }
@@ -89,7 +89,7 @@ export class Desk {
     const request = read(given);
     let event = "INVALID";
     let why: string;
-    if (!(Date.parse(given.expires_at) > this.#store.now().getTime()))
+    if (!(Date.parse(given.expiresAt) > this.#store.now().getTime()))
       [event, why] = ["EXPIRED", "引擎收到时已经过期"];
     else if (request === null) why = "引擎不认识这个请求";
     else if (
@@ -131,29 +131,29 @@ export class Desk {
   /** Why it was not done, or an empty text. */
   async #do(r: Exclude<Request, { kind: "command" }>, sealed: Sealed | null): Promise<string> {
     switch (r.kind) {
-      case "sign_order":
+      case "signOrder":
         return this.#orders.sign(r, sealed);
-      case "reject_order":
+      case "rejectOrder":
         return this.#orders.reject(r.target);
       case "approve":
         return this.#versions.decide(r.target, "APPROVED", r.hash, r.keys);
-      case "roll_back":
+      case "rollBack":
         return this.#versions.decide(r.target, "ROLL_BACK", r.hash);
-      case "reject_version":
+      case "rejectVersion":
         return this.#versions.drop(r.target, "REJECTED");
       case "ban":
         return this.#versions.drop(r.target, "BANNED");
-      case "add_key":
+      case "addKey":
         return this.#keys.add(r, sealed);
-      case "use_key":
+      case "useKey":
         return this.#keys.use(r, sealed);
-      case "set_params":
+      case "setParams":
         return this.#runs.setParams(r.target, r.params);
-      case "set_keys":
+      case "setKeys":
         return this.#runs.setKeys(r.target, r.keys);
       case "rename":
         return this.#keys.rename(r.target, r.name);
-      case "remove_key":
+      case "removeKey":
         return this.#keys.remove(r.target);
       case "tell":
         return this.#runs.tell(r.target, r.from, r.action ?? "", r.message);
@@ -166,7 +166,7 @@ export class Desk {
   }
 
   #stop(kind: "stop" | "lift"): string {
-    const stop = this.#store.the("emergency_stop", "engine");
+    const stop = this.#store.the("emergencyStop", "engine");
     const moved = this.#store.move(stop, kind === "stop" ? "STOP" : "LIFT");
     return moved === null ? "已经是这样了" : "";
   }

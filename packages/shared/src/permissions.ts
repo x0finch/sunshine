@@ -115,7 +115,7 @@ export function typesOf(m: Manifest): string {
       a.from ? `${name}: Told;` : `${name}: ${fields(a.input)};`,
     ),
     ...(Object.keys(owned).length ? ["set: { changed: (keyof Owned)[] };"] : []),
-    ...(trades(m) ? ["order_ended: { order: EndedOrder };"] : []),
+    ...(trades(m) ? ["orderEnded: { order: EndedOrder };"] : []),
   ];
   const block = (name: string, lines: string[]): string =>
     `  interface ${name} {${lines.map((l) => `\n    ${l}`).join("")}${lines.length ? "\n  " : ""}}`;

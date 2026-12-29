@@ -105,8 +105,13 @@ The plan and what is still open are in issue #108.
 
 By the owner's decision, in the repository and in every sample shown to him:
 
-- What a capability offers a strategy (`okx`, `web`, the next one) is named in camelCase:
-  `ctx.okx.readMarket`, never `read_market`.
+- Every name is camelCase, what is stored and sent as much as what is in the code: a field
+  (`createdAt`), a machine and its file (`exchangeKey`), its states, effects and guards, the kind of a
+  request (`addKey`), an action (`orderEnded`), a column, and what a capability offers a strategy
+  (`ctx.okx.readMarket`, never `read_market`). A machine's events are constants, in capitals
+  (`NO_ANSWER`). A name somebody else decided stays as they write it: an exchange's field, Telegram's,
+  a setting of Wrangler or Fly. So do the names of tables and indexes, of files, and of the MCP tools
+  agents call.
 - One step to a line, each with a name. What an `await` gives goes into an explaining variable first
   and is used on the next line: never an `await` inside an object, an argument, a condition or a
   chain.

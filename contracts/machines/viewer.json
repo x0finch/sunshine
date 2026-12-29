@@ -33,7 +33,7 @@
       "from": ["invited"],
       "on": "PASSKEY_ADDED",
       "to": "active",
-      "do": ["start_session"]
+      "do": ["startSession"]
     },
     {
       "from": ["invited"],
@@ -44,7 +44,7 @@
       "from": ["invited", "active"],
       "on": "REMOVED",
       "to": "removed",
-      "do": ["end_sessions"]
+      "do": ["endSessions"]
     }
   ]
 }

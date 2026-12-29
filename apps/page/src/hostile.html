@@ -90,10 +90,10 @@
         document.body.append(f);
         setTimeout(() => done(false), 1500);
       }),
-    webrtc_blank: () => framed(() => {}),
-    webrtc_srcdoc: () => framed((f, code) => (f.srcdoc = `<script>${code}<\/script>`)),
-    webrtc_script: () => framed((f, code) => (f.src = `javascript:${code}`)),
-    webrtc_blob: () =>
+    webrtcBlank: () => framed(() => {}),
+    webrtcSrcdoc: () => framed((f, code) => (f.srcdoc = `<script>${code}<\/script>`)),
+    webrtcScript: () => framed((f, code) => (f.src = `javascript:${code}`)),
+    webrtcBlob: () =>
       framed((f, code) => {
         const page = new Blob([`<script>${code}<\/script>`], { type: "text/html" });
         f.src = URL.createObjectURL(page);

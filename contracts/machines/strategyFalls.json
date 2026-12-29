@@ -9,7 +9,7 @@
       "label": "挂过",
       "meaning": "The owner was told that it fell and is being started again."
     },
-    "keeps_falling": {
+    "keepsFalling": {
       "label": "一直挂",
       "meaning": "The owner was told that starting it again does not help."
     }
@@ -23,10 +23,10 @@
     {
       "from": ["fell"],
       "on": "FELL",
-      "when": "again_and_again",
-      "to": "keeps_falling",
+      "when": "againAndAgain",
+      "to": "keepsFalling",
       "do": ["notify"]
     },
-    { "from": ["fell", "keeps_falling"], "on": "STEADY", "to": "steady" }
+    { "from": ["fell", "keepsFalling"], "on": "STEADY", "to": "steady" }
   ]
 }

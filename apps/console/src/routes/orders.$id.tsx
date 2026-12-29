@@ -83,7 +83,7 @@ function Order() {
       title: `拒绝 #${o.id}？`,
       button: "拒绝",
       danger: true,
-      wish: { kind: "reject_order", target: o.id },
+      wish: { kind: "rejectOrder", target: o.id },
       done: `订单 #${o.id} 已拒绝`,
     });
   const now = signed
@@ -119,7 +119,7 @@ function Order() {
           <StateChip o={o} signed={signed} />
           {signable && (
             <Chip>
-              剩 <Tick f={() => left(shown.expires_at)} />
+              剩 <Tick f={() => left(shown.expiresAt)} />
             </Chip>
           )}
           <Chip to={`/strategies/${o.strategy}`}>
@@ -133,10 +133,10 @@ function Order() {
         {now && (
           <p role="status" className="px-5 pt-5 text-[0.9375rem] text-info">
             {now}
-            {o.state === "checking" && o.window_ends && (
+            {o.state === "checking" && o.windowEnds && (
               <Tick
                 f={() => {
-                  const s = Math.ceil((Date.parse(o.window_ends!) + 5000 - Date.now()) / 1000);
+                  const s = Math.ceil((Date.parse(o.windowEnds!) + 5000 - Date.now()) / 1000);
                   return s > 0 ? `，最多 ${s} 秒后有结论` : "，正在确认";
                 }}
               />
@@ -161,7 +161,7 @@ function Order() {
           ]}
         />
         <Steps>
-          <Step who={shown.strategy} what="提出这张单" at={o.created_at} />
+          <Step who={shown.strategy} what="提出这张单" at={o.createdAt} />
           {steps.map((t) => {
             const [who, what] = story(t, owner);
             return <Step key={t.seq} who={who} what={what} at={t.at} />;

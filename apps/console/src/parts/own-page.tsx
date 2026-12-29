@@ -74,7 +74,7 @@ function Framed(p: Given & { html: string }) {
   const client = useQueryClient();
   const box = useRef<HTMLDivElement>(null);
   const host = useRef<Sandbox | null>(null);
-  const [view] = useState(() => new Running("strategy_view"));
+  const [view] = useState(() => new Running("strategyView"));
   const at = useStateOf(view);
   const [height, setHeight] = useState(0);
   const said = JSON.stringify({ ...s.report, ...s.params });
@@ -131,9 +131,9 @@ function Framed(p: Given & { html: string }) {
       {shut && (
         <div className="flex items-center justify-between gap-4 px-5 py-4 text-[0.9375rem]">
           <span role="status" className={at === "aside" ? "text-dim" : "text-warning"}>
-            {label("strategy_view", at)}
+            {label("strategyView", at)}
           </span>
-          <Button variant="secondary" onClick={() => view.send("OPEN", { key_open: isAlone() })}>
+          <Button variant="secondary" onClick={() => view.send("OPEN", { keyOpen: isAlone() })}>
             {at === "failed" ? "再试一次" : "打开"}
           </Button>
         </div>

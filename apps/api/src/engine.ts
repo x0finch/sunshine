@@ -38,7 +38,7 @@ export async function sync(
       db
         .prepare(
           `INSERT INTO records SELECT j.value ->> '$.kind', COALESCE(${f("id")}, 'engine'), j.value ->> '$.rev',
-             ${f("strategy")}, ${f("state")}, COALESCE(${f("created_at")}, ${f("at")}), j.value -> '$.data'
+             ${f("strategy")}, ${f("state")}, COALESCE(${f("createdAt")}, ${f("at")}), j.value -> '$.data'
            ${from} IN ('order', 'strategy', 'engine', 'key')
            ON CONFLICT DO UPDATE SET rev = excluded.rev, strategy = excluded.strategy, state = excluded.state,
              at = excluded.at, data = excluded.data WHERE excluded.rev > records.rev`,
@@ -93,23 +93,23 @@ export async function sync(
   }
   // D1 counts every row written, and the engine calls every second or two.
   await db
-    .prepare("UPDATE engine_link SET last_seen = ?1 WHERE id = 'engine' AND last_seen < ?2")
+    .prepare("UPDATE engineLink SET lastSeen = ?1 WHERE id = 'engine' AND lastSeen < ?2")
     .bind(iso(), iso(Date.now() - BEAT_MS / 3))
     .run();
-  if ((await db.prepare("SELECT state FROM engine_link").first<string>("state")) === "offline")
-    await move(db, "engine_link", "engine", "HEARTBEAT");
+  if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
+    await move(db, "engineLink", "engine", "HEARTBEAT");
   await sweep(db);
   // A few requests at a time, for each answer is stored with several questions of its own. A stop
   // goes before whatever else waits.
   const [requests, packages, due] = await db.batch<Record<string, string | null>>([
     db
       .prepare(
-        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, created_at LIMIT 5",
+        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, createdAt LIMIT 5",
       )
       .bind(iso()),
     db
       .prepare(
-        `SELECT seq, id, package, n, hash, author, base, note, created_at, files FROM (
+        `SELECT seq, id, package, n, hash, author, base, note, createdAt, files FROM (
            SELECT *, SUM(length(files)) OVER (ORDER BY seq) - length(files) before
            FROM (SELECT * FROM versions WHERE seq > ?1 ORDER BY seq LIMIT 5)) WHERE before < ?2`,
       )

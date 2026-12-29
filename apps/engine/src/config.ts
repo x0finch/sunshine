@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 
 /** The owner's passkey, as the console's page 用户 shows it. */
 export interface OwnerKey {
-  credential_id: string;
+  credentialId: string;
   spki: string;
 }
 
@@ -76,6 +76,15 @@ export class Config {
   }
 }
 
+/** One copied from the console before these names were written in camelCase says `credential_id`. */
+function ownerKeys(written: string): OwnerKey[] {
+  const keys = JSON.parse(written) as (Partial<OwnerKey> & {
+    credential_id?: string;
+    spki: string;
+  })[];
+  return keys.map((k) => ({ credentialId: k.credentialId ?? k.credential_id ?? "", spki: k.spki }));
+}
+
 export function fromEnv(env: Record<string, string | undefined> = process.env): Config {
   const need = (name: string): string => {
     const value = env[name];
@@ -94,8 +103,8 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     data: need("DATA_DIR"),
     url: need("CONSOLE_URL").replace(/\/+$/, ""),
     token: need("ENGINE_TOKEN"),
-    // [{"credential_id": "...", "spki": "..."}], copied from the console by a human.
-    owner: JSON.parse(env.OWNER_KEYS ?? "[]") as OwnerKey[],
+    // [{"credentialId": "...", "spki": "..."}], copied from the console by a human.
+    owner: ownerKeys(env.OWNER_KEYS ?? "[]"),
     rpId: need("RP_ID"),
     origin: need("CONSOLE_ORIGIN"),
     trading: on("TRADING_ENABLED", false),

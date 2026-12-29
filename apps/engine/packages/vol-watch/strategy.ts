@@ -62,12 +62,12 @@ export const reducer: Reducer<State> = async (state, action, ctx) => {
     vols: state.strikes.map((s) => vols.get(d)!.get(s) ?? null),
   }));
 
-  if (iv >= state.alert_iv && state.level === "正常") {
+  if (iv >= state.alertIv && state.level === "正常") {
     state.level = "偏高";
-    ctx.notify(`BTC 平值波动率升到 ${iv}%`, `超过了你设的 ${state.alert_iv}%`);
+    ctx.notify(`BTC 平值波动率升到 ${iv}%`, `超过了你设的 ${state.alertIv}%`);
   }
   // A little below the limit, so a figure that hovers there does not ring again and again.
-  if (iv < state.alert_iv - 2 && state.level === "偏高") {
+  if (iv < state.alertIv - 2 && state.level === "偏高") {
     state.level = "正常";
     ctx.log(`波动率回落到 ${iv}%`);
   }

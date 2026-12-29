@@ -58,7 +58,7 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
         "，不能读 ",
       );
   // What went wrong is no empty account.
-  s.okx.account_code = "50013";
+  s.okx.accountCode = "50013";
   expect(await looked(s, okx("readAccount"), held)).toContain("refused OKX 没有给出数据：50013");
 });
 

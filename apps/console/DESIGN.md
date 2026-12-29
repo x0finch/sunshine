@@ -14,12 +14,12 @@ column in the middle.
   A desk has the same bar. Each place is found as it was left, and pressed again it goes to its
   start.
 - **Opened by its icon** the app leads to the approvals when something waits for a hand, and to the
-  overview when nothing does; a message leads to its own page (`app_start`). Until that is known the
+  overview when nothing does; a message leads to its own page (`appStart`). Until that is known the
   bar and gray rows stand there, never an empty screen or a page that is then taken away.
-- **Moving** (`page_move`): a page under another comes in from the right and leaves to the right; a
+- **Moving** (`pageMove`): a page under another comes in from the right and leaves to the right; a
   place just stands there, and so does everything for who asked for less movement. Back leads to
   the page one came from. What a list said of a thing stands on its page before the rest is read.
-- **A new version** comes with the next page, never under who is reading this one (`new_version`).
+- **A new version** comes with the next page, never under who is reading this one (`newVersion`).
 - **On the home screen** the page keeps its size; in a browser it can be made larger. Titles and
   what is pressed cannot be selected, what one may want to copy can.
 - **One main action a page**, floating above the bar. Everything else, the dangerous included, is
@@ -100,7 +100,7 @@ column in the middle.
 
 ## Interaction
 
-- **Actions** all go through `useAsk`, one dialog that follows `confirm_dialog`. A fingerprint icon
+- **Actions** all go through `useAsk`, one dialog that follows `confirmDialog`. A fingerprint icon
   stands on what needs the passkey and on nothing else. Stopping asks once, without the passkey: a round
   button's menu lies over it, and a second tap must not stop the engine.
 - **What went wrong** is red. What one field is to blame for stands under that field, until it is

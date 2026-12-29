@@ -10,7 +10,7 @@ import { queries } from "@/api";
 import { Sheets } from "@/parts/sheet";
 import { AddKey } from "@/sign/add-key";
 
-export const accountOf = (k: KeyRecord): string => k.account_name || `账户@${k.account.slice(-4)}`;
+export const accountOf = (k: KeyRecord): string => k.accountName || `账户@${k.account.slice(-4)}`;
 export const NO_KEYS: Keys = {};
 
 /** The keys chosen, without those that can be used no more. */

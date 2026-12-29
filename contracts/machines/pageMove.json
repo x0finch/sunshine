@@ -26,19 +26,19 @@
     {
       "from": ["still", "forward", "back", "switching"],
       "on": "OPENED",
-      "when": "browser_drew_it",
+      "when": "browserDrewIt",
       "to": "switching"
     },
     { "from": ["still", "forward", "back", "switching"], "on": "OPENED", "to": "forward" },
     {
       "from": ["still", "forward", "back", "switching"],
       "on": "WENT_BACK",
-      "when": "browser_drew_it",
+      "when": "browserDrewIt",
       "to": "switching"
     },
     { "from": ["still", "forward", "back", "switching"], "on": "WENT_BACK", "to": "back" },
     { "from": ["still", "forward", "back", "switching"], "on": "SWITCHED", "to": "switching" },
-    { "from": ["still"], "on": "PRESSED_HERE", "do": ["scroll_to_top"] },
+    { "from": ["still"], "on": "PRESSED_HERE", "do": ["scrollToTop"] },
     { "from": ["forward", "back", "switching"], "on": "ARRIVED", "to": "still" }
   ]
 }

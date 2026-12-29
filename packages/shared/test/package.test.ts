@@ -50,7 +50,7 @@ describe("a package", () => {
         input: { size: { label: "数量", default: 1, min: 1, max: 50, step: 1 } },
       };
     });
-    expect(Object.keys(paramsOf(m))).toEqual(["alert_iv"]);
+    expect(Object.keys(paramsOf(m))).toEqual(["alertIv"]);
     expect(buttonsOf(m)).toMatchObject({ look: { label: "马上检查" }, close: { danger: true } });
     expect(heard(m)).toEqual(["idea"]);
     expect(kindOf(m)).toBe("agent");
@@ -87,10 +87,10 @@ describe("a package", () => {
       },
       "fills in nothing of an outside address",
     ],
-    ["a parameter without a default", (v: any) => delete v.state.alert_iv.default, "default"],
+    ["a parameter without a default", (v: any) => delete v.state.alertIv.default, "default"],
     [
       "one whose default is out of range",
-      (v: any) => (v.state.alert_iv.default = 1),
+      (v: any) => (v.state.alertIv.default = 1),
       "default 不在范围里",
     ],
     [
@@ -103,12 +103,12 @@ describe("a package", () => {
     ["nothing that would call it", (v: any) => (v.actions = {}), "nothing would ever call"],
     [
       "an action the engine sends itself",
-      (v: any) => (v.actions.order_ended = { every: "1m" }),
+      (v: any) => (v.actions.orderEnded = { every: "1m" }),
       "the name is taken",
     ],
     [
       "a button the platform has",
-      (v: any) => (v.actions.take_off = { label: "下线" }),
+      (v: any) => (v.actions.takeOff = { label: "下线" }),
       "the name is taken",
     ],
     [
@@ -181,7 +181,7 @@ describe("what a package may do", () => {
   });
   it("gives the types its code is written against", () => {
     const types = typesOf(manifest(web({}, { free: ["instrument_name"] })));
-    expect(types).toContain("alert_iv: 55 | 65 | 75;");
+    expect(types).toContain("alertIv: 55 | 65 | 75;");
     // What a tool takes and gives is written from its own schemas.
     const flat = (text: string): string => text.replace(/\s+/g, " ");
     expect(flat(types)).toContain(
@@ -191,7 +191,7 @@ describe("what a package may do", () => {
       'web: {\n      dvol(given: Partial<Record<"instrument_name", string | number>>): Promise<unknown>;',
     );
     expect(types).not.toContain("import type");
-    expect(types).not.toContain("order_ended");
+    expect(types).not.toContain("orderEnded");
     // It has the tools it named and no other: none comes with another.
     const trader = flat(typesOf(manifest(trading)));
     expect(trader).toContain('side: "buy" | "sell";');

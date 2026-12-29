@@ -2,7 +2,7 @@
 
 declare module "sunshine" {
   interface Owned {
-    alert_iv: number;
+    alertIv: number;
   }
   interface Granted {
     okx: {

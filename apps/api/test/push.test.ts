@@ -65,10 +65,10 @@ async function phone(): Promise<On> {
     "sign",
   ])) as CryptoKeyPair;
   const raw = await crypto.subtle.exportKey("raw", pair.publicKey);
-  const public_key = toBase64Url(new Uint8Array(raw as ArrayBuffer));
+  const publicKey = toBase64Url(new Uint8Array(raw as ArrayBuffer));
   const { d } = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
-  const given = { endpoint: phone.endpoint, ...phone.keys, public_key, private_key: d };
-  return { phone, given, read: (p) => phone.read(p, public_key, ORIGIN).notification };
+  const given = { endpoint: phone.endpoint, ...phone.keys, publicKey, privateKey: d };
+  return { phone, given, read: (p) => phone.read(p, publicKey, ORIGIN).notification };
 }
 const ask = (path: string, value: unknown) => w.call(path, { ...post(value), as: owner });
 async function turnedOn(): Promise<On> {
@@ -267,7 +267,7 @@ it("nothing is ever sent to an address that is not Apple's", async () => {
 it("above, phones and pushes took every turn they have", async () => {
   const { results } = await db()
     .prepare(
-      "SELECT DISTINCT machine || ' ' || from_state || ' ' || event || ' ' || to_state turn FROM transitions WHERE machine IN ('phone', 'push')",
+      "SELECT DISTINCT machine || ' ' || fromState || ' ' || event || ' ' || toState turn FROM transitions WHERE machine IN ('phone', 'push')",
     )
     .all<{ turn: string }>();
   const defined = (["phone", "push"] as MachineName[]).flatMap((name) =>

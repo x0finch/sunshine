@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
+import { carryOver } from "./older.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
 import { iso, logger, plus } from "./util.ts";
 
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS things (
 CREATE INDEX IF NOT EXISTS things_state ON things (machine, state);
 CREATE TABLE IF NOT EXISTS history (
   machine TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
-  from_state TEXT NOT NULL, to_state TEXT NOT NULL, at TEXT NOT NULL,
+  fromState TEXT NOT NULL, toState TEXT NOT NULL, at TEXT NOT NULL,
   PRIMARY KEY (machine, id, seq)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS packages (
@@ -62,6 +63,7 @@ export class Store {
     this.#db = new Database(path);
     this.#db.run("PRAGMA journal_mode = WAL");
     this.#db.run("PRAGMA synchronous = FULL");
+    carryOver(this.#db);
     this.#db.exec(SCHEMA);
   }
 
@@ -238,11 +240,11 @@ export class Store {
   }
 
   history(machine: string, id: string): [event: string, to: string][] {
-    return this.#rows<{ event: string; to_state: string }>(
-      "SELECT event, to_state FROM history WHERE machine = ? AND id = ? ORDER BY seq",
+    return this.#rows<{ event: string; toState: string }>(
+      "SELECT event, toState FROM history WHERE machine = ? AND id = ? ORDER BY seq",
       machine,
       id,
-    ).map((r) => [r.event, r.to_state]);
+    ).map((r) => [r.event, r.toState]);
   }
 
   // The figures a strategy keeps the history of.
@@ -314,7 +316,7 @@ export class Store {
     for (const { state } of this.#rows<{ state: string }>("SELECT DISTINCT state FROM outbox")) {
       const next = this.step("upload", state, event);
       if (next === null) continue;
-      if (next.effects.includes("delete_local_copy"))
+      if (next.effects.includes("deleteLocalCopy"))
         this.#run("DELETE FROM outbox WHERE state = ?", state);
       else this.#run("UPDATE outbox SET state = ? WHERE state = ?", next.state, state);
     }

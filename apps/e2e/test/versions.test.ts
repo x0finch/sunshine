@@ -7,7 +7,7 @@ const PAST = {
   manifest: { type: "strategy", id: "past", name: "以前的策略", kind: "code", keys: ["trade"] },
   record: {
     ...{ id: "past", name: "以前的策略", kind: "monitor", trades: false, state: "off" },
-    ...{ opens: "open", health: "well", updated_at: "", version: "past@1", trouble: "" },
+    ...{ opens: "open", health: "well", updatedAt: "", version: "past@1", trouble: "" },
     ...{ params: {}, report: {}, overview: [], funds: null, keys: {} },
   },
 };
@@ -16,7 +16,7 @@ const past = (): Promise<string> => {
   const all = JSON.stringify({ ...files, "manifest.json": JSON.stringify(PAST.manifest) });
   const at = "2026-12-01T00:00:00.000Z";
   return Promise.resolve(`
-    INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
+    INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state)
       VALUES ('past@1', 'past', 'strategy', 1, 'x', 'claude', '', '以前的写法', '${all}', '${at}', 'retired');
     INSERT INTO records (kind, id, rev, state, at, data)
       VALUES ('strategy', 'past', 0, 'off', '${at}', '${JSON.stringify(PAST.record)}')`);

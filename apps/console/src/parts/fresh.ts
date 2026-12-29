@@ -6,8 +6,8 @@ const RELOADED = "reloaded";
 
 /** An app on the home screen stays open for days, so without this it would go on with the old
  * pages. The new ones come with the next page, not under who is reading this one. */
-export const version = new Running("new_version", {
-  load_anew: () => {
+export const version = new Running("newVersion", {
+  loadAnew: () => {
     sessionStorage.setItem(RELOADED, String(Date.now()));
     location.reload();
   },
@@ -27,6 +27,6 @@ export function followVersion(): void {
   document.addEventListener("visibilitychange", () => void look());
   addEventListener("vite:preloadError", () => {
     const before = Number(sessionStorage.getItem(RELOADED));
-    version.send("PAGE_GONE", { not_just_loaded: Date.now() - before > 60_000 });
+    version.send("PAGE_GONE", { notJustLoaded: Date.now() - before > 60_000 });
   });
 }

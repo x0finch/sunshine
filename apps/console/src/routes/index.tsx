@@ -37,13 +37,13 @@ function Hero({ of: h }: { of: ReturnType<typeof useHistory> }) {
 
 /** What it is doing, or what keeps it from it. */
 const doing = (s: StrategyRecord): [string, bad?: boolean] => {
-  if (s.state === "off") return [`${ago(s.updated_at)}还在运行`];
-  if (s.state !== "running") return [label("strategy_run", s.state), s.state === "restarting"];
+  if (s.state === "off") return [`${ago(s.updatedAt)}还在运行`];
+  if (s.state !== "running") return [label("strategyRun", s.state), s.state === "restarting"];
   if (s.trouble) return [s.trouble.split("，")[0]!, true];
-  if (s.health === "failing") return [label("strategy_health", s.health), true];
+  if (s.health === "failing") return [label("strategyHealth", s.health), true];
   // Its funds stand at the right already.
   const says = s.overview.filter((o) => o.unit !== s.funds?.coin || typeof o.value !== "number");
-  return [says.map(shown).join("，") || label("strategy_run", s.state)];
+  return [says.map(shown).join("，") || label("strategyRun", s.state)];
 };
 /** One of the few things it puts here, in its own words. A sentence needs no name before it. */
 const shown = ({ label: name, value, unit }: StrategyRecord["overview"][number]): string =>

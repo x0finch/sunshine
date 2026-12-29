@@ -42,7 +42,7 @@ const LONGEST_MINUTES = 24 * 60;
 /** Longest between two looks at one order, in seconds. */
 const LONGEST_LOOK = 30;
 type Stored = Thing<"order">;
-type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
+type SignOrder = Extract<OwnerRequest, { kind: "signOrder" }>;
 
 /** What a capability asked for, with whose it is and which of the strategy's keys the owner is to sign it
  * with, by the capability's own name for it. Nothing here looks into it. */
@@ -128,7 +128,7 @@ export class Orders {
     return this.#store.all("order", ...OPEN).filter((o) => o.data.strategy === strategy);
   }
   #paused(strategy: string): boolean {
-    return this.#store.get("opens_switch", strategy)?.state === "paused";
+    return this.#store.get("opensSwitch", strategy)?.state === "paused";
   }
 
   /** The orders as one call of a strategy has them: nothing of it counts before that call is stored. */
@@ -150,7 +150,7 @@ export class Orders {
       store: () => {
         if (made === null) return;
         this.#store.create("order", made.id, made);
-        this.#store.create("order_reminder", made.id, {});
+        this.#store.create("orderReminder", made.id, {});
       },
       follow: () =>
         [...followed].flatMap(([id, onMessage]) => {
@@ -162,7 +162,7 @@ export class Orders {
 
   async #prepare(strategy: string, wanted: Wanted): Promise<OrderData> {
     const store = this.#store;
-    const run = store.the("strategy_run", strategy);
+    const run = store.the("strategyRun", strategy);
     const { manifest, keys: chosen, version } = run.data;
     const { kind, order, content, title, lines, secret, signatureSeconds } = wanted;
     const why = wanted.why.trim();
@@ -182,16 +182,16 @@ export class Orders {
       key,
       account: this.#keys.accountName(key),
       strategy: manifest.name,
-      expires_at: iso(plus(now, keep * 60)),
+      expiresAt: iso(plus(now, keep * 60)),
     };
     const hash = await hashOf(shown);
     return {
       ...{ id, strategy, version, kind, order, why, shown, title, lines },
       keys: chosen,
-      signature_seconds: signatureSeconds,
+      signatureSeconds: signatureSeconds,
       hash: hex(hash),
-      created_at: iso(now),
-      ...{ note: "", fill: "", ended: null, window_ends: null, since: null },
+      createdAt: iso(now),
+      ...{ note: "", fill: "", ended: null, windowEnds: null, since: null },
     };
   }
 
@@ -208,9 +208,8 @@ export class Orders {
   }
 
   report(o: Stored): void {
-    const { strategy, version, kind, why, shown, hash, created_at, note, fill, window_ends } =
-      o.data;
-    const said = { strategy, version, kind, why, shown, hash, created_at, note, fill, window_ends };
+    const { strategy, version, kind, why, shown, hash, createdAt, note, fill, windowEnds } = o.data;
+    const said = { strategy, version, kind, why, shown, hash, createdAt, note, fill, windowEnds };
     this.#store.report("order", { id: o.id, state: o.state, ...said });
   }
 
@@ -226,7 +225,7 @@ export class Orders {
     const effects = this.#store.move(o, event, guards, changes) ?? [];
     if (before !== o.state) log.info(`order ${o.id}: ${before} -> ${o.state}`);
     if (!OPEN.includes(o.state)) this.#functions.delete(o.id);
-    if (effects.includes("query_exchange")) this.#watch(o.id);
+    if (effects.includes("queryExchange")) this.#watch(o.id);
     return effects;
   }
 
@@ -238,7 +237,7 @@ export class Orders {
     const o = store.get("order", request.target);
     if (o === null) return "引擎没有这张订单";
     // Taken before a restart cut the answer off.
-    if (o.data.signed_by === request.id) return "";
+    if (o.data.signedBy === request.id) return "";
     if (!UNSIGNED.includes(o.state)) return `这张单现在是“${label("order", o.state)}”，不能签名`;
     if (request.hash !== o.data.hash) return "签名的内容和引擎的建议单不一样，没有发送";
     const onMessage = await this.#follower(o.id);
@@ -265,7 +264,7 @@ export class Orders {
     signed: unknown,
     stored: () => void,
   ): Promise<string> {
-    const at = request.signed_at;
+    const at = request.signedAt;
     // How far this one signature got: not sent, sent, and what came of it said by its capability.
     let step: "unsent" | "sent" | "said" = "unsent";
     const says = (work: () => void) => (): void => {
@@ -286,7 +285,7 @@ export class Orders {
       }
     };
     const refused = (expired: boolean, changes: Partial<OrderData>): void =>
-      void this.#move(o, "REFUSED", { signature_expired: expired }, changes);
+      void this.#move(o, "REFUSED", { signatureExpired: expired }, changes);
     const handle: OrderStep = {
       ...this.#handle(o),
       send,
@@ -330,7 +329,7 @@ export class Orders {
   #record(o: Stored, key: string, request: SignOrder): void {
     if (!this.#keys.signs(o.data.shown.key, key))
       throw new Refused("签名用的不是这张单要的密钥，没有发送");
-    const signedAt = new Date(request.signed_at);
+    const signedAt = new Date(request.signedAt);
     const why = this.#refusal(o, signedAt);
     if (why) {
       this.#move(o, "SIGNED", { acceptable: false }, { note: why });
@@ -338,11 +337,11 @@ export class Orders {
     }
     const window = {
       since: iso(this.#store.now()),
-      window_ends: iso(plus(signedAt, o.data.signature_seconds)),
+      windowEnds: iso(plus(signedAt, o.data.signatureSeconds)),
     };
-    const changes = { note: "", signed_by: request.id, ...window };
+    const changes = { note: "", signedBy: request.id, ...window };
     const effects = this.#move(o, "SIGNED", { acceptable: true }, changes);
-    if (!effects.includes("send_request")) throw new Refused("这张单已经不能签名");
+    if (!effects.includes("sendRequest")) throw new Refused("这张单已经不能签名");
   }
 
   /** Just after a restart the strategy takes a moment to follow its order again. */
@@ -359,12 +358,12 @@ export class Orders {
   }
 
   #refusal(o: Stored, signedAt: Date): string {
-    const window = o.data.signature_seconds;
+    const window = o.data.signatureSeconds;
     const now = this.#store.now().getTime();
-    if (this.#store.get("emergency_stop", "engine")?.state !== "normal")
+    if (this.#store.get("emergencyStop", "engine")?.state !== "normal")
       return "紧急停止中，引擎不发送订单";
     if (!this.#config.trading) return "引擎没有打开交易（TRADING_ENABLED）";
-    if (Date.parse(o.data.shown.expires_at) - now < window * 1000)
+    if (Date.parse(o.data.shown.expiresAt) - now < window * 1000)
       return `建议单的剩余时间不够 ${window} 秒`;
     if (Math.abs(now - signedAt.getTime()) > (window - MARGIN) * 1000)
       return "签名太旧了，请再签一次";
@@ -390,7 +389,7 @@ export class Orders {
       send: () => Promise.reject(new Error("only what was just signed is sent")),
       again: () => {
         if (this.#store.the("order", o.id).state !== "checking") return;
-        move("NOT_FOUND", { request_window_closed: closed }, {});
+        move("NOT_FOUND", { requestWindowClosed: closed }, {});
       },
       end: (ended, fill = "") =>
         ended.result === "filled"
@@ -411,7 +410,7 @@ export class Orders {
 
   /** When the last signature can surely no longer be accepted. */
   #closes(o: Stored): number {
-    return Date.parse(o.data.window_ends!) + MARGIN * 1000;
+    return Date.parse(o.data.windowEnds!) + MARGIN * 1000;
   }
 
   /** Looks until the order has ended, ever more seldom, but at once when its signature can no longer
@@ -492,7 +491,7 @@ export class Orders {
    * keeps it, only the exchange can say more. */
   remind(): void {
     const late = this.#store.now().getTime() - OVERDUE * 1000;
-    for (const reminder of this.#store.all("order_reminder", "quiet")) {
+    for (const reminder of this.#store.all("orderReminder", "quiet")) {
       const o = this.#store.get("order", reminder.id);
       if (o === null || !AT_EXCHANGE.includes(o.state)) continue;
       if (Date.parse(o.data.since ?? "") <= late) this.#store.move(reminder, "OVERDUE");
@@ -502,7 +501,7 @@ export class Orders {
   expire(): void {
     const now = this.#store.now().getTime();
     for (const o of this.#store.all("order", ...UNSIGNED))
-      if (Date.parse(o.data.shown.expires_at) <= now) this.#move(o, "EXPIRED");
+      if (Date.parse(o.data.shown.expiresAt) <= now) this.#move(o, "EXPIRED");
   }
 
   stop(): Promise<void> {

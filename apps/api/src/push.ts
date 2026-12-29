@@ -25,8 +25,8 @@ const Phone = z.strictObject({
   endpoint: z.url().max(1000),
   p256dh: key(87),
   auth: key(22),
-  public_key: key(87),
-  private_key: key(43),
+  publicKey: key(87),
+  privateKey: key(43),
 });
 
 export const list = async (env: Env): Promise<Phones> =>
@@ -37,12 +37,12 @@ export const list = async (env: Env): Promise<Phones> =>
 export async function turnOn(env: Env, given: unknown): Promise<void> {
   const p = Phone.safeParse(given);
   if (!p.success) throw new Refusal(400, "看不懂这台设备的推送地址");
-  const { endpoint, p256dh, auth, public_key, private_key } = p.data;
+  const { endpoint, p256dh, auth, publicKey, privateKey } = p.data;
   // Never to an address the caller chooses: only ever to Apple.
   if (new URL(endpoint).origin !== APPLE) throw new Refusal(400, "只能推送到苹果的设备");
   const hash = await secretHash(endpoint);
   const { results } = await env.DB.prepare(
-    `SELECT id FROM (SELECT id, hash, ROW_NUMBER() OVER (ORDER BY created_at DESC) n FROM phones WHERE state = 'on')
+    `SELECT id FROM (SELECT id, hash, ROW_NUMBER() OVER (ORDER BY createdAt DESC) n FROM phones WHERE state = 'on')
      WHERE hash = ? OR n >= ?`,
   )
     .bind(hash, MOST_PHONES)
@@ -51,7 +51,7 @@ export async function turnOn(env: Env, given: unknown): Promise<void> {
   await env.DB.prepare("INSERT INTO phones VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(
       ...[crypto.randomUUID(), hash, endpoint, p256dh, auth],
-      ...[public_key, private_key, initial("phone"), iso()],
+      ...[publicKey, privateKey, initial("phone"), iso()],
     )
     .run();
 }
@@ -91,8 +91,8 @@ interface Due extends Said {
   endpoint: string;
   p256dh: string;
   auth: string;
-  public_key: string;
-  private_key: string;
+  publicKey: string;
+  privateKey: string;
 }
 
 /** Sends the oldest push that is due. */
@@ -101,7 +101,7 @@ export async function push(env: Env): Promise<void> {
   const p = await db
     .prepare(
       `SELECT p.seq, p.id, p.state, p.tries, n.text, n.message, n.count, f.id phone, f.state = 'on' takes,
-         f.endpoint, f.p256dh, f.auth, f.public_key, f.private_key
+         f.endpoint, f.p256dh, f.auth, f.publicKey, f.privateKey
        FROM pushes p JOIN notices n ON n.id = p.notice JOIN phones f ON f.id = p.phone
        WHERE p.state IN ('waiting', 'sending') AND p.due <= ? ORDER BY p.seq LIMIT 1`,
     )
@@ -115,7 +115,7 @@ export async function push(env: Env): Promise<void> {
   const failed = async () => {
     const tries = p.tries + 1;
     await move(db, "push", p.id, "ERROR", {
-      guards: { tries_left: tries < TRIES },
+      guards: { triesLeft: tries < TRIES },
       and: db
         .prepare("UPDATE pushes SET tries = ?, due = ? WHERE seq = ? AND changes() > 0")
         .bind(tries, iso(Date.now() + 5000 * 4 ** p.tries), p.seq),
@@ -147,7 +147,7 @@ async function send(env: Env, p: Due): Promise<number> {
         options: { ttl: KEPT_SECONDS, urgency: "high" },
       },
       { endpoint: p.endpoint, expirationTime: null, keys: { p256dh: p.p256dh, auth: p.auth } },
-      { subject: env.ORIGIN, publicKey: p.public_key, privateKey: p.private_key },
+      { subject: env.ORIGIN, publicKey: p.publicKey, privateKey: p.privateKey },
     );
     // `fetch` counts for itself, and Node's refuses to be told.
     const { "content-length": _, ...headers } = made;

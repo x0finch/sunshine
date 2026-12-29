@@ -14,5 +14,5 @@
   "events": {
     "OVERDUE": "It was signed a while ago and has not ended."
   },
-  "transitions": [{ "from": ["quiet"], "on": "OVERDUE", "to": "told", "do": ["tell_owner_late"] }]
+  "transitions": [{ "from": ["quiet"], "on": "OVERDUE", "to": "told", "do": ["tellOwnerLate"] }]
 }

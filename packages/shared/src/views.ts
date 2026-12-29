@@ -9,10 +9,10 @@ import type {
 } from "./records.ts";
 
 export interface Board {
-  link: { state: string; last_seen: string };
+  link: { state: string; lastSeen: string };
   engine: EngineRecord | null;
   /** The engine has the public key of the owner's passkey, so it does what he signs. */
-  knows_owner: boolean;
+  knowsOwner: boolean;
   strategies: StrategyRecord[];
   orders: OrderRecord[];
   /** Orders signed and handed over that the engine has not answered for. */
@@ -51,8 +51,8 @@ export interface VersionPage {
 
 export interface People {
   owner: { name: string; keys: { id: string; spki: string }[] };
-  agents: { id: string; name: string; state: string; created_at: string; submitted: number }[];
-  viewers: { id: string; name: string; state: string; created_at: string }[];
+  agents: { id: string; name: string; state: string; createdAt: string; submitted: number }[];
+  viewers: { id: string; name: string; state: string; createdAt: string }[];
 }
 
 /** The owner's phones that take a push, each by the hash of its address. */
@@ -61,7 +61,7 @@ export type Phones = string[];
 export interface OrderPage {
   order: OrderRecord;
   steps: Transition[];
-  seal_key: string;
+  sealKey: string;
   /** Whether the engine is there to take a signature, and what it says of itself. */
   link: string;
   engine: EngineRecord | null;
@@ -73,7 +73,7 @@ export interface OrderPage {
 export interface KeysPage {
   keys: KeyRecord[];
   /** P-256 public key keys are sealed to; empty before the engine first called. */
-  seal_key: string;
+  sealKey: string;
 }
 
 export interface RequestState {

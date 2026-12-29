@@ -22,7 +22,7 @@
       "from": ["normal"],
       "on": "STOP",
       "to": "stopped",
-      "do": ["tell_orders", "notify"]
+      "do": ["tellOrders", "notify"]
     },
     {
       "from": ["stopped"],

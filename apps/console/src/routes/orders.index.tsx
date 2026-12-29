@@ -23,7 +23,7 @@ function Orders() {
   const signed = (id: string) => board.signed.includes(id);
   const mine = (o: OrderRecord) => SIGNABLE.includes(o.state) && !signed(o.id);
   const order = (o: OrderRecord) => ({
-    at: o.created_at,
+    at: o.createdAt,
     row: (
       <OrderRow
         key={o.id}
@@ -34,7 +34,7 @@ function Orders() {
     ),
   });
   const version = (v: Board["versions"][number]) => ({
-    at: v.created_at,
+    at: v.createdAt,
     row: <VersionRow key={v.id} v={v} />,
   });
   const rows = over

@@ -44,7 +44,7 @@ const does = {
   tick(state) {
     if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
   },
-  order_ended(state, { order }) {
+  orderEnded(state, { order }) {
     state.ended.push([order.id, order.result]);
     if (order.id === state.asked) state.asked = null;
     if (order.result === "filled") state.status = order.kind === "open" ? "holding" : "flat";
@@ -127,7 +127,7 @@ const does = {
   tick(state) { state.ticks = (state.ticks ?? 0) + 1; state.born = born; },
   async buy(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "open", order: order("buy", String(action.size)), why: "测试", minutes: 10 }); },
   async sell(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "close", order: order("sell", "1"), why: "测试", minutes: 10 }); },
-  order_ended(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
+  orderEnded(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
   set(state, { changed }) { state.seen.push(["set", ...changed, state.size]); },
   idea(state, { from, message }) { state.seen.push([from, message.text]); },
   exit() { process.exit(3); },
@@ -285,7 +285,7 @@ class Frontend {
 }
 
 /** Those that need no passkey: they only stop something. */
-const PLAIN = ["reject_order", "reject_version", "ban", "stop", "rename", "remove_key"];
+const PLAIN = ["rejectOrder", "rejectVersion", "ban", "stop", "rename", "removeKey"];
 
 export class Stage {
   readonly okx = new Okx();
@@ -314,7 +314,7 @@ export class Stage {
       data: join(dir, "engine"),
       url: this.front.url,
       token: "engine-token",
-      owner: [{ credential_id: this.#credential, spki: this.#spki }],
+      owner: [{ credentialId: this.#credential, spki: this.#spki }],
       rpId: RP,
       origin: ORIGIN,
       trading: true,
@@ -411,7 +411,7 @@ export class Stage {
     this.front.packages.push({
       ...{ seq: this.front.packages.length + 1, id, package: name, n, base, files },
       ...{ hash: hex(await hashOf(files)), author: "claude", note: "测试" },
-      created_at: iso(this.now()),
+      createdAt: iso(this.now()),
     } as Package);
     return id;
   }
@@ -434,7 +434,7 @@ export class Stage {
   }
 
   request(kind: string, target: string, more: Json = {}): Json {
-    return { id: crypto.randomUUID(), kind, target, expires_at: this.later(100), ...more };
+    return { id: crypto.randomUUID(), kind, target, expiresAt: this.later(100), ...more };
   }
   async ask(kind: string, target: string, more: Json = {}): Promise<Json> {
     const r = this.request(kind, target, more);
@@ -459,7 +459,7 @@ export class Stage {
   async approve(version: string, kind = "approve"): Promise<Json> {
     await this.until(() => this.front.find("version", version));
     const { hash, files } = this.front.packages.find((p) => p.id === version)!;
-    if (kind === "roll_back") return this.ask(kind, version, { hash });
+    if (kind === "rollBack") return this.ask(kind, version, { hash });
     const said = JSON.parse(files["manifest.json"]!) as Json;
     // What it could not read has none to pick.
     const secrets = "use" in said ? keysOf(manifestIn(said)) : [];
@@ -478,7 +478,7 @@ export class Stage {
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, secret, capability, signed_at: at });
+    const r = this.request("addKey", id, { name, secret, capability, signedAt: at });
     const signer = signerOf(capability)!;
     const manual = signer.secrets[secret]!.signing === "manual";
     const value = manual ? await signer.signQuery(signer.buildKeyInfoQuery(), key, at) : key;
@@ -490,7 +490,7 @@ export class Stage {
   /** What the console does to use a trade key once: one signed question, sealed to the engine. */
   async useKey(id: string, key: ExchangeKey = TRADE): Promise<Json> {
     const at = iso(this.now());
-    const r = this.request("use_key", id, { signed_at: at });
+    const r = this.request("useKey", id, { signedAt: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
     const bound = await keyBinding({ target: id, secret: "trade", capability: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
@@ -498,7 +498,7 @@ export class Stage {
 
   async seal(value: unknown, bound: Bytes): Promise<Sealed> {
     const engine = await this.until(() => this.front.find("engine", ""));
-    return seal(engine.seal_key as string, value, bound);
+    return seal(engine.sealKey as string, value, bound);
   }
 
   /** What the phone makes of an order: it signs exactly what it shows. */
@@ -514,7 +514,7 @@ export class Stage {
       await signerOf(shown.capability)!.signOrder(shown.request, key, at),
       content,
     );
-    const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
+    const r = this.request("signOrder", order.id, { hash: hex(content), signedAt: at });
     return [r, await this.passkey(r), sealed];
   }
   async sign(order: Json, key?: ExchangeKey): Promise<Json> {

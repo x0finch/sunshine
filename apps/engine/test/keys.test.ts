@@ -8,7 +8,7 @@ import { INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
 const OTHER = typed("read-2", "secret-2", "pass-2");
 const off = async (s: Stage): Promise<void> => {
-  await s.command("take_off");
+  await s.command("takeOff");
   await s.until(() => s.trader.state === "off");
 };
 
@@ -87,10 +87,10 @@ play("only this trade key renews itself, and one the exchange stopped is dead", 
   const id = await unbound(s, () => s.open());
   expect((await s.useKey(id, READ)).text).toBe("签名用的不是这把密钥");
   expect((await s.useKey(s.keys.read!)).text).toBe("这把交易密钥不能用了");
-  s.okx.account_code = "50001";
+  s.okx.accountCode = "50001";
   expect((await s.useKey(id)).text).toContain("没有回应");
   expect(s.front.record("key", id).state).toBe("usable");
-  s.okx.account_code = "0";
+  s.okx.accountCode = "0";
   s.okx.gone.push(TRADE.key!);
   expect((await s.useKey(id)).text).toContain("找不到这把密钥");
   await s.until(() => s.front.record("key", id).state === "dead");
@@ -191,7 +191,7 @@ play("an order is signed with the strategy's own key and no other", async (s) =>
 play("a key in use stays and one that is not goes for good", async (s) => {
   await s.trading();
   const { trade, read } = s.keys as { trade: string; read: string };
-  expect((await s.ask("remove_key", read)).text).toContain("试单");
+  expect((await s.ask("removeKey", read)).text).toContain("试单");
   expect(await s.ask("rename", read, { name: "日常查询" })).toMatchObject({ ok: true });
   expect(s.front.record("key", read).name).toBe("日常查询");
   expect((await s.ask("rename", read, { name: "trade" })).text).toContain("已经有一把");
@@ -199,20 +199,20 @@ play("a key in use stays and one that is not goes for good", async (s) => {
   expect(await s.ask("rename", `account:okx:${ACCOUNT}`, { name: "主账户" })).toMatchObject({
     ok: true,
   });
-  for (const k of [trade, read]) expect(s.front.record("key", k).account_name).toBe("主账户");
-  s.okx.mode = "lost_filled";
-  s.okx.lookups_fail = true;
+  for (const k of [trade, read]) expect(s.front.record("key", k).accountName).toBe("主账户");
+  s.okx.mode = "lostFilled";
+  s.okx.lookupsFail = true;
   await s.sign(await s.buy());
   await s.order("checking");
-  expect(await s.command("take_off")).toMatchObject({ ok: true });
+  expect(await s.command("takeOff")).toMatchObject({ ok: true });
   await s.until(() => s.trader.state === "finishing");
   // What became of the order is still asked with it.
-  expect((await s.ask("remove_key", read)).text).toContain("试单");
+  expect((await s.ask("removeKey", read)).text).toContain("试单");
   expect(s.front.record("key", read).state).toBe("usable");
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await s.order("filled");
   await s.until(() => s.trader.state === "off");
-  expect(await s.ask("remove_key", read)).toMatchObject({ ok: true });
+  expect(await s.ask("removeKey", read)).toMatchObject({ ok: true });
   expect(s.front.record("key", read).state).toBe("removed");
   // It would run on a key that is gone.
   expect(await s.command("start")).toMatchObject({ ok: false });
@@ -239,12 +239,12 @@ play("an account goes with all its keys or with none", async (s) => {
   await s.trading();
   const states = (): string[] =>
     [s.keys.trade, s.keys.read].map((k) => s.front.record("key", k!).state as string);
-  expect((await s.ask("remove_key", `account:okx:${ACCOUNT}`)).text).toContain("试单");
+  expect((await s.ask("removeKey", `account:okx:${ACCOUNT}`)).text).toContain("试单");
   expect(states()).toEqual(["usable", "usable"]);
   await off(s);
-  expect(await s.ask("remove_key", `account:okx:${ACCOUNT}`)).toMatchObject({ ok: true });
+  expect(await s.ask("removeKey", `account:okx:${ACCOUNT}`)).toMatchObject({ ok: true });
   expect(states()).toEqual(["removed", "removed"]);
-  expect((await s.ask("remove_key", `account:okx:${ACCOUNT}`)).text).toContain("已经不在了");
+  expect((await s.ask("removeKey", `account:okx:${ACCOUNT}`)).text).toContain("已经不在了");
 });
 
 play("a key deleted at the exchange is seen, said and replaced", async (s) => {
@@ -264,8 +264,8 @@ play("a key deleted at the exchange is seen, said and replaced", async (s) => {
   const [read, answer] = await s.addKey("read", OTHER);
   expect(answer).toMatchObject({ ok: true });
   const keys = { trade: s.keys.trade, read };
-  expect(await s.ask("set_keys", "trader", { keys })).toMatchObject({ ok: true });
-  expect(await s.ask("remove_key", old)).toMatchObject({ ok: true });
+  expect(await s.ask("setKeys", "trader", { keys })).toMatchObject({ ok: true });
+  expect(await s.ask("removeKey", old)).toMatchObject({ ok: true });
   expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
 });
 
@@ -275,26 +275,26 @@ play("a key typed on another site is refused", async (s) => {
     name: "x",
     secret: "read",
     capability: "okx",
-    signed_at: "2026-01-01T00:00:00.000Z",
+    signedAt: "2026-01-01T00:00:00.000Z",
   };
-  const r = s.request("add_key", crypto.randomUUID(), more);
+  const r = s.request("addKey", crypto.randomUUID(), more);
   const sealed = await s.seal(READ, new Uint8Array());
   // A site under the same domain, for which the owner's passkey would answer too.
   const elsewhere = await s.passkey(r, "https://other.sunshine.test");
   expect((await s.send(r, elsewhere, sealed)).text).toContain("通行密钥");
-  expect(s.engine.store.all("exchange_key")).toEqual([]);
+  expect(s.engine.store.all("exchangeKey")).toEqual([]);
 });
 
 for (const code of ["50001", "50011", "50102"])
   play(`an exchange that is busy says nothing of a key: ${code}`, async (s) => {
     await s.trading();
-    s.okx.account_code = code;
+    s.okx.accountCode = code;
     await s.engine.keys.recheck();
     const question = SIGNERS.okx.buildKeyInfoQuery();
     expect(await s.engine.keys.sign(s.keys.read!, question)).toHaveProperty("headers");
     s.okx.add(OTHER, s.okx.keys[READ.key!]!);
     expect((await s.addKey("read", OTHER, "新的"))[1].text).toContain("没有回应");
-    s.okx.account_code = "0";
+    s.okx.accountCode = "0";
     expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
     await s.order("filled");
   });

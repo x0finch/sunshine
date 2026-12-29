@@ -49,11 +49,11 @@ export async function submit(
   const whole = canonical(files);
   const hash = hex(await sha256(utf8(whole)));
   await env.DB.prepare(
-    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
+    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state)
      SELECT ?1 || '@' || n, ?1, 'strategy', n, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM versions WHERE package = ?1) WHERE true
      ON CONFLICT DO NOTHING`,
   )
-    .bind(id, hash, author, base, note, whole, iso(), initial("package_version"))
+    .bind(id, hash, author, base, note, whole, iso(), initial("packageVersion"))
     .run();
   const v = await env.DB.prepare("SELECT id, state FROM versions WHERE package = ? AND hash = ?")
     .bind(id, hash)
@@ -80,10 +80,10 @@ async function tell(
   const id = crypto.randomUUID();
   const deadline = iso(Date.now() + REQUEST_SECONDS * 1000);
   const telling = Telling.parse({
-    ...{ id, kind: "tell", target, from, action, message, expires_at: deadline },
+    ...{ id, kind: "tell", target, from, action, message, expiresAt: deadline },
   });
   await env.DB.prepare(
-    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
+    "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
   )
     .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
     .run();
@@ -165,7 +165,7 @@ export const TOOLS = {
     input: { strategy },
     run: async (a, env) => reads.logs(env, a.strategy),
   }),
-  tell_strategy: tool({
+  tellStrategy: tool({
     roles: ["agent"],
     title: "Tell a strategy",
     text: "Sends a strategy one of the actions its manifest has for an agent: its approved code gets it and decides, for instance whether to propose an order. The owner still signs every order.",
@@ -234,9 +234,9 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
             description: t.text,
             inputSchema: INPUTS[name]!,
             annotations: {
-              readOnlyHint: name !== "submit_package" && name !== "tell_strategy",
+              readOnlyHint: name !== "submit_package" && name !== "tellStrategy",
               destructiveHint: false,
-              idempotentHint: name !== "tell_strategy",
+              idempotentHint: name !== "tellStrategy",
             },
           },
           async (args: unknown): Promise<CallToolResult> => {

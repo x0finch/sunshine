@@ -31,8 +31,8 @@ export function whyUnsigned(e: unknown, so: string, again = "可以再试一次"
 export const timed = (ahead: number) => {
   const at = Date.now() + ahead;
   return {
-    signed_at: new Date(at).toISOString(),
-    expires_at: new Date(at + REQUEST_SECONDS * 1000).toISOString(),
+    signedAt: new Date(at).toISOString(),
+    expiresAt: new Date(at + REQUEST_SECONDS * 1000).toISOString(),
   };
 };
 

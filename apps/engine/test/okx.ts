@@ -42,15 +42,15 @@ export class Okx {
   depth = 1000;
   /** What each option held has gained. */
   gained = "0";
-  /** How the next orders are treated: fill, no_fill, refuse, expired, or an answer lost after
-   * (lost_filled, lost_unfilled) or before (lost_absent) the order took effect. */
+  /** How the next orders are treated: fill, noFill, refuse, expired, or an answer lost after
+   * (lostFilled, lostUnfilled) or before (lostAbsent) the order took effect. */
   mode = "fill";
-  lookups_fail = false;
+  lookupsFail = false;
   /** How often an order was looked up. */
   looked = 0;
   /** Calls of the dead-man's switch, and whether it answers them with an error. */
   beats = 0;
-  beats_fail = false;
+  beatsFail = false;
   sent: { path: string; body: string; headers: Headers }[] = [];
   orders = new Map<string, Row>();
   positions = new Map<string, number>();
@@ -73,7 +73,7 @@ export class Okx {
   unknown = "";
   broken = false;
   /** What OKX answers to any question about the account instead, such as that it is busy. */
-  account_code = "0";
+  accountCode = "0";
   /** Keys deleted at the exchange. */
   gone: string[] = [];
   known = [TRADE, READ];
@@ -107,7 +107,7 @@ export class Okx {
     const path = q.url!;
     if (path === "/beat") {
       this.beats++;
-      return answer({}, this.beats_fail ? 500 : 200);
+      return answer({}, this.beatsFail ? 500 : 200);
     }
     if (q.method === "GET") return answer(this.#get(path, q.headers));
     if (path.startsWith("/push/")) {
@@ -231,9 +231,9 @@ export class Okx {
     const [who, code] = this.#who(headers, "GET", full, "");
     if (!who) return no(code, "auth");
     if (path === "/api/v5/account/config")
-      return this.account_code === "0"
+      return this.accountCode === "0"
         ? ok({ ...this.account, ...this.keys[who] })
-        : no(this.account_code);
+        : no(this.accountCode);
     if (path === "/api/v5/account/balance") {
       const details = Object.entries(this.equity).map(([ccy, [eq, eqUsd]]) => ({
         ccy,
@@ -244,7 +244,7 @@ export class Okx {
       return ok({ details } as unknown as Row);
     }
     if (path === "/api/v5/account/positions") {
-      if (this.account_code !== "0") return no(this.account_code);
+      if (this.accountCode !== "0") return no(this.accountCode);
       const rows = (mgnMode: string, positions: Map<string, number>) =>
         [...positions].map(([id, n]) => [id, n, mgnMode] as const);
       const held = [...rows("cross", this.positions), ...rows("isolated", this.isolated)].filter(
@@ -260,7 +260,7 @@ export class Okx {
     }
     if (path === "/api/v5/trade/order") {
       this.looked++;
-      if (this.lookups_fail) return no("50001", "Service temporarily unavailable");
+      if (this.lookupsFail) return no("50001", "Service temporarily unavailable");
       const order = this.orders.get(q.clOrdId!);
       return order ? ok(order) : no("51603", "Order does not exist");
     }
@@ -274,7 +274,7 @@ export class Okx {
     if (who !== TRADE.key) return no(code || "50120", "this key cannot trade");
     if (this.mode === "expired" || this.#now() > Number(headers.exptime ?? Infinity))
       return no("50102", "Timestamp request expired");
-    if (this.mode === "lost_absent") return null;
+    if (this.mode === "lostAbsent") return null;
     const o = JSON.parse(body) as Row;
     const refuse = (sCode: string, sMsg: string): Answer => ({
       code: "1",
@@ -289,7 +289,7 @@ export class Okx {
     const hedged = this.account.posMode === "long_short_mode" && o.instId!.endsWith("-SWAP");
     if (hedged !== (o.posSide !== undefined)) return refuse("51000", "posSide error");
     if (this.mode === "refuse") return refuse("51008", "Insufficient balance");
-    const filled = this.mode !== "no_fill" && this.mode !== "lost_unfilled";
+    const filled = this.mode !== "noFill" && this.mode !== "lostUnfilled";
     if (filled && spot) {
       const [coin] = o.instId!.split("-") as [string];
       const [eq, usd] = this.equity[coin] ?? ["0", "0"];
@@ -304,7 +304,7 @@ export class Okx {
       ...{ instId: o.instId!, ordId, state: filled ? "filled" : "canceled" },
       ...{ accFillSz: filled ? o.sz! : "0", avgPx: filled ? o.px! : "" },
     });
-    if (this.mode === "lost_filled" || this.mode === "lost_unfilled") return null;
+    if (this.mode === "lostFilled" || this.mode === "lostUnfilled") return null;
     return ok({ ordId, clOrdId: o.clOrdId!, sCode: "0", sMsg: "" });
   }
 }

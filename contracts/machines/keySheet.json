@@ -6,7 +6,7 @@
   "states": {
     "typing": {
       "label": "填密钥",
-      "meaning": "The key is typed and confirmed; `confirm_dialog` says how far that is."
+      "meaning": "The key is typed and confirmed; `confirmDialog` says how far that is."
     },
     "naming": {
       "label": "起名字",

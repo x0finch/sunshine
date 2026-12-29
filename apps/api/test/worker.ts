@@ -67,7 +67,9 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) 
   const db = await mf.getD1Database("DB");
   for (const f of readdirSync(at("../migrations")).sort()) {
     const sql = readFileSync(at(`../migrations/${f}`), "utf8").replace(/^\s*--.*$/gm, "");
-    for (const s of sql.split(/;\s*\n(?=CREATE|INSERT|DELETE|\s*$)/).filter((x) => x.trim()))
+    for (const s of sql
+      .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|\s*$)/)
+      .filter((x) => x.trim()))
       await db.prepare(s).run();
   }
   const call = async (path: string, init: RequestInit & { as?: Session | string } = {}) => {
@@ -127,14 +129,14 @@ export const request = (
     id: crypto.randomUUID(),
     kind,
     target,
-    expires_at: new Date(Date.now() + seconds * 1000).toISOString(),
+    expiresAt: new Date(Date.now() + seconds * 1000).toISOString(),
     ...more,
   }) as OwnerRequest;
 
 export async function ask(w: Worker, owner: Session, r: OwnerRequest): Promise<Response> {
   const assertion = needsPasskey(r.kind) ? await owner.key.sign(r) : null;
   const locked =
-    r.kind === "add_key" && r.secret === "trade"
+    r.kind === "addKey" && r.secret === "trade"
       ? { credential: "c", iv: "i", data: "locked" }
       : null;
   const sealed = SEALED.has(r.kind) ? { key: "k", iv: "i", data: "d" } : null;
@@ -146,7 +148,7 @@ export async function ask(w: Worker, owner: Session, r: OwnerRequest): Promise<R
 export async function add(
   w: Worker,
   owner: Session,
-  kind: "add_agent" | "invite",
+  kind: "addAgent" | "invite",
   name: string,
 ): Promise<string> {
   const r = (await (await ask(w, owner, request(kind, name))).json()) as RequestState;

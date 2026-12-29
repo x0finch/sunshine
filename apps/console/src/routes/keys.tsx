@@ -103,7 +103,7 @@ function Keys() {
                   <More label={`管理 ${title}`} small>
                     <Item
                       icon={Pencil}
-                      onSelect={() => setNaming({ target: id, name: first!.account_name })}
+                      onSelect={() => setNaming({ target: id, name: first!.accountName })}
                     >
                       重命名
                     </Item>
@@ -115,7 +115,7 @@ function Keys() {
                           title: `删除 ${title} 的 ${keys.length} 把密钥？`,
                           button: "全部删除",
                           danger: true,
-                          wish: { kind: "remove_key", target: id },
+                          wish: { kind: "removeKey", target: id },
                           done: `${title} 的密钥已删除`,
                         })
                       }
@@ -141,10 +141,10 @@ function Keys() {
                       <span>{secretWord(k.capability, k.secret)}</span>
                       {k.state !== "usable" && (
                         <span className={k.state === "dead" ? "text-destructive" : ""}>
-                          {label("exchange_key", k.state)}
+                          {label("exchangeKey", k.state)}
                         </span>
                       )}
-                      {idle(k) && <span className="text-warning">{label("key_use", "idle")}</span>}
+                      {idle(k) && <span className="text-warning">{label("keyUse", "idle")}</span>}
                       <span>{users ? `${users} 个策略在用` : "没有策略在用"}</span>
                     </Parts>
                   }
@@ -193,7 +193,7 @@ function Keys() {
                     title: `删除“${nameOf(shown)}”？`,
                     button: "删除",
                     danger: true,
-                    wish: { kind: "remove_key", target: shown.id },
+                    wish: { kind: "removeKey", target: shown.id },
                     done: `密钥“${nameOf(shown)}” 已删除`,
                   });
                 }}
@@ -210,7 +210,7 @@ function Keys() {
                 ["账户", shown.account],
                 [
                   "状态",
-                  `${label("exchange_key", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
+                  `${label("exchangeKey", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
                 ],
                 ...(idle(shown)
                   ? [
@@ -230,7 +230,7 @@ function Keys() {
       {plus}
       <Sheets>
         {add && <AddKey library={data} onClose={() => adding(undefined)} />}
-        {used && <UseKey of={used} engine={data.seal_key} onClose={() => using(undefined)} />}
+        {used && <UseKey of={used} engine={data.sealKey} onClose={() => using(undefined)} />}
       </Sheets>
       <Sheet
         open={naming !== null}

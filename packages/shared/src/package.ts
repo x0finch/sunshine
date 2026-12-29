@@ -142,7 +142,7 @@ export function fundsOf(m: Manifest): { metric: string; coin: string } | null {
 const MOST_ON_OVERVIEW = 3;
 function manifestProblems(m: Manifest): string[] {
   const out: string[] = [];
-  const taken = [...Object.keys(PLATFORM_COMMANDS), "start", "order_ended", "set"];
+  const taken = [...Object.keys(PLATFORM_COMMANDS), "start", "orderEnded", "set"];
   for (const name of Object.keys(m.actions))
     if (taken.includes(name)) out.push(`manifest.json actions.${name}: the name is taken`);
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)

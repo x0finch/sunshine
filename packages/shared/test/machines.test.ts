@@ -92,7 +92,7 @@ it.each([
 describe("an order", () => {
   it("is never sent again without a new signature", () => {
     const { transitions } = MACHINES.order;
-    const sending = transitions.filter((t) => t.do?.includes("send_request"));
+    const sending = transitions.filter((t) => t.do?.includes("sendRequest"));
     expect(transitions.filter((t) => t.to === "recorded")).toEqual(sending);
     expect(sending).toMatchObject([
       { from: ["waiting", "resign"], on: "SIGNED", when: "acceptable" },
@@ -102,42 +102,42 @@ describe("an order", () => {
 
 // How the pages move. Every state with every event: what is not in a table changes nothing.
 const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>> = {
-  app_start: {
+  appStart: {
     asking: {
-      "ANSWERED page_named": "shown",
-      "ANSWERED work_waits": "shown",
-      ANSWERED: "leading open_overview",
-      SIGNED_OUT: "door open_door",
+      "ANSWERED pageNamed": "shown",
+      "ANSWERED workWaits": "shown",
+      ANSWERED: "leading openOverview",
+      SIGNED_OUT: "door openDoor",
       NO_ANSWER: "unreachable",
     },
-    leading: { ARRIVED: "shown", SIGNED_OUT: "door open_door" },
-    shown: { SIGNED_OUT: "door open_door" },
+    leading: { ARRIVED: "shown", SIGNED_OUT: "door openDoor" },
+    shown: { SIGNED_OUT: "door openDoor" },
     door: { SIGNED_IN: "asking" },
     unreachable: {
-      "ANSWERED page_named": "shown",
-      "ANSWERED work_waits": "shown",
-      ANSWERED: "leading open_overview",
-      SIGNED_OUT: "door open_door",
+      "ANSWERED pageNamed": "shown",
+      "ANSWERED workWaits": "shown",
+      ANSWERED: "leading openOverview",
+      SIGNED_OUT: "door openDoor",
       AGAIN: "asking ask",
     },
   },
-  page_move: {
+  pageMove: {
     still: {
-      "OPENED browser_drew_it": "switching",
+      "OPENED browserDrewIt": "switching",
       OPENED: "forward",
-      "WENT_BACK browser_drew_it": "switching",
+      "WENT_BACK browserDrewIt": "switching",
       WENT_BACK: "back",
       SWITCHED: "switching",
-      PRESSED_HERE: "still scroll_to_top",
+      PRESSED_HERE: "still scrollToTop",
     },
     // Whoever is quicker than the page is followed.
     ...Object.fromEntries(
       ["forward", "back", "switching"].map((s) => [
         s,
         {
-          "OPENED browser_drew_it": "switching",
+          "OPENED browserDrewIt": "switching",
           OPENED: "forward",
-          "WENT_BACK browser_drew_it": "switching",
+          "WENT_BACK browserDrewIt": "switching",
           WENT_BACK: "back",
           SWITCHED: "switching",
           ARRIVED: "still",
@@ -147,22 +147,22 @@ const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>
   },
   sheet: {
     closed: { ASKED: "open" },
-    open: { DROPPED: "closing", "PUT_AWAY may_close": "open tell_page" },
-    closing: { ASKED: "open", DOWN: "closed let_go" },
+    open: { DROPPED: "closing", "PUT_AWAY mayClose": "open tellPage" },
+    closing: { ASKED: "open", DOWN: "closed letGo" },
   },
-  new_version: {
-    current: { FOUND: "found", "PAGE_GONE not_just_loaded": "loading load_anew" },
+  newVersion: {
+    current: { FOUND: "found", "PAGE_GONE notJustLoaded": "loading loadAnew" },
     found: {
-      MOVED: "loading load_anew",
-      "PAGE_GONE not_just_loaded": "loading load_anew",
+      MOVED: "loading loadAnew",
+      "PAGE_GONE notJustLoaded": "loading loadAnew",
     },
     loading: {},
   },
   // It is gone before a key is typed or opened, whatever it was doing; one that hung waits for a tap.
-  strategy_view: {
-    closed: { "SHOW key_open": "aside", "SHOW hung_before": "held", SHOW: "opening load" },
+  strategyView: {
+    closed: { "SHOW keyOpen": "aside", "SHOW hungBefore": "held", SHOW: "opening load" },
     opening: {
-      READY: "starting hand_over",
+      READY: "starting handOver",
       SILENT: "failed remove",
       KEY: "aside remove",
       LEAVE: "closed remove",
@@ -180,9 +180,9 @@ const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>
       KEY: "aside remove",
       LEAVE: "closed remove",
     },
-    held: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
-    failed: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
-    aside: { "OPEN key_open": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+    held: { "OPEN keyOpen": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+    failed: { "OPEN keyOpen": "aside", OPEN: "opening load", LEAVE: "closed remove" },
+    aside: { "OPEN keyOpen": "aside", OPEN: "opening load", LEAVE: "closed remove" },
   },
 };
 it.each(Object.entries(FLOWS))("%s answers every event in every state", (name, table) => {

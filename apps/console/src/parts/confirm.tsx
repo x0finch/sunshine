@@ -78,7 +78,7 @@ export const useAsk = () => useContext(Context);
 
 export function Confirms({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [state, setState] = useState(() => initial("confirm_dialog"));
+  const [state, setState] = useState(() => initial("confirmDialog"));
   const [why, setWhy] = useState("");
   const [values, setValues] = useState<Record<string, Value>>({});
   const closed = useRef(0);
@@ -91,7 +91,7 @@ export function Confirms({ children }: { children: ReactNode }) {
   const goTo = useNavigate();
 
   const move = useCallback((event: string) => {
-    const next = step("confirm_dialog", now.current, event);
+    const next = step("confirmDialog", now.current, event);
     if (next === null) return false;
     now.current = next.state;
     setState(next.state);
@@ -101,7 +101,7 @@ export function Confirms({ children }: { children: ReactNode }) {
     if (a.page && (shown.current || Date.now() - closed.current < REST_MS)) return;
     setValues(a.fill?.values ?? {});
     nth.current++;
-    now.current = initial("confirm_dialog");
+    now.current = initial("confirmDialog");
     setState(now.current);
     setWhy("");
     // A question of its own each time, also when the same is asked again.
@@ -171,8 +171,8 @@ export function Confirms({ children }: { children: ReactNode }) {
   const passkey = it !== null && needsPasskey(it.wish.kind);
   const sheet = useSheet({
     asked: ask !== null,
-    may_close: true,
-    tell_page: () => (state === "undelivered" ? setAsk(null) : close()),
+    mayClose: true,
+    tellPage: () => (state === "undelivered" ? setAsk(null) : close()),
   });
   return (
     <Context value={open}>
@@ -240,7 +240,7 @@ export function Confirms({ children }: { children: ReactNode }) {
                       {state === "asking"
                         ? it.button
                         : passkey || state === "sending"
-                          ? label("confirm_dialog", state)
+                          ? label("confirmDialog", state)
                           : it.button}
                     </Button>
                   </>

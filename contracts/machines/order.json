@@ -66,30 +66,30 @@
       "on": "SIGNED",
       "when": "acceptable",
       "to": "recorded",
-      "do": ["store_request", "send_request"]
+      "do": ["storeRequest", "sendRequest"]
     },
     {
       "from": ["waiting", "resign"],
       "on": "SIGNED",
-      "do": ["tell_owner_why"]
+      "do": ["tellOwnerWhy"]
     },
     {
       "from": ["waiting", "resign"],
       "on": "REJECTED",
       "to": "rejected",
-      "do": ["tell_strategy"]
+      "do": ["tellStrategy"]
     },
     {
       "from": ["waiting", "resign"],
       "on": "EXPIRED",
       "to": "void",
-      "do": ["tell_strategy"]
+      "do": ["tellStrategy"]
     },
     {
       "from": ["waiting", "resign"],
       "on": "WITHDRAWN",
       "to": "void",
-      "do": ["tell_strategy"]
+      "do": ["tellStrategy"]
     },
     {
       "from": ["recorded"],
@@ -100,61 +100,61 @@
       "from": ["recorded"],
       "on": "STOPPED",
       "to": "checking",
-      "do": ["query_exchange"]
+      "do": ["queryExchange"]
     },
     {
       "from": ["recorded", "sent", "checking"],
       "on": "RESTARTED",
       "to": "checking",
-      "do": ["query_exchange"]
+      "do": ["queryExchange"]
     },
     {
       "from": ["sent"],
       "on": "NO_ANSWER",
       "to": "checking",
-      "do": ["query_exchange"]
+      "do": ["queryExchange"]
     },
     {
       "from": ["sent", "checking"],
       "on": "FILL_FOUND",
       "to": "filled",
-      "do": ["record_fill", "notify", "tell_strategy"]
+      "do": ["recordFill", "notify", "tellStrategy"]
     },
     {
       "from": ["sent", "checking"],
       "on": "CANCEL_FOUND",
       "to": "unfilled",
-      "do": ["notify", "tell_strategy"]
+      "do": ["notify", "tellStrategy"]
     },
     {
       "from": ["sent"],
       "on": "REFUSED",
-      "when": "signature_expired",
+      "when": "signatureExpired",
       "to": "resign",
-      "do": ["ask_for_signature"]
+      "do": ["askForSignature"]
     },
     {
       "from": ["sent"],
       "on": "REFUSED",
       "to": "unfilled",
-      "do": ["notify", "tell_strategy"]
+      "do": ["notify", "tellStrategy"]
     },
     {
       "from": ["checking"],
       "on": "NOT_FOUND",
-      "when": "request_window_closed",
+      "when": "requestWindowClosed",
       "to": "resign",
-      "do": ["ask_for_signature"]
+      "do": ["askForSignature"]
     },
     {
       "from": ["checking"],
       "on": "NOT_FOUND",
-      "do": ["query_later"]
+      "do": ["queryLater"]
     },
     {
       "from": ["checking"],
       "on": "QUERY_FAILED",
-      "do": ["query_later"]
+      "do": ["queryLater"]
     }
   ]
 }

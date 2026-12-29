@@ -97,7 +97,7 @@
     at("spot").textContent = `$${Math.round(state.spot).toLocaleString("en-US")}`;
     at("month").textContent = state.month;
     drawSurface(state);
-    drawLine(state.alert_iv);
+    drawLine(state.alertIv);
   });
   at("look").addEventListener("click", () => sunshine.dispatch("look"));
 </script>

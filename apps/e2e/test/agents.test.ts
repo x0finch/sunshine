@@ -18,7 +18,7 @@ it("an agent drives a strategy of its own, and the owner signs what comes of it"
   }[];
   const { instId } = JSON.parse(orders[0]!.shown.request.body) as { instId: string };
   const say = (message: object) =>
-    d.agent.call("tell_strategy", { strategy: "idea-desk", action: "idea", message });
+    d.agent.call("tellStrategy", { strategy: "idea-desk", action: "idea", message });
   expect(await say({ do: "nothing", why: "价格在区间中部，没有优势" })).toContain('"heard":true');
   await d.owner.own().getByText("价格在区间中部，没有优势").waitFor();
   await say({ do: "buy", why: "跨周波动率偏低", instrument: instId, size: "1" });

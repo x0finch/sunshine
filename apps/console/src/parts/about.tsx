@@ -18,10 +18,10 @@ export function About(p: { open: boolean; onClose: () => void }) {
         <dd>{BUILD || "本地"}</dd>
         <dt>引擎</dt>
         <dd className={link?.state === "online" ? "text-success" : "text-warning"}>
-          {label("engine_link", link?.state ?? "offline")}
+          {label("engineLink", link?.state ?? "offline")}
         </dd>
         <dt>上次连接</dt>
-        <dd>{link?.last_seen ? ago(link.last_seen) : "还没有"}</dd>
+        <dd>{link?.lastSeen ? ago(link.lastSeen) : "还没有"}</dd>
       </dl>
     </Sheet>
   );

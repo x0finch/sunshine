@@ -42,14 +42,14 @@ export function AddKey(p: {
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<Record<string, string>>({});
-  const [sheet, at] = useRunning("key_sheet");
+  const [sheet, at] = useRunning("keySheet");
   const [unnamed, setUnnamed] = useState<KeyRecord | null>(null);
   const [called, setCalled] = useState("");
   const ask = useAsk();
-  const [state, setState] = useState(() => initial("confirm_dialog"));
+  const [state, setState] = useState(() => initial("confirmDialog"));
   const now = useRef(state);
   const move = (event: string) => {
-    const next = step("confirm_dialog", now.current, event);
+    const next = step("confirmDialog", now.current, event);
     if (next === null) return false;
     now.current = next.state;
     setState(next.state);
@@ -60,7 +60,7 @@ export function AddKey(p: {
   const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(capability)[0]!);
   const exchange = signerOf(capability)!;
   const { fields: keyFields, signing } = exchange.secrets[secretName]!;
-  if (!library.seal_key)
+  if (!library.sealKey)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
   const save = async () => {
@@ -82,26 +82,26 @@ export function AddKey(p: {
     let envelope: Envelope;
     try {
       const times = timed(await clockAhead());
-      const request: Extract<OwnerRequest, { kind: "add_key" }> = {
+      const request: Extract<OwnerRequest, { kind: "addKey" }> = {
         id: crypto.randomUUID(),
-        kind: "add_key",
+        kind: "addKey",
         target: crypto.randomUUID(),
         name: name.trim(),
         capability,
         secret: secretName,
         ...times,
       };
-      const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
+      const { assertion, secret } = await touch(await challengeText(request), me.rpId);
       // Of a key it does not keep the engine learns from one signed question, never from the key.
       try {
         const told =
           signing === "manual"
-            ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signed_at)
+            ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signedAt)
             : key;
         envelope = {
           request,
           assertion,
-          sealed: await seal(library.seal_key, told, await keyBinding(request)),
+          sealed: await seal(library.sealKey, told, await keyBinding(request)),
           locked:
             signing === "manual"
               ? await lock(request.target, key, secret, assertion.credentialId)
@@ -136,7 +136,7 @@ export function AddKey(p: {
         const { target } = envelope.request;
         p.onAdded?.(target);
         const added = client.getQueryData(queries.keys.queryKey)?.keys.find((k) => k.id === target);
-        if (!added || added.account_name) return onClose();
+        if (!added || added.accountName) return onClose();
         setUnnamed(added);
         return sheet.send("ADDED_UNNAMED");
       }
@@ -149,7 +149,7 @@ export function AddKey(p: {
       toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
     if (now.current !== "undelivered") {
-      now.current = initial("confirm_dialog");
+      now.current = initial("confirmDialog");
       setState(now.current);
     }
   };
@@ -216,7 +216,7 @@ export function AddKey(p: {
       foot={
         <>
           <Do signs form="key" disabled={state !== "asking"}>
-            {state === "asking" ? "加密保存" : label("confirm_dialog", state)}
+            {state === "asking" ? "加密保存" : label("confirmDialog", state)}
           </Do>
         </>
       }

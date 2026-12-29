@@ -16,7 +16,7 @@ for (const state of ["waiting", "resign"])
     await s.trading();
     let o = await s.buy();
     if (state === "resign") {
-      s.okx.mode = "lost_absent";
+      s.okx.mode = "lostAbsent";
       await s.sign(o);
       await s.order("checking");
       s.shift += 36;
@@ -28,7 +28,7 @@ for (const state of ["waiting", "resign"])
     s.shift += 60;
     const after = await s.order(state);
     expect(after.hash).toBe(o.hash);
-    expect(after.shown.expires_at).toBe(o.shown.expires_at);
+    expect(after.shown.expiresAt).toBe(o.shown.expiresAt);
     expect(s.okx.sent).toHaveLength(sent);
     expect(await s.sign(after)).toMatchObject(DONE);
     await s.order("filled");
@@ -68,12 +68,12 @@ play(
   "a restart while its end is waited for finds it, and the strategy hears of it once",
   async (s) => {
     await s.trading();
-    s.okx.lookups_fail = true;
+    s.okx.lookupsFail = true;
     const o = await s.buy();
     await s.sign(o);
     await s.order("sent");
     await s.restart();
-    s.okx.lookups_fail = false;
+    s.okx.lookupsFail = false;
     await s.order("filled");
     await s.until(() => s.trader.report.ended.length);
     await s.restart();
@@ -104,7 +104,7 @@ play(
     expect(s.front.of("answer").filter((a) => !a.ok)).toEqual([]);
     const { ok, text } = await signing;
     expect([ok, text]).toEqual([false, "策略还没有接上这张单，没有发送，请过一会儿再签"]);
-    expect(await s.ask("reject_order", o.id)).toMatchObject(DONE);
+    expect(await s.ask("rejectOrder", o.id)).toMatchObject(DONE);
     await s.order("rejected");
     const once = [[o.id, "void"]];
     await s.until(() => s.trader.report.ended.length);
@@ -120,12 +120,12 @@ play(
 
 play("an order without an end is told to the owner once, and goes on when followed", async (s) => {
   await s.trading(FORGETS);
-  s.okx.lookups_fail = true;
+  s.okx.lookupsFail = true;
   const o = await s.buy();
   await s.sign(o);
   await s.order("sent");
   await s.restart();
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await Bun.sleep(2000);
   expect(stateOf(s, o)).toBe("sent");
   expect(late(s)).toEqual([]);
@@ -160,12 +160,12 @@ play("one that nobody could look up since it was being sent is told too", async 
 
 play("one that OKX keeps giving no answer on is told while it is looked up", async (s) => {
   await s.trading();
-  Object.assign(s.okx, { mode: "lost_filled", lookups_fail: true });
+  Object.assign(s.okx, { mode: "lostFilled", lookupsFail: true });
   await s.sign(await s.buy());
   await s.order("checking");
   s.shift += 125;
   await s.told(LATE);
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await s.order("filled");
   expect(late(s)).toHaveLength(1);
 });
@@ -174,16 +174,16 @@ play(
   "one taken off comes back after a restart to hear of its order, and is off then",
   async (s) => {
     await s.trading();
-    s.okx.lookups_fail = true;
+    s.okx.lookupsFail = true;
     const o = await s.buy();
     await s.sign(o);
     await s.order("sent");
-    expect(await s.command("take_off")).toMatchObject(DONE);
+    expect(await s.command("takeOff")).toMatchObject(DONE);
     await s.until(() => s.trader.state === "finishing");
     await s.crash();
     await s.up();
     await s.until(() => s.front.find("strategy", "trader")?.state === "finishing");
-    s.okx.lookups_fail = false;
+    s.okx.lookupsFail = false;
     await s.order("filled");
     await s.until(() => s.trader.state === "off");
     expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);

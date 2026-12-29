@@ -15,7 +15,7 @@ const became = (s: Stage, state: string): Promise<unknown> =>
 
 /** An order whose first request never arrived, once the engine is sure of it. */
 async function toResign(s: Stage): Promise<Json> {
-  s.okx.mode = "lost_absent";
+  s.okx.mode = "lostAbsent";
   await s.sign(await s.buy());
   await s.order("checking");
   s.shift += 36;
@@ -28,7 +28,7 @@ async function toResign(s: Stage): Promise<Json> {
 
 const endings: Record<string, (s: Stage, o: Json) => Promise<unknown>> = {
   async reject(s, o) {
-    expect(await s.ask("reject_order", o.id)).toMatchObject(DONE);
+    expect(await s.ask("rejectOrder", o.id)).toMatchObject(DONE);
     await s.order("rejected");
   },
   async expire(s) {
@@ -36,7 +36,7 @@ const endings: Record<string, (s: Stage, o: Json) => Promise<unknown>> = {
     await s.order("void");
   },
   async withdraw(s) {
-    expect(await s.command("pause_open")).toMatchObject(DONE);
+    expect(await s.command("pauseOpen")).toMatchObject(DONE);
     await s.order("void");
   },
   async refuse(s, o) {
@@ -56,15 +56,15 @@ for (const [how, ending] of Object.entries(endings))
 
 play("no answer and a canceled order asks for nothing", async (s) => {
   await s.trading();
-  s.okx.mode = "lost_unfilled";
-  s.okx.lookups_fail = true;
+  s.okx.mode = "lostUnfilled";
+  s.okx.lookupsFail = true;
   await s.sign(await s.buy());
   await s.order("checking");
   // A failed look is not an answer: it goes on looking.
   const seen = s.okx.looked;
   await s.until(() => s.okx.looked >= seen + 3);
   await s.order("checking");
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await s.order("unfilled");
   expect(s.okx.sent).toHaveLength(1);
   await s.told("没有成交");
@@ -91,11 +91,11 @@ play("the emergency stop during sending looks up what may have arrived", async (
 
 play("the engine dies before it knows of the fill", async (s) => {
   await s.trading();
-  s.okx.lookups_fail = true;
+  s.okx.lookupsFail = true;
   await s.sign(await s.buy());
   await s.order("sent");
   await s.crash();
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await s.up();
   await s.order("filled");
   expect(s.okx.sent).toHaveLength(1);
@@ -104,10 +104,10 @@ play("the engine dies before it knows of the fill", async (s) => {
 play("opening goes on after a pause", async (s) => {
   await s.trading();
   const o = await s.buy();
-  expect(await s.command("pause_open")).toMatchObject(DONE);
+  expect(await s.command("pauseOpen")).toMatchObject(DONE);
   await s.order("void");
-  expect((await s.command("pause_open")).text).toContain("已经");
-  expect(await s.command("resume_open")).toMatchObject(DONE);
+  expect((await s.command("pauseOpen")).text).toContain("已经");
+  expect(await s.command("resumeOpen")).toMatchObject(DONE);
   await s.until(() => s.trader.opens === "open");
   expect((await s.buy()).id).not.toBe(o.id);
 });
@@ -118,10 +118,10 @@ play("a version rejected never runs", async (s) => {
   await s.trading();
   const id = await s.submit(trader({ code: "\n// 2\n" }));
   await s.until(() => s.front.find("version", id)?.state === "submitted");
-  expect(await s.ask("reject_version", id)).toMatchObject(DONE);
+  expect(await s.ask("rejectVersion", id)).toMatchObject(DONE);
   await s.until(() => s.front.record("version", id).state === "rejected");
   expect((await s.approve(id)).text).toContain("已拒绝");
-  expect((await s.ask("reject_version", id)).text).toContain("已拒绝");
+  expect((await s.ask("rejectVersion", id)).text).toContain("已拒绝");
   expect(s.trader.version).toBe("trader@1");
 });
 
@@ -146,7 +146,7 @@ const meanwhile: Record<string, (s: Stage, when: string) => Promise<unknown>> = 
     await became(s, "running");
   },
   async "taken off"(s) {
-    expect(await s.command("take_off")).toMatchObject(DONE);
+    expect(await s.command("takeOff")).toMatchObject(DONE);
     await became(s, "off");
     await Bun.sleep(3000);
     expect(s.trader.state).toBe("off");
@@ -155,7 +155,7 @@ const meanwhile: Record<string, (s: Stage, when: string) => Promise<unknown>> = 
     await s.crash();
     await s.up();
     // It never comes up by itself; the way back to the version before does.
-    if (when === "starting") await s.done(s.approve("trader@1", "roll_back"));
+    if (when === "starting") await s.done(s.approve("trader@1", "rollBack"));
     await became(s, "running");
   },
 };
@@ -184,7 +184,7 @@ for (const fault of ["process.exit(3)", "for (;;);", "await new Promise(() => {}
         s.front.of("transition").filter((t) => t.id === "trader" && t.to === "restarting").length;
       await s.until(() => falls() >= 3, 40);
       // The way back is open all the same.
-      await s.done(s.approve("trader@1", "roll_back"));
+      await s.done(s.approve("trader@1", "rollBack"));
       await became(s, "running");
     },
     { pace: { call: 2, load: 2 } },
@@ -211,21 +211,21 @@ for (const when of ["starting", "restarting"])
         await s.trading();
         await s.put(trader(starting(work, 12)));
         const begun = performance.now();
-        s.okx.lookups_fail = true;
+        s.okx.lookupsFail = true;
         await s.sign(await s.buy());
         await s.order("sent");
         await Bun.sleep(12_000 - (performance.now() - begun));
         await s.askAndGo("exit");
         await became(s, "restarting");
         if (when === "starting") await became(s, "starting");
-        expect(await s.command("take_off")).toMatchObject(DONE);
+        expect(await s.command("takeOff")).toMatchObject(DONE);
         await became(s, "finishing");
         // It is tried again for as long as the order has no end, and no longer.
         const falls = (): number =>
           s.front.log.filter((l) => /process ended|in time/.test(l)).length;
         const before = falls();
         await s.until(() => falls() > before, 30);
-        s.okx.lookups_fail = false;
+        s.okx.lookupsFail = false;
         await s.order("filled");
         await s.until(() => s.trader.state === "off", 40);
       },
@@ -234,15 +234,15 @@ for (const when of ["starting", "restarting"])
 
 play("a new version takes over from one that is taken off, its order too", async (s) => {
   await s.trading();
-  s.okx.lookups_fail = true;
+  s.okx.lookupsFail = true;
   const o = await s.buy();
   await s.sign(o);
   await s.order("sent");
-  expect(await s.command("take_off")).toMatchObject(DONE);
+  expect(await s.command("takeOff")).toMatchObject(DONE);
   await became(s, "finishing");
   await s.put(trader({ code: "\n// good\n" }));
   await became(s, "running");
-  s.okx.lookups_fail = false;
+  s.okx.lookupsFail = false;
   await s.order("filled");
   await s.until(() => s.trader.report.ended.length);
   expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
@@ -254,7 +254,7 @@ play("the engine dies while a strategy winds down", async (s) => {
   const box = s.engine.runs.box("trader")!;
   const real = box.stop.bind(box);
   box.stop = never(() => {});
-  expect(await s.command("take_off")).toMatchObject(DONE);
+  expect(await s.command("takeOff")).toMatchObject(DONE);
   await became(s, "stopping");
   box.stop = real;
   await s.crash();
@@ -268,7 +268,7 @@ play("a request cut off is done once after the restart", async (s) => {
   await s.trading();
   const reached = Promise.withResolvers<void>();
   s.engine.desk.act = never(reached.resolve);
-  const r = s.request("set_params", "trader", { params: { size: 2 } });
+  const r = s.request("setParams", "trader", { params: { size: 2 } });
   const asked = s.send(r, await s.passkey(r));
   await reached.promise;
   await s.crash();
@@ -338,7 +338,7 @@ play(
   async (s) => {
     await s.trading();
     await s.until(() => s.okx.beats === 1);
-    s.okx.beats_fail = true;
+    s.okx.beatsFail = true;
     await s.engine.beat();
     expect(s.okx.beats).toBe(2);
     expect(await s.sign(await s.buy())).toMatchObject(DONE);
@@ -350,5 +350,5 @@ play(
 play("the engine says whose signature it takes", async (s) => {
   await s.up();
   const told = await s.until(() => s.front.find("engine", ""));
-  expect(told.owner).toEqual(s.config.owner.map((k) => k.credential_id));
+  expect(told.owner).toEqual(s.config.owner.map((k) => k.credentialId));
 });

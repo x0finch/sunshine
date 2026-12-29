@@ -56,12 +56,12 @@ const MOST_POINTS = 10_000;
 /** Longest it sleeps in one go: the clock may be set meanwhile. */
 const LONGEST_SLEEP = 30;
 const START = "start";
-const ENDED = "order_ended";
+const ENDED = "orderEnded";
 /** What is sent again until the strategy took it: its orders hang on it. */
 const INSISTS = [START, ENDED];
 const FAULTY = "它的代码出错了，日志里有详情";
 
-type Run = Thing<"strategy_run">;
+type Run = Thing<"strategyRun">;
 interface Live {
   task: Promise<void>;
   /** Ends the work this strategy is at, for something else. */
@@ -120,10 +120,10 @@ export class Runs {
   }
 
   #get(id: string): Run | null {
-    return this.#store.get("strategy_run", id);
+    return this.#store.get("strategyRun", id);
   }
   #the(id: string): Run {
-    return this.#store.the("strategy_run", id);
+    return this.#store.the("strategyRun", id);
   }
 
   report(run: Run): void {
@@ -134,9 +134,9 @@ export class Runs {
     this.#store.report("strategy", {
       id: run.id,
       state: run.state,
-      opens: this.#store.get("opens_switch", run.id)?.state ?? "open",
-      health: this.#store.get("strategy_health", run.id)?.state ?? "well",
-      updated_at: d.worked_at ?? "",
+      opens: this.#store.get("opensSwitch", run.id)?.state ?? "open",
+      health: this.#store.get("strategyHealth", run.id)?.state ?? "well",
+      updatedAt: d.workedAt ?? "",
       ...{ name, kind: kindOf(m), trades: trades(m) },
       ...{ version, params, report: d.memory, keys },
       overview: Object.entries(m.state).flatMap(([field, { overview, label, unit }]) =>
@@ -166,7 +166,7 @@ export class Runs {
   }
 
   restarted(): void {
-    for (const run of this.#store.all("strategy_run")) {
+    for (const run of this.#store.all("strategyRun")) {
       if (!writtenIn(run.data.manifest).readable) {
         this.#unreadable(run);
         continue;
@@ -209,7 +209,7 @@ export class Runs {
     const { state } = this.#the(id);
     if (["finishing", "stopping"].includes(state)) return "它正在下线";
     if (state === "off") return "它已经下线了";
-    this.#act(id, this.#move(id, "TAKEN_OFF", { order_open: this.#hasOrder(id) }));
+    this.#act(id, this.#move(id, "TAKEN_OFF", { orderOpen: this.#hasOrder(id) }));
     return "";
   }
 
@@ -230,7 +230,7 @@ export class Runs {
     const run = this.#the(id);
     if (["finishing", "stopping"].includes(run.state)) return "它正在下线，等它停下再启动";
     if (run.state !== "off") return "它已经在运行";
-    const fault = this.#versions.fault(this.#store.the("package_version", run.data.version));
+    const fault = this.#versions.fault(this.#store.the("packageVersion", run.data.version));
     const why = fault || this.#keys.problem(run.data.manifest, run.data.keys);
     if (why) return why;
     delete run.data.timers;
@@ -240,12 +240,11 @@ export class Runs {
   }
 
   #act(id: string, effects: string[]): void {
-    if (effects.includes("start_process") || effects.includes("replace_process"))
+    if (effects.includes("startProcess") || effects.includes("replaceProcess"))
       this.#replace(id, (live) => this.#life(id, live));
-    else if (effects.includes("wind_down"))
+    else if (effects.includes("windDown"))
       this.#replace(id, async () => void this.#move(id, "EXITED"));
-    else if (effects.includes("start_backoff"))
-      this.#replace(id, (live) => this.#backOff(id, live));
+    else if (effects.includes("startBackoff")) this.#replace(id, (live) => this.#backOff(id, live));
   }
 
   /** Ends what the strategy is at and does `work` instead. */
@@ -276,8 +275,8 @@ export class Runs {
     run.data.failures += 1;
     this.#store.save(run);
     // The first fall is said, and the one after it had been started again this often.
-    const guards = { again_and_again: run.data.failures > KEEPS_FALLING };
-    this.#store.move(this.#beside("strategy_falls", id), "FELL", guards);
+    const guards = { againAndAgain: run.data.failures > KEEPS_FALLING };
+    this.#store.move(this.#beside("strategyFalls", id), "FELL", guards);
     await sleep(Math.min(300, 2 ** run.data.failures), live.end.signal);
     // It was there to hear of its order, which has ended: that waits until it is on again.
     const over = this.#the(id).state === "finishing" && !this.#hasOrder(id);
@@ -404,24 +403,24 @@ export class Runs {
    * quiet. */
   #faulty(id: string): void {
     const store = this.#store;
-    const effects = store.move(store.the("strategy_health", id), "FAILED") ?? [];
+    const effects = store.move(store.the("strategyHealth", id), "FAILED") ?? [];
     // Often it is the exchange that takes the key no more, which is said as what it is.
     if (effects.length && !this.#tasks.has("recheck"))
       void this.#tasks.run("recheck", () => this.#keys.recheck());
-    // Said at most once an hour, which `fault_notice` keeps.
+    // Said at most once an hour, which `faultNotice` keeps.
     if (effects.includes("notify"))
-      store.move(this.#beside("fault_notice", id), "FAILED", {}, { told_at: iso(store.now()) });
+      store.move(this.#beside("faultNotice", id), "FAILED", {}, { toldAt: iso(store.now()) });
   }
 
   /** Lets the next failure be said of those the owner heard of an hour ago. */
   quieten(): void {
     const before = this.#store.now().getTime() - HOUR;
-    for (const notice of this.#store.all("fault_notice", "told"))
-      if (Date.parse(notice.data.told_at ?? "") <= before) this.#store.move(notice, "HOUR_PASSED");
+    for (const notice of this.#store.all("faultNotice", "told"))
+      if (Date.parse(notice.data.toldAt ?? "") <= before) this.#store.move(notice, "HOUR_PASSED");
   }
 
   /** One of the machines a strategy has beside its run; made here for a run of before it had it. */
-  #beside<K extends "strategy_falls" | "fault_notice">(machine: K, id: string): Thing<K> {
+  #beside<K extends "strategyFalls" | "faultNotice">(machine: K, id: string): Thing<K> {
     return this.#store.get(machine, id) ?? this.#store.create(machine, id, {});
   }
 
@@ -430,7 +429,7 @@ export class Runs {
     if (!run.data.failures) return;
     run.data.failures = 0;
     this.#store.save(run);
-    this.#store.move(this.#beside("strategy_falls", id), "STEADY");
+    this.#store.move(this.#beside("strategyFalls", id), "STEADY");
   }
 
   // One call into the strategy: it sees a snapshot, and what it did is stored whole or not at all.
@@ -486,10 +485,10 @@ export class Runs {
     const request = run.data.todo.shift()?.[2];
     if (!request) return;
     const came = Object.entries({
-      ...run.data.came_of,
+      ...run.data.cameOf,
       [request]: [ok, text] as [boolean, string],
     });
-    run.data.came_of = Object.fromEntries(came.slice(-20));
+    run.data.cameOf = Object.fromEntries(came.slice(-20));
     // Whoever waits looks once this is stored.
     queueMicrotask(() => this.#came.ring());
   }
@@ -500,7 +499,7 @@ export class Runs {
     late.catch(() => {});
     for (;;) {
       const rung = this.#came.next.then(() => false);
-      const found = this.#the(id).data.came_of?.[request];
+      const found = this.#the(id).data.cameOf?.[request];
       if (found) return found;
       if (await Promise.race([rung, late])) return [true, "它收到了，还没有做完。结果看它的页面"];
     }
@@ -595,7 +594,7 @@ export class Runs {
     const memory = this.#mine(m, said.memory, given);
     store.tx(() => {
       d.memory = memory;
-      d.worked_at = iso(store.now());
+      d.workedAt = iso(store.now());
       if (first) {
         const made = order.made();
         this.#ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
@@ -604,10 +603,10 @@ export class Runs {
       for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did);
       this.#keep(run, m);
       store.save(run);
-      const health = store.get("strategy_health", id);
+      const health = store.get("strategyHealth", id);
       if (health?.state === "failing") store.move(health, "WORKED");
       if (d.began !== null && d.has !== null) {
-        const version = store.the("package_version", d.version);
+        const version = store.the("packageVersion", d.version);
         const result = Number((d.has - d.began).toFixed(8));
         if (version.data.result !== result) {
           version.data.result = result;
@@ -701,7 +700,7 @@ export class Runs {
     const buttons = m ? buttonsOf(m) : {};
     if (run !== null && m !== null && Object.hasOwn(buttons, name)) {
       const asked =
-        Object.hasOwn(run.data.came_of ?? {}, request) ||
+        Object.hasOwn(run.data.cameOf ?? {}, request) ||
         run.data.todo.some((t) => t[2] === request);
       if (!asked) {
         if (run.state !== "running") return [false, "它现在没有运行，不能执行"];
@@ -725,13 +724,13 @@ export class Runs {
     const store = this.#store;
     const run = this.#get(id);
     if (run === null) return "引擎没有这个策略";
-    if (name === "pause_open" || name === "resume_open") {
+    if (name === "pauseOpen" || name === "resumeOpen") {
       const moved =
-        store.move(store.the("opens_switch", id), name === "pause_open" ? "PAUSE" : "RESUME") !==
+        store.move(store.the("opensSwitch", id), name === "pauseOpen" ? "PAUSE" : "RESUME") !==
         null;
       return moved ? "" : "已经是这样了";
     }
-    if (name === "take_off") return this.#takeOff(id);
+    if (name === "takeOff") return this.#takeOff(id);
     if (name === "start") return this.#start(id);
     return "这个策略没有这个指令";
   }
@@ -775,7 +774,7 @@ export class Runs {
 
   /** The strategies on this key, whether they run or not. */
   onKey(id: string): Run[] {
-    return this.#store.all("strategy_run").filter((r) => Object.values(r.data.keys).includes(id));
+    return this.#store.all("strategyRun").filter((r) => Object.values(r.data.keys).includes(id));
   }
   /** The names of those that run on it. */
   withKey(id: string): string[] {

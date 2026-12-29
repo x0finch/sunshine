@@ -17,7 +17,7 @@
   "transitions": [
     { "from": ["closed", "closing"], "on": "ASKED", "to": "open" },
     { "from": ["open"], "on": "DROPPED", "to": "closing" },
-    { "from": ["open"], "on": "PUT_AWAY", "when": "may_close", "do": ["tell_page"] },
-    { "from": ["closing"], "on": "DOWN", "to": "closed", "do": ["let_go"] }
+    { "from": ["open"], "on": "PUT_AWAY", "when": "mayClose", "do": ["tellPage"] },
+    { "from": ["closing"], "on": "DOWN", "to": "closed", "do": ["letGo"] }
   ]
 }

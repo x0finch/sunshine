@@ -39,7 +39,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await db().prepare("DELETE FROM notices").run();
-  await db().prepare("UPDATE engine_link SET state = 'online'").run();
+  await db().prepare("UPDATE engineLink SET state = 'online'").run();
   said = [];
   down = false;
 });
@@ -71,7 +71,7 @@ const minute = async () => {
   await tell(env);
 };
 const silent = async () => {
-  await db().prepare("UPDATE engine_link SET last_seen = ?").bind(at(-60_000)).run();
+  await db().prepare("UPDATE engineLink SET lastSeen = ?").bind(at(-60_000)).run();
   await minute();
 };
 
@@ -251,7 +251,7 @@ it("an engine back within a moment is no news at all", async () => {
 it("above, a message took every turn it has", async () => {
   const { results } = await db()
     .prepare(
-      "SELECT DISTINCT from_state || ' ' || event || ' ' || to_state turn FROM transitions WHERE machine = 'notice'",
+      "SELECT DISTINCT fromState || ' ' || event || ' ' || toState turn FROM transitions WHERE machine = 'notice'",
     )
     .all<{ turn: string }>();
   const defined = MACHINES.notice!.transitions.flatMap((t) =>

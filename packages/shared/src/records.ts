@@ -16,7 +16,7 @@ export interface ShownOrder {
    * comes to by the size of a contract, each a label and words. */
   position: string;
   estimate: [label: string, words: string][];
-  expires_at: string;
+  expiresAt: string;
   request: OrderRequest;
 }
 export interface OrderRecord {
@@ -28,12 +28,12 @@ export interface OrderRecord {
   why: string;
   shown: ShownOrder;
   hash: string;
-  created_at: string;
+  createdAt: string;
   /** Why the engine did not take the last signature, or what the exchange said. */
   note: string;
   fill: string;
   /** When the last signed request stops being valid at the exchange. */
-  window_ends: string | null;
+  windowEnds: string | null;
 }
 export interface StrategyRecord {
   id: string;
@@ -55,7 +55,7 @@ export interface StrategyRecord {
   trouble: string;
   health: string;
   /** When it last did its work. */
-  updated_at: string;
+  updatedAt: string;
 }
 export interface VersionRecord {
   id: string;
@@ -68,7 +68,7 @@ export interface VersionRecord {
   author: string;
   base: string;
   note: string;
-  created_at: string;
+  createdAt: string;
   /** Why the engine would refuse to switch to it now; empty when it would not. */
   blocked: string;
   /** Nothing but its page differs from the version that is current, byte by byte. */
@@ -88,11 +88,11 @@ export interface KeyRecord {
   signing: "auto" | "manual";
   /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
-  account_name: string;
+  accountName: string;
   /** The key's name at the exchange. */
   label: string;
   reason: string;
-  /** The state of `key_use`; null for a key the exchange does not stop for lying unused. */
+  /** The state of `keyUse`; null for a key the exchange does not stop for lying unused. */
   use: string | null;
 }
 /** What a message says, in its parts; how they look is up to who shows them. */
@@ -128,7 +128,7 @@ export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "message" | 
 export interface EngineRecord {
   stop: string;
   /** P-256 public key the phone seals to, base64url of the uncompressed point. */
-  seal_key: string;
+  sealKey: string;
   version: string;
   /** Whose passkeys it takes orders from, by credential id; an older engine does not say. */
   owner?: string[];

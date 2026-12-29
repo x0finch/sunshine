@@ -22,7 +22,7 @@ export const fast =
 /** A trader that looks for the next chance at once, so a drill never waits for an order. */
 export const eager = (more: object = {}, every = 1): Record<string, string> => {
   const files = example("call-buyer", fast(every, more));
-  const quiet = "ctx.now.getTime() < state.quiet_until";
+  const quiet = "ctx.now.getTime() < state.quietUntil";
   expect(files["strategy.ts"]).toContain(quiet);
   return { ...files, "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "false") };
 };

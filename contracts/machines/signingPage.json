@@ -60,30 +60,30 @@
       "from": ["loading", "ready", "held"],
       "on": "NOT_SIGNABLE",
       "to": "closed",
-      "do": ["show_why"]
+      "do": ["showWhy"]
     },
     {
       "from": ["loading"],
       "on": "LOAD_FAILED",
-      "do": ["load_later"]
+      "do": ["loadLater"]
     },
     {
       "from": ["ready"],
       "on": "CONFIRM",
       "to": "signing",
-      "do": ["sign_request"]
+      "do": ["signRequest"]
     },
     {
       "from": ["signing"],
       "on": "SIGNED",
       "to": "submitting",
-      "do": ["submit_once"]
+      "do": ["submitOnce"]
     },
     {
       "from": ["signing"],
       "on": "SIGN_FAILED",
       "to": "ready",
-      "do": ["show_why"]
+      "do": ["showWhy"]
     },
     {
       "from": ["submitting"],

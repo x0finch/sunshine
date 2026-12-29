@@ -11,7 +11,7 @@ const leaves = JSON.parse(/LEAVES = (\[.*?\])/.exec(hostile)![1]!) as string[];
 const PATIENCE = { all: 60_000, one: 6000 };
 
 async function run(box: HTMLElement, only: string, tell: (name: string, through: boolean) => void) {
-  const view = new Running("strategy_view");
+  const view = new Running("strategyView");
   let over = () => {};
   const done = new Promise<void>((end) => {
     over = end;
@@ -42,7 +42,7 @@ async function run(box: HTMLElement, only: string, tell: (name: string, through:
 export function CheckSandbox(p: { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [tried, setTried] = useState<Record<string, boolean>>({});
-  const [task, at] = useRunning("page_task");
+  const [task, at] = useRunning("pageTask");
   const over = at === "done";
   useEffect(() => {
     let on = true;

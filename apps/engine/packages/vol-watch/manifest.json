@@ -3,7 +3,7 @@
   "name": "期权波动率监控",
   "use": [{ "tool": "okx.readMarket", "why": "看每个期权的隐含波动率" }],
   "state": {
-    "alert_iv": {
+    "alertIv": {
       "label": "超过多少提醒",
       "unit": "%",
       "default": 65,

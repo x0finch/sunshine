@@ -1,4 +1,6 @@
 // The machines the back end owns, on the real database.
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -37,9 +39,7 @@ const PAST = "2026-01-01T00:00:00.000Z";
 const PUT = {
   viewer: (id: string, state: string) =>
     db()
-      .prepare(
-        "INSERT INTO users (id, role, name, state, created_at) VALUES (?, 'viewer', ?, ?, ?)",
-      )
+      .prepare("INSERT INTO users (id, role, name, state, createdAt) VALUES (?, 'viewer', ?, ?, ?)")
       .bind(id, id, state, PAST),
   agent: (id: string, state: string) =>
     db()
@@ -48,11 +48,11 @@ const PUT = {
   request: (id: string, state: string) =>
     db()
       .prepare(
-        "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'stop', 'engine', '{}', ?, ?, ?)",
+        "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'stop', 'engine', '{}', ?, ?, ?)",
       )
       .bind(id, state, PAST, PAST),
-  engine_link: (id: string, state: string) =>
-    db().prepare("INSERT INTO engine_link VALUES (?, ?, '')").bind(id, state),
+  engineLink: (id: string, state: string) =>
+    db().prepare("INSERT INTO engineLink VALUES (?, ?, '')").bind(id, state),
   notice: (id: string, state: string) =>
     db()
       .prepare(
@@ -72,7 +72,7 @@ const TABLE = {
   viewer: "users",
   agent: "agents",
   request: "requests",
-  engine_link: "engine_link",
+  engineLink: "engineLink",
   notice: "notices",
   phone: "phones",
   push: "pushes",
@@ -98,14 +98,14 @@ describe("every event in every state moves as defined or leaves no trace", () =>
             id,
           );
           expect([id, now!.state]).toEqual([id, rule?.to ?? from]);
-          const steps = await all<{ event: string; from_state: string; to_state: string }>(
-            "SELECT event, from_state, to_state FROM transitions WHERE machine = ? AND id = ?",
+          const steps = await all<{ event: string; fromState: string; toState: string }>(
+            "SELECT event, fromState, toState FROM transitions WHERE machine = ? AND id = ?",
             name,
             id,
           );
           expect([id, steps]).toEqual([
             id,
-            rule ? [{ event, from_state: from, to_state: rule.to ?? from }] : [],
+            rule ? [{ event, fromState: from, toState: rule.to ?? from }] : [],
           ]);
           await db().prepare(`DELETE FROM ${TABLE[name]} WHERE id = ?`).bind(id).run();
           await db().prepare("DELETE FROM transitions WHERE id = ?").bind(id).run();
@@ -139,7 +139,7 @@ it("in use, each of them takes every turn it has", async () => {
   const viewer = async (n: string) => (await people()).viewers.find((v) => v.name === n)!;
   expect((await viewer("Leo")).state).toBe("expired");
   for (const n of ["Ken", "Mia"]) {
-    await ask(w, owner, request("remove_viewer", (await viewer(n)).id));
+    await ask(w, owner, request("removeViewer", (await viewer(n)).id));
     expect((await viewer(n)).state).toBe("removed");
   }
   expect((await w.call("/api/board", { as: ken })).status).toBe(401);
@@ -147,16 +147,16 @@ it("in use, each of them takes every turn it has", async () => {
   // Agents, the same.
   const mcp = (credential: string) =>
     w.call("/mcp", { method: "POST", body: "{}", as: credential });
-  const one = await add(w, owner, "add_agent", "one");
-  await add(w, owner, "add_agent", "two");
-  const three = await add(w, owner, "add_agent", "three");
+  const one = await add(w, owner, "addAgent", "one");
+  await add(w, owner, "addAgent", "two");
+  const three = await add(w, owner, "addAgent", "three");
   expect((await mcp(one)).status).not.toBe(401);
   await late("agents", "three");
   expect((await mcp(three)).status).toBe(401);
   const agent = async (n: string) => (await people()).agents.find((a) => a.name === n)!;
   expect((await agent("one")).state).toBe("active");
   expect((await agent("three")).state).toBe("expired");
-  for (const n of ["one", "two"]) await ask(w, owner, request("remove_agent", (await agent(n)).id));
+  for (const n of ["one", "two"]) await ask(w, owner, request("removeAgent", (await agent(n)).id));
   expect((await mcp(one)).status).toBe(401);
   expect((await agent("two")).state).toBe("removed");
 
@@ -165,7 +165,7 @@ it("in use, each of them takes every turn it has", async () => {
   let rev = 1;
   for (const waits of [false, true])
     for (const ok of [true, false]) {
-      const r = request("reject_order", "1001");
+      const r = request("rejectOrder", "1001");
       await ask(w, owner, r);
       if (waits) {
         await db().prepare("UPDATE requests SET deadline = ? WHERE id = ?").bind(PAST, r.id).run();
@@ -181,15 +181,15 @@ it("in use, each of them takes every turn it has", async () => {
 
   // The engine's link.
   expect(await link()).toBe("online");
-  await db().prepare("UPDATE engine_link SET last_seen = ?").bind(PAST).run();
+  await db().prepare("UPDATE engineLink SET lastSeen = ?").bind(PAST).run();
   expect(await link()).toBe("offline");
 
   const made = new Set(
     (
-      await all<{ machine: string; from_state: string; event: string }>(
-        "SELECT DISTINCT machine, from_state, event FROM transitions",
+      await all<{ machine: string; fromState: string; event: string }>(
+        "SELECT DISTINCT machine, fromState, event FROM transitions",
       )
-    ).map((t) => `${t.machine} ${t.from_state} ${t.event}`),
+    ).map((t) => `${t.machine} ${t.fromState} ${t.event}`),
   );
   // A message takes its turns in tell.test.ts, a phone and what is pushed to it in push.test.ts.
   const used = Object.keys(PUT).filter((name) => !["notice", "phone", "push"].includes(name));
@@ -227,4 +227,38 @@ it("a request is never read as refused without the reason", async () => {
   expect(await db().prepare("SELECT answer FROM requests WHERE id = 'half'").first("answer")).toBe(
     "还在用它",
   );
+});
+
+it("what was stored with underscores in its names is read under the names of now", async () => {
+  const old = {
+    created_at: PAST,
+    shown: { expires_at: PAST, strategy: "均线_卖期权" },
+    kind: "set_params",
+  };
+  await db()
+    .prepare("INSERT INTO records VALUES ('order', 'older', 1, 's', 'waiting', ?, ?)")
+    .bind(PAST, JSON.stringify(old))
+    .run();
+  await db()
+    .prepare(
+      "INSERT INTO transitions VALUES ('exchange_key', 'older', 1, 'CONFIRMED', 'checking', 'usable', ?)",
+    )
+    .bind(PAST)
+    .run();
+  const sql = readFileSync(
+    fileURLToPath(new URL("../migrations/0007_camel_case.sql", import.meta.url).href),
+    "utf8",
+  );
+  const updates = sql.split("\n").filter((line) => line.startsWith("UPDATE"));
+  for (const update of updates) await db().prepare(update).run();
+  const [record] = await all<{ data: string }>("SELECT data FROM records WHERE id = 'older'");
+  expect(JSON.parse(record!.data)).toEqual({
+    createdAt: PAST,
+    // A word of somebody's own with an underscore in it stays as it was written.
+    shown: { expiresAt: PAST, strategy: "均线_卖期权" },
+    kind: "setParams",
+  });
+  expect(await all("SELECT machine FROM transitions WHERE id = 'older'")).toEqual([
+    { machine: "exchangeKey" },
+  ]);
 });

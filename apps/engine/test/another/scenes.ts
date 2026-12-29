@@ -62,7 +62,7 @@ const does = {
   async spot(state, _, { another }) { await another.proposeSpot({ kind: "open", order: { size: "1" }, why: "试" }); },
   async swap(state, _, { another }) { await another.proposeSwap({ kind: "open", order: { size: "2" }, why: "试" }); },
   async other(state, _, { another }) { await another.proposeSpot({ kind: "open", order: { size: "1", secret: "swap" }, why: "试" }); },
-  order_ended(state, { order }) { state.ended += order.result + " "; },
+  orderEnded(state, { order }) { state.ended += order.result + " "; },
 };
 export const reducer = async (state, action, ctx) => { await does[action.type]?.(state, action, ctx); };`,
   "page.html": "<p>试单</p>",

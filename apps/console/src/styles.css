@@ -157,7 +157,7 @@ html[data-app] {
   display: none;
 }
 
-/* One page gives way to another (`page_move`): the one under it comes in from the right and leaves
+/* One page gives way to another (`pageMove`): the one under it comes in from the right and leaves
    to the right again, and the bar and what was said in passing stay where they are. */
 .bar {
   view-transition-name: bar;
