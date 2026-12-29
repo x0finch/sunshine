@@ -66,13 +66,13 @@
       "from": ["starting", "running"],
       "on": "EXITED",
       "to": "restarting",
-      "do": ["notify", "start_backoff"]
+      "do": ["start_backoff"]
     },
     {
       "from": ["starting", "running"],
       "on": "BEAT_LOST",
       "to": "restarting",
-      "do": ["kill_process", "notify", "start_backoff"]
+      "do": ["kill_process", "start_backoff"]
     },
     {
       "from": ["restarting"],
@@ -114,13 +114,13 @@
       "from": ["finishing"],
       "on": "EXITED",
       "to": "finishing",
-      "do": ["notify", "start_backoff"]
+      "do": ["start_backoff"]
     },
     {
       "from": ["finishing"],
       "on": "BEAT_LOST",
       "to": "finishing",
-      "do": ["kill_process", "notify", "start_backoff"]
+      "do": ["kill_process", "start_backoff"]
     },
     {
       "from": ["finishing"],

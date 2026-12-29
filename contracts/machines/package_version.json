@@ -44,6 +44,13 @@
     {
       "from": ["submitted"],
       "on": "APPROVED",
+      "when": "page_only",
+      "to": "current",
+      "do": ["retire_current", "switch_page"]
+    },
+    {
+      "from": ["submitted"],
+      "on": "APPROVED",
       "to": "current",
       "do": ["retire_current", "switch_run"]
     },
@@ -63,6 +70,13 @@
       "on": "OTHER_CURRENT",
       "to": "retired",
       "do": ["withdraw_unsigned_orders"]
+    },
+    {
+      "from": ["retired"],
+      "on": "ROLL_BACK",
+      "when": "page_only",
+      "to": "current",
+      "do": ["retire_current", "switch_page"]
     },
     {
       "from": ["retired"],

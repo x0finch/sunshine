@@ -46,6 +46,8 @@ const MOST_DID = 500;
 /** Characters of what a strategy says that are told in the first line. */
 const FIRST_LINE = 40;
 const HOUR = 3600_000;
+/** After this many falls in a row the owner hears of it once more. */
+const KEEPS_FALLING = 3;
 /** How often a strategy may read in a minute. The four it had so far take 20 at most, and one that
  * reads years of prices once a day some 60; what OKX allows is shared with the orders. */
 export const MOST_READS = 300;
@@ -273,6 +275,9 @@ export class Runs {
     const run = this.#the(id);
     run.data.failures += 1;
     this.#store.save(run);
+    // The first fall is said, and the one after it had been started again this often.
+    const guards = { again_and_again: run.data.failures > KEEPS_FALLING };
+    this.#store.move(this.#beside("strategy_falls", id), "FELL", guards);
     await sleep(Math.min(300, 2 ** run.data.failures), live.end.signal);
     // It was there to hear of its order, which has ended: that waits until it is on again.
     const over = this.#the(id).state === "finishing" && !this.#hasOrder(id);
@@ -399,18 +404,25 @@ export class Runs {
    * quiet. */
   #faulty(id: string): void {
     const store = this.#store;
-    const run = this.#the(id);
     const effects = store.move(store.the("strategy_health", id), "FAILED") ?? [];
     // Often it is the exchange that takes the key no more, which is said as what it is.
     if (effects.length && !this.#tasks.has("recheck"))
       void this.#tasks.run("recheck", () => this.#keys.recheck());
-    const now = store.now();
-    const told = run.data.told_faulty_at;
-    if (!effects.includes("notify") || (told && now.getTime() - Date.parse(told) < HOUR)) return;
-    run.data.told_faulty_at = iso(now);
-    store.save(run);
-    const of = run.data.manifest.name;
-    this.trouble(id, { what: "代码出错了", of, lines: ["日志里有详情"] }, `error:${id}`);
+    // Said at most once an hour, which `fault_notice` keeps.
+    if (effects.includes("notify"))
+      store.move(this.#beside("fault_notice", id), "FAILED", {}, { told_at: iso(store.now()) });
+  }
+
+  /** Lets the next failure be said of those the owner heard of an hour ago. */
+  quieten(): void {
+    const before = this.#store.now().getTime() - HOUR;
+    for (const notice of this.#store.all("fault_notice", "told"))
+      if (Date.parse(notice.data.told_at ?? "") <= before) this.#store.move(notice, "HOUR_PASSED");
+  }
+
+  /** One of the machines a strategy has beside its run; made here for a run of before it had it. */
+  #beside<K extends "strategy_falls" | "fault_notice">(machine: K, id: string): Thing<K> {
+    return this.#store.get(machine, id) ?? this.#store.create(machine, id, {});
   }
 
   #well(id: string): void {
@@ -418,6 +430,7 @@ export class Runs {
     if (!run.data.failures) return;
     run.data.failures = 0;
     this.#store.save(run);
+    this.#store.move(this.#beside("strategy_falls", id), "STEADY");
   }
 
   // One call into the strategy: it sees a snapshot, and what it did is stored whole or not at all.

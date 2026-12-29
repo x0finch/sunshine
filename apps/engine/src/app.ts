@@ -212,6 +212,7 @@ export class Engine {
     this.#every(300, "remind", () => this.keys.remind());
     this.#every(300, "recheck", () => this.keys.recheck());
     this.#every(60, "beat", () => this.beat());
+    this.#every(60, "quieten", () => this.runs.quieten());
   }
 
   /** Ends it as a power cut would: from the first line on nothing more is stored or said. */

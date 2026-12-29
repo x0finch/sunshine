@@ -148,7 +148,9 @@ export class Orders {
       },
       made: () => made?.id ?? null,
       store: () => {
-        if (made !== null) this.#store.create("order", made.id, made);
+        if (made === null) return;
+        this.#store.create("order", made.id, made);
+        this.#store.create("order_reminder", made.id, {});
       },
       follow: () =>
         [...followed].flatMap(([id, onMessage]) => {
@@ -189,7 +191,7 @@ export class Orders {
       signature_seconds: signatureSeconds,
       hash: hex(hash),
       created_at: iso(now),
-      ...{ note: "", fill: "", ended: null, window_ends: null, since: null, reminded: false },
+      ...{ note: "", fill: "", ended: null, window_ends: null, since: null },
     };
   }
 
@@ -264,18 +266,18 @@ export class Orders {
     stored: () => void,
   ): Promise<string> {
     const at = request.signed_at;
-    let sent = false;
-    let said = false;
+    // How far this one signature got: not sent, sent, and what came of it said by its capability.
+    let step: "unsent" | "sent" | "said" = "unsent";
     const says = (work: () => void) => (): void => {
       // Before it was sent there is nothing to say of it.
-      if (!sent) throw new Error("nothing was sent yet");
-      said = true;
+      if (step === "unsent") throw new Error("nothing was sent yet");
+      step = "said";
       work();
     };
     const send: OrderStep["send"] = async (key, go) => {
-      if (sent) throw new Error("a signature is sent once");
+      if (step !== "unsent") throw new Error("a signature is sent once");
       this.#record(o, key, request);
-      sent = true;
+      step = "sent";
       stored();
       try {
         return await go();
@@ -300,7 +302,7 @@ export class Orders {
       await onMessage({ type: "signed", signed, at }, handle, o.data.keys);
     } catch (e) {
       taken = false;
-      if (!sent) {
+      if (step === "unsent") {
         if (e instanceof Refused) return e.message;
         log.error(`order ${o.id}`, e);
         return "现在核对不了这张单，没有发送";
@@ -308,8 +310,8 @@ export class Orders {
       // Whatever failed here, the request may have arrived.
       log.warn(`order ${o.id}: no answer to sending that can be read: ${messageOf(e)}`);
     }
-    if (!sent) return "这张单没有发送，请再签一次";
-    if (said) return "";
+    if (step === "unsent") return "这张单没有发送，请再签一次";
+    if (step === "said") return "";
     if (!taken) this.#move(o, "NO_ANSWER");
     else {
       this.#keys.answered(o.data.shown.key);
@@ -490,9 +492,11 @@ export class Orders {
    * keeps it, only the exchange can say more. */
   remind(): void {
     const late = this.#store.now().getTime() - OVERDUE * 1000;
-    for (const o of this.#store.all("order", ...AT_EXCHANGE))
-      if (!o.data.reminded && Date.parse(o.data.since ?? "") <= late)
-        this.#move(o, "OVERDUE", {}, { reminded: true });
+    for (const reminder of this.#store.all("order_reminder", "quiet")) {
+      const o = this.#store.get("order", reminder.id);
+      if (o === null || !AT_EXCHANGE.includes(o.state)) continue;
+      if (Date.parse(o.data.since ?? "") <= late) this.#store.move(reminder, "OVERDUE");
+    }
   }
 
   expire(): void {

@@ -40,6 +40,8 @@ function syntaxFault(files: Record<string, string>): string {
 }
 
 /** How often a new version's state is worked out again because the strategy went on meanwhile. */
+/** What is kept of a strategy beside its run, each a machine of its own. */
+const ALONGSIDE = ["opens_switch", "strategy_health", "strategy_falls", "fault_notice"] as const;
 const TRIES = 5;
 const MOST_BYTES = 200_000;
 type State = RunData["memory"];
@@ -256,9 +258,10 @@ export class Versions {
     // On other keys it is another strategy to the exchange, and starts anew.
     const display = this.#display(t) && keys(had) === listed(chosen);
     // Asked before any code of it runs: only a version that may still become current is tried out.
-    const may = store.step("package_version", t.state, event);
+    const guards = { page_only: display };
+    const may = store.step("package_version", t.state, event, guards);
     let start: Start | null = null;
-    if (may?.effects.includes("switch_run") && !display)
+    if (may?.effects.includes("switch_run"))
       try {
         start = await this.#start(t);
       } catch (e) {
@@ -278,14 +281,12 @@ export class Versions {
         JSON.stringify([a?.memory, a?.params]) === JSON.stringify([b?.memory, b?.params]);
       if (had?.version !== now?.version || keys(had) !== keys(now)) return null;
       if (!same(start ? start.had : had, now)) return null;
-      const effects = store.move(t, event, {}, { page_only: display });
+      const effects = store.move(t, event, guards);
       if (effects === null)
         return `这个版本现在是“${label("package_version", before)}”，不能这样做`;
       if (effects.includes("retire_current")) this.#retire(t);
-      if (effects.includes("switch_run")) {
-        if (display) this.#redraw(t);
-        else if (start !== null) this.#takeOver(t, start, chosen);
-      }
+      if (effects.includes("switch_page")) this.#redraw(t);
+      if (effects.includes("switch_run") && start !== null) this.#takeOver(t, start, chosen);
       // What stands in the way of the others follows from which one is current.
       this.reportAll(name);
       return "";
@@ -318,13 +319,14 @@ export class Versions {
     if (run === null) {
       const blank = { has: null, began: null, todo: [] };
       store.create("strategy_run", id, { ...changes, ...blank });
-      store.create("opens_switch", id, {});
-      store.create("strategy_health", id, {});
+      for (const machine of ALONGSIDE) store.create(machine, id, {});
       return;
     }
     delete run.data.timers;
     const health = store.get("strategy_health", id);
     if (health) store.move(health, "NEW_VERSION");
+    const falls = store.get("strategy_falls", id);
+    if (falls) store.move(falls, "STEADY");
     // What it has goes on, unless it is counted in another coin now.
     const [now, was] = [changes.funds, run.data.funds];
     const same = now?.metric === was?.metric && now?.coin === was?.coin;

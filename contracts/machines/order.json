@@ -52,7 +52,6 @@
     "WITHDRAWN": "The strategy, a pause, a parameter change or a version switch took it back.",
     "SEND_DONE": "The request was handed to the network.",
     "RESTARTED": "The engine started again, and the order is followed for the first time since.",
-    "OVERDUE": "It was signed a while ago and has not ended.",
     "STOPPED": "The emergency stop was pressed.",
     "NO_ANSWER": "The exchange did not answer in time.",
     "FILL_FOUND": "The exchange reports a fill.",
@@ -108,11 +107,6 @@
       "on": "RESTARTED",
       "to": "checking",
       "do": ["query_exchange"]
-    },
-    {
-      "from": ["recorded", "sent", "checking"],
-      "on": "OVERDUE",
-      "do": ["tell_owner_late"]
     },
     {
       "from": ["sent"],

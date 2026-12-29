@@ -34,7 +34,6 @@ export interface OrderData {
   /** When it was signed last. */
   since: string | null;
   /** Whether the owner was told that it takes long. */
-  reminded: boolean;
   signed_by?: string;
 }
 
@@ -58,7 +57,6 @@ export interface RunData {
   todo: Todo[];
   came_of?: Record<string, [ok: boolean, text: string]>;
   worked_at?: string;
-  told_faulty_at?: string;
   /** When each of its timed actions is due next; made when it starts. */
   timers?: Record<string, string>;
 }
@@ -67,8 +65,6 @@ export interface VersionData {
   package: string;
   result: number | null;
   fault: string;
-  /** Set when it became current: only its page differed, so nothing that ran had to stop. */
-  page_only?: boolean;
 }
 
 export interface KeyData {
@@ -114,6 +110,10 @@ export interface Kinds {
   emergency_stop: object;
   opens_switch: object;
   strategy_health: object;
+  strategy_falls: object;
+  /** `told_at`: when the owner was last told, from which the hour is counted. */
+  fault_notice: { told_at?: string };
+  order_reminder: object;
 }
 export type Kind = keyof Kinds & MachineName;
 

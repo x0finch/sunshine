@@ -8,8 +8,6 @@ import type { Engine } from "./app.ts";
 import { CREATED, type Change } from "./bus.ts";
 import { endOf } from "./orders.ts";
 
-/** After this many falls in a row the owner hears of it once more. */
-const KEEPS_FALLING = 3;
 const KIND = { open: "开仓", close: "平仓" };
 /** Every change of the machine. */
 const ALWAYS = {};
@@ -48,12 +46,13 @@ export function listen(engine: Engine): void {
   });
   bus.on("emergency_stop", "orders", { event: "STOP" }, () => orders.stopped());
   bus.on("emergency_stop", "orders", { event: "LIFT" }, () => orders.lifted());
+  // A version of which only the page differs stops nothing that runs: that is `switch_page`.
   const SWITCHED = { effect: "switch_run" };
   bus.on("package_version", "orders", SWITCHED, ({ thing }) => {
-    if (!thing.data.page_only) orders.withdraw({ strategy: thing.data.package }, "策略换了版本");
+    orders.withdraw({ strategy: thing.data.package }, "策略换了版本");
   });
   bus.after("package_version", "its strategy", SWITCHED, ({ thing }) => {
-    if (!thing.data.page_only) runs.switched(thing.data.package);
+    runs.switched(thing.data.package);
   });
 
   // The owner.
@@ -93,19 +92,20 @@ export function listen(engine: Engine): void {
   bus.on("order", "owner", { effect: "notify", to: "unfilled" }, ({ thing }) => {
     sayOrder(thing, "note", "没有成交", [thing.data.title, thing.data.note]);
   });
-  bus.on("order", "owner", { effect: "tell_owner_late" }, ({ thing }) => {
-    sayOrder(thing, "bad", "单一直没有结果", [thing.data.title, "请去交易所看一下。引擎不会重发"]);
+  bus.on("order_reminder", "owner", { effect: "tell_owner_late" }, ({ thing }) => {
+    const order = store.the("order", thing.id);
+    sayOrder(order, "bad", "单一直没有结果", [order.data.title, "请去交易所看一下。引擎不会重发"]);
   });
 
-  bus.on("strategy_run", "owner", { effect: "notify" }, ({ thing }) => {
-    // Said when it first falls and once more when it keeps falling, not every time.
-    const { manifest, failures } = thing.data;
-    const { id } = thing;
-    const of = manifest.name;
-    if (failures === 0)
-      runs.trouble(id, { what: "挂了", of, lines: ["引擎正在重启它"] }, `down:${id}`);
-    else if (failures === KEEPS_FALLING)
-      runs.trouble(id, { what: "重启后还是会挂", of, lines: ["引擎会继续重试"] });
+  bus.on("strategy_falls", "owner", { to: "fell" }, ({ thing: { id } }) => {
+    runs.trouble(id, { what: "挂了", of: nameOf(id), lines: ["引擎正在重启它"] }, `down:${id}`);
+  });
+  bus.on("strategy_falls", "owner", { to: "keeps_falling" }, ({ thing: { id } }) => {
+    runs.trouble(id, { what: "重启后还是会挂", of: nameOf(id), lines: ["引擎会继续重试"] });
+  });
+  bus.on("fault_notice", "owner", { effect: "notify" }, ({ thing: { id } }) => {
+    const said = { what: "代码出错了", of: nameOf(id), lines: ["日志里有详情"] };
+    runs.trouble(id, said, `error:${id}`);
   });
 
   bus.on("package_version", "owner", { event: CREATED }, ({ thing }) => {
@@ -119,15 +119,16 @@ export function listen(engine: Engine): void {
       open: { label: "去审核", path: `/versions/${thing.id}` },
     });
   });
+  const saySwitch = (thing: Change<"package_version">["thing"], what: string, lines: string[]) => {
+    const of = versions.manifest(thing.id).name;
+    const open = { label: "看策略", path: `/strategies/${thing.data.package}` };
+    notices.say("strategy", { tone: "note", of, quote: null, what, lines, open });
+  };
   bus.on("package_version", "owner", SWITCHED, ({ thing }) => {
-    const p = store.package(thing.id)!;
-    const { page_only: pageOnly, package: strategy } = thing.data;
-    notices.say("strategy", {
-      ...{ tone: "note", of: versions.manifest(thing.id).name, quote: null },
-      what: pageOnly ? `已换上第 ${p.n} 版的展示` : `已切换到第 ${p.n} 版`,
-      lines: pageOnly ? ["它没有重启"] : [],
-      open: { label: "看策略", path: `/strategies/${strategy}` },
-    });
+    saySwitch(thing, `已切换到第 ${store.package(thing.id)!.n} 版`, []);
+  });
+  bus.on("package_version", "owner", { effect: "switch_page" }, ({ thing }) => {
+    saySwitch(thing, `已换上第 ${store.package(thing.id)!.n} 版的展示`, ["它没有重启"]);
   });
 
   bus.on("exchange_key", "owner", { effect: "notify" }, ({ thing }) => {
