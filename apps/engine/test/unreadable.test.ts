@@ -105,3 +105,35 @@ play("nobody follows an order it had on the way: the owner is told to look himse
   await s.told("试单 开仓单一直没有结果");
   await s.told("请去交易所看一下。引擎不会重发");
 });
+
+play(
+  "a key and an order stored under names the engine no longer has are not left as if they worked",
+  async (s) => {
+    await s.trading();
+    await s.buy();
+    await s.crash();
+    const db = new Database(join(s.config.data, "engine.db"));
+    const rows = db
+      .query("SELECT machine, id, data FROM things WHERE machine IN ('exchange_key', 'order')")
+      .all() as { machine: string; id: string; data: string }[];
+    for (const { machine, id, data } of rows) {
+      const of = JSON.parse(data) as Json;
+      const named = machine === "order" ? of.shown : of;
+      named.service = named.capability;
+      delete named.capability;
+      db.query("UPDATE things SET data = ? WHERE machine = ? AND id = ?").run(
+        JSON.stringify(of),
+        machine,
+        id,
+      );
+    }
+    db.close();
+    await s.up();
+    expect((await s.order("void")).note).toBe("引擎读不懂这张单存下的样子");
+    const keys = s.front.ids("key");
+    await s.until(() => keys.every((id) => s.front.record("key", id).state === "dead"));
+    await s.told("引擎读不懂它存下的样子，请移除后重新添加");
+    // The rest goes on, and the stop still works.
+    expect(await s.ask("stop", "engine")).toMatchObject(DONE);
+  },
+);

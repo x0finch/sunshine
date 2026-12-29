@@ -464,6 +464,14 @@ export class Orders {
     return gone.length;
   }
 
+  /** One not signed yet that is of a capability the engine does not have, as of a time with other
+   * names, could never be sent: it is taken back, not left to be signed in vain. */
+  restarted(known: (capability: string) => boolean): void {
+    for (const o of this.#store.all("order", ...UNSIGNED))
+      if (!known(o.data.shown.capability))
+        this.#move(o, "WITHDRAWN", {}, { note: "引擎读不懂这张单存下的样子" });
+  }
+
   stopped(): void {
     for (const o of this.#store.all("order", "recorded")) this.#move(o, "STOPPED");
   }

@@ -153,14 +153,21 @@ are submitted and approved like any other.
 
 ## Design rules
 
-- Low coupling, high cohesion, high reuse, by the owner's decision; every design is held against it
-  before it is written and again when it is done.
+- Low coupling, high cohesion, high reuse and robustness, by the owner's decision; every design is held
+  against all four before it is written and again when it is done.
   - Each part knows only what the one next to it offers, never who is behind it: the engine knows
     capabilities, strategies and orders, and names no exchange and no strategy; an order knows neither.
   - What belongs together stands in one place, and nobody does another's work for it: a strategy follows
     its own orders, a capability says how an order goes at its exchange, the order holds it to being sent once.
   - What is the same for all is written once and used by all. A second exchange, capability or strategy
     is an entry added, never a branch in what is there.
+  - What goes wrong is expected and has its place. Whatever comes from outside (a strategy, an exchange,
+    an agent, what an older engine stored) is read against a schema where it comes in, and what does
+    not fit is refused there, in words its reader understands. A part that fails takes only itself
+    down: the others go on, and stopping always works. Nothing is left looking as if it worked: what
+    the engine can no longer use, a key or an order stored under names it no longer has as much as a
+    strategy, it takes off when it starts and tells the owner. What two lists must agree on the
+    compiler holds, or the engine refuses to start; it is never found out at the first order.
 - The platform holds no strategy logic. Anything of its own that can be tested without
   starting the engine must be.
 - Test behaviour, not units for their own sake. A test drives the code from the outside

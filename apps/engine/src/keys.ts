@@ -46,6 +46,7 @@ interface At {
   net: Net;
 }
 
+const UNREADABLE = "引擎读不懂它存下的样子，请移除后重新添加";
 export const NO_KEY = "这个策略的密钥不能用了，先给它换一把";
 const DAY = 86_400_000;
 /** How many days before the exchange stops an unused key the owner is told. */
@@ -216,10 +217,14 @@ export class Keys {
     return this.#of(capability, account)[0]?.data.account_name ?? "";
   }
 
-  /** What was being checked was signed for a moment that has passed. */
+  /** What was being checked was signed for a moment that has passed. One stored in a form this engine
+   * does not read, as of a time with other names, is not left looking usable: the owner is told. */
   restarted(): void {
     for (const k of this.#store.all("exchange_key", "checking"))
       this.#store.move(k, "REFUSED", {}, { reason: "引擎重启了，请重新添加", sealed: null });
+    for (const k of this.#store.all("exchange_key", "usable"))
+      if (secretOf(k.data.capability, k.data.secret) === null)
+        this.#store.move(k, "UNREADABLE", {}, { reason: UNREADABLE });
   }
 
   // Using.

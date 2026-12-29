@@ -1,6 +1,7 @@
 // The engine put together: one process, one thread, connecting out and opening no port.
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { capabilityOf } from "@sunshine/capabilities/tools";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import { Box, type StartBox } from "./box.ts";
 import type { Config } from "./config.ts";
@@ -156,6 +157,7 @@ export class Engine {
       this.store.create("emergency_stop", "engine", {});
     this.report();
     this.keys.restarted();
+    this.orders.restarted((capability) => capabilityOf(capability) !== null);
     this.versions.restarted();
     this.runs.restarted();
     await this.desk.restarted(() => this.turned());

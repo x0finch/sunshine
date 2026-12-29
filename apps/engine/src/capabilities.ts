@@ -53,7 +53,10 @@ export class Capabilities {
     // Which one it is shows only now, so its types are let go of here and nowhere else: what it takes
     // was just held to its own schema.
     const answer = await tool.call(read.data as never, on as never);
-    return tool.outputSchema.parse(answer);
+    const gave = tool.outputSchema.safeParse(answer);
+    // A fault of the capability, not of the strategy that called it.
+    if (!gave.success) throw new Error(`${path.join(".")} gave what its own schema does not take`);
+    return gave.data;
   }
 
   /** What a tool may do with the secrets it names, which is all it gets of them: those the engine signs
@@ -72,7 +75,8 @@ export class Capabilities {
     const on = (id: string, onOrder: OnOrder<Secrets>): void => {
       if (!manual.length) throw new Refused("this tool follows no order");
       orders.on(id, (message, step, had) => {
-        const format = signerOf(capability)!;
+        const format = signerOf(capability);
+        if (format === null) throw new Refused(`${capability} has no signer`);
         const send = (signed: unknown): Promise<unknown> => {
           if (message.type !== "signed") throw new Error("only what was just signed is sent");
           const key = format.readSigner(step.request, signed, message.at);
