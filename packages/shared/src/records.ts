@@ -1,6 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
 import type { OrderRequest } from "@sunshine/capabilities/sign";
-import type { Manifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
 /** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
@@ -79,10 +78,6 @@ export interface VersionRecord {
   /** How much its funds changed while this version ran, in its coin; null before it said any. */
   result: number | null;
 }
-export interface VersionFiles {
-  files: Record<string, string>;
-  manifest: Manifest;
-}
 export interface KeyRecord {
   id: string;
   state: string;
@@ -94,7 +89,6 @@ export interface KeyRecord {
   /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
   account_name: string;
-  main: boolean;
   /** The key's name at the exchange. */
   label: string;
   reason: string;

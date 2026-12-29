@@ -93,7 +93,7 @@ export type OnOrder<S extends Secrets> = (
 ) => Promise<void>;
 
 /** As MCP names them. */
-export interface Annotations {
+interface Annotations {
   /** It changes nothing. */
   readOnlyHint: boolean;
   /** A stranger reads what it is called with. The manifest then says what that is. */
@@ -124,7 +124,6 @@ export interface KeyInfo {
    * `more` is whatever else there is beside reading, known or not. */
   can: { trade: boolean; withdraw: boolean; more: boolean };
   account: string;
-  main: boolean;
   label: string;
   /** Days without use after which it is stopped there; null when it never is. */
   idleDays: number | null;

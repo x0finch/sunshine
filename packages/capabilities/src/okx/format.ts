@@ -6,8 +6,66 @@
 // rounded: what does not fit is refused.
 import { Decimal, plain } from "../common/number.ts";
 import { Refused } from "../common/errors.ts";
-import type { Intent, OrderRequest, PreTradeData, Signer, Trader } from "../common/signer.ts";
+import type { OrderRequest, Query, Signer } from "../common/signer.ts";
 import { KEY_WRONG, okx as signer, ORDER_PATH, ORDER_URL, readInstrument } from "./sign.ts";
+
+/** What a strategy wants. What an order holds is the exchange's own to say. */
+interface Intent {
+  kind: "open" | "close";
+  /** As the strategy wrote it. */
+  order: Record<string, unknown>;
+}
+/** The answers to the queries before an order, by the same names. */
+type PreTradeData = Record<string, unknown>;
+type SubmitResult =
+  | { kind: "accepted" }
+  | { kind: "refused"; reason: string }
+  | { kind: "expired"; reason: string }
+  | { kind: "unknown"; reason: string };
+type OrderStatus =
+  | { kind: "filled"; price: string; size: string }
+  | { kind: "canceled" }
+  | { kind: "live" }
+  | { kind: "notFound" }
+  | { kind: "unknown" };
+type KeyInfo =
+  | {
+      kind: "known";
+      account: string;
+      can: string[];
+      bound: boolean;
+      label: string;
+    }
+  | { kind: "refused"; reason: string }
+  | { kind: "unknown"; reason: string };
+
+/** What this file has beside the signer. build… writes what is to be sent, parse… reads what
+ * came back. */
+interface Trader {
+  /** Days without use after which it stops a trade key that is bound to no IP. */
+  idleDays: number;
+
+  buildPreTradeQueries(intent: Intent): Record<string, Query>;
+  /** Throws Refused when the exchange would not take it exactly as it is meant; nothing is rounded. */
+  buildOrderRequest(intent: Intent, orderId: string, data: PreTradeData): OrderRequest;
+  /** What the order comes to by the size of a contract, which the request does not say. */
+  estimateOrder(request: OrderRequest, data: PreTradeData): [label: string, words: string][];
+
+  parseSubmitResult(answer: unknown): SubmitResult;
+  buildOrderStatusQuery(request: OrderRequest): Query;
+  parseOrderStatus(answer: unknown): OrderStatus;
+
+  /** The signed size it adds to what is held. */
+  calculatePositionChange(request: OrderRequest): Decimal;
+  buildPositionQuery(request: OrderRequest): Query;
+  /** What is held of what this order trades; null when the answer does not say. */
+  parsePosition(request: OrderRequest, answer: unknown): Decimal | null;
+
+  parseKeyInfo(answer: unknown): KeyInfo;
+  /** What an answer holds. Throws Refused when it says that something went wrong, so that nobody takes
+   * a failure for an empty account. */
+  parseRead(answer: unknown): unknown[];
+}
 
 type Row = Record<string, any>;
 interface Answer {
@@ -286,7 +344,6 @@ const trader: Trader = {
     return {
       kind: "known",
       account: String(row.uid),
-      main: row.uid === row.mainUid,
       // A permission not known here counts, so a key that may do more is seen as such.
       can: [...new Set(["read", ...given.map((p) => words[p] ?? p)])].sort(),
       bound: Boolean(String(row.ip ?? "").trim()),

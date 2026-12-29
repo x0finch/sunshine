@@ -232,7 +232,8 @@ function settle(state: Now): void {
 /** Without a price for what it holds, what it has is not known: the last figure stands. */
 async function value(state: Now, ctx: Context): Promise<void> {
   const { held } = state;
-  const price = held && !over(held, ctx) ? await quote(ctx, held.instrument, "bidPx") : null;
+  let price: Decimal | null = null;
+  if (held && !over(held, ctx)) price = await quote(ctx, held.instrument, "bidPx");
   if (held && price === null) return;
   state.worth = held && price ? plain(price.mul(held.size).mul(held.unit)) : null;
   state.funds = new Decimal(state.capital)

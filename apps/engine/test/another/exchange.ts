@@ -31,9 +31,6 @@ const format = {
     spot: { title: "另一家 现货交易密钥", signing: "manual", fields: FIELDS },
     swap: { title: "另一家 合约交易密钥", signing: "manual", fields: FIELDS },
   },
-  hosts: HOSTS,
-  publicPaths: [],
-  privatePaths: ["/me", "/order"],
   signatureSeconds: 30,
   buildKeyInfoQuery: () => ({ path: "/me", query: {} }),
   summarizeOrder: ({ body }) => {
@@ -127,7 +124,6 @@ const another = capability({
     return {
       can: { trade, withdraw, more: trade },
       account,
-      main: true,
       label: "",
       idleDays: null,
     };

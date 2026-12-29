@@ -118,8 +118,8 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 async function hmac(secret: string, message: string): Promise<string> {
   const how = { name: "HMAC", hash: "SHA-256" };
   const key = await crypto.subtle.importKey("raw", bytes(secret), how, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(message)));
-  return btoa(String.fromCharCode(...mac));
+  const mac = await crypto.subtle.sign("HMAC", key, bytes(message));
+  return btoa(String.fromCharCode(...new Uint8Array(mac)));
 }
 
 const signed = async (
@@ -128,14 +128,17 @@ const signed = async (
   method: string,
   url: string,
   body: string,
-): Promise<Record<string, string>> => ({
-  "OK-ACCESS-KEY": key.key!,
-  "OK-ACCESS-SIGN": await hmac(key.secret!, at + method + url.slice(HOST.length) + body),
-  "OK-ACCESS-TIMESTAMP": at,
-  "OK-ACCESS-PASSPHRASE": key.passphrase!,
-});
+): Promise<Record<string, string>> => {
+  const signature = await hmac(key.secret!, at + method + url.slice(HOST.length) + body);
+  return {
+    "OK-ACCESS-KEY": key.key!,
+    "OK-ACCESS-SIGN": signature,
+    "OK-ACCESS-TIMESTAMP": at,
+    "OK-ACCESS-PASSPHRASE": key.passphrase!,
+  };
+};
 
-const HOSTS = { "/api/v5/": HOST };
+export const HOSTS = { "/api/v5/": HOST };
 /** OKX does not process an order after this moment, whatever became of the answer. */
 const deadline = (at: string): string => String(Date.parse(at) + SECONDS * 1000);
 const HEADERS = ["OK-ACCESS-KEY", "OK-ACCESS-SIGN", "OK-ACCESS-TIMESTAMP", "OK-ACCESS-PASSPHRASE"];
@@ -152,25 +155,6 @@ export const okx = {
     read: { title: "OKX 只读密钥", signing: "auto", fields: FIELDS },
     trade: { title: "OKX 交易密钥", signing: "manual", fields: FIELDS },
   },
-  hosts: HOSTS,
-  publicPaths: ["/api/v5/public", "/api/v5/market"],
-  // What the account holds and did. Left out are deposit addresses, sub-accounts, borrowing and what
-  // only prepares a change.
-  privatePaths: [
-    ...["balance", "positions", "positions-history", "account-position-risk", "risk-state"].map(
-      (name) => `/api/v5/account/${name}`,
-    ),
-    ...["config", "instruments", "leverage-info", "greeks", "trade-fee"].map(
-      (name) => `/api/v5/account/${name}`,
-    ),
-    ...["max-size", "max-avail-size", "bills", "bills-archive"].map(
-      (name) => `/api/v5/account/${name}`,
-    ),
-    ORDER_PATH,
-    ...["orders-pending", "orders-history", "orders-history-archive", "fills", "fills-history"].map(
-      (name) => `/api/v5/trade/${name}`,
-    ),
-  ],
   signatureSeconds: SECONDS,
 
   buildKeyInfoQuery: () => ({ path: "/api/v5/account/config", query: {} }),
@@ -181,7 +165,8 @@ export const okx = {
   },
   async signQuery(query, key, at): Promise<SignedQuery> {
     const url = urlOf(HOSTS, query);
-    return { method: "GET", url, headers: await signed(key, at, "GET", url, "") };
+    const headers = await signed(key, at, "GET", url, "");
+    return { method: "GET", url, headers };
   },
   readSigner(what, given, at) {
     const order = "body" in what;

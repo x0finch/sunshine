@@ -18,9 +18,23 @@ import {
 } from "../common/capability.ts";
 import { urlOf } from "../common/urls.ts";
 import { format } from "./format.ts";
-import { okx as signer } from "./sign.ts";
+import { HOSTS, okx as signer, ORDER_PATH } from "./sign.ts";
 
-const { secrets, publicPaths, privatePaths } = signer;
+const { secrets } = signer;
+/** What a strategy may read: whatever begins so of what anyone may, and one by one what is about the
+ * owner's account. */
+const publicPaths = ["/api/v5/public", "/api/v5/market"];
+const account = (...names: string[]): string[] => names.map((name) => `/api/v5/account/${name}`);
+const trade = (...names: string[]): string[] => names.map((name) => `/api/v5/trade/${name}`);
+// What the account holds and did. Left out are deposit addresses, sub-accounts, borrowing and what
+// only prepares a change.
+const privatePaths = [
+  ...account("balance", "positions", "positions-history", "account-position-risk", "risk-state"),
+  ...account("config", "instruments", "leverage-info", "greeks", "trade-fee"),
+  ...account("max-size", "max-avail-size", "bills", "bills-archive"),
+  ORDER_PATH,
+  ...trade("orders-pending", "orders-history", "orders-history-archive", "fills", "fills-history"),
+];
 type Secrets = typeof secrets;
 type On = EngineForOrder<Secrets>;
 const log = logger("engine.okx");
@@ -29,7 +43,7 @@ const Rows = z.array(z.unknown());
 
 export const okx = capability({
   title: format.name,
-  origins: Object.values(format.hosts),
+  origins: Object.values(HOSTS),
   secrets,
   async readKeyInfo(proof, on) {
     const answer = await toOkx(proof, on);
@@ -37,11 +51,11 @@ export const okx = capability({
     if (info.kind === "unknown")
       throw new NoAnswer(`OKX said ${info.reason.slice(0, 80)} of a key`);
     if (info.kind === "refused") throw new KeyRefused(info.reason);
-    const { account, main, label, bound } = info;
+    const { account, label, bound } = info;
     const may = (what: string): boolean => info.can.includes(what);
     const [trade, withdraw] = [may("trade"), may("withdraw")];
     const can = { trade, withdraw, more: info.can.some((what) => what !== "read") };
-    return { can, account, main, label, idleDays: bound ? null : format.idleDays };
+    return { can, account, label, idleDays: bound ? null : format.idleDays };
   },
   tools: {
     readMarket: {
@@ -202,7 +216,7 @@ async function ask(query: Query, on: On): Promise<unknown> {
     return toOkx(signed, on);
   }
   if (!isPublic(query.path)) throw new Refused(`reading ${query.path} is not allowed`);
-  const url = urlOf(format.hosts, query);
+  const url = urlOf(HOSTS, query);
   return on.fetch(url);
 }
 

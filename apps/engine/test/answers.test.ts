@@ -322,7 +322,6 @@ test("whose key it is and what it may do", async () => {
   expect(okx.parseKeyInfo(await answer("config"))).toEqual({
     kind: "known",
     account: "44705892343619584",
-    main: true,
     can: ["read", "trade", "withdraw"],
     bound: false,
     label: "v5 test",

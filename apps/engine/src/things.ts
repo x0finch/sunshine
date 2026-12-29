@@ -78,7 +78,6 @@ export interface KeyData {
   secret: string;
   account: string;
   account_name: string;
-  main: boolean;
   label: string;
   reason: string;
   sealed: Sealed | null;

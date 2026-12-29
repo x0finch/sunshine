@@ -11,7 +11,7 @@ export const field = z
   .regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "小写字母开头，字母、数字和下划线");
 export const few = <T>(most: number, r: z.ZodType<T>) =>
   r.refine((v) => Object.keys(v as object).length <= most, `最多 ${most} 个`);
-export const scalar = z.union([z.number(), z.string().max(80)]);
+const scalar = z.union([z.number(), z.string().max(80)]);
 
 export const Param = z.strictObject({
   label: text,

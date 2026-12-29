@@ -123,7 +123,9 @@ export class Door {
       fetch: async (url, asked = {}) => {
         const { method = "GET", headers = {}, body } = asked;
         const { origin } = new URL(url);
-        const way = origins === "public" ? await this.#outside(url) : own(capability, origins, url);
+        let way: Way;
+        if (origins === "public") way = await this.#outside(url);
+        else way = own(capability, origins, url);
         // Each that sends something has a connection of its own: on a used one that the other side
         // just closed, a client may send again by itself.
         const sends = method === "POST";

@@ -31,7 +31,7 @@ const Field = z
     } else if ([f.default, f.options, f.min, f.max, f.step].some((v) => v !== undefined))
       no('default、options、min、max 和 step 只给 edit: "owner" 的字段');
   });
-export type Field = z.infer<typeof Field>;
+type Field = z.infer<typeof Field>;
 
 const Act = z
   .strictObject({
@@ -139,7 +139,7 @@ export function fundsOf(m: Manifest): { metric: string; coin: string } | null {
   return found ? { metric: found[0], coin: found[1].unit } : null;
 }
 
-export const MOST_ON_OVERVIEW = 3;
+const MOST_ON_OVERVIEW = 3;
 function manifestProblems(m: Manifest): string[] {
   const out: string[] = [];
   const taken = [...Object.keys(PLATFORM_COMMANDS), "start", "order_ended", "set"];
@@ -157,7 +157,7 @@ export const CODE = "strategy.ts";
 export const PAGE = "page.html";
 export const MAX_PACKAGE_BYTES = 128 * 1024;
 const FILES = [CODE, "manifest.json", PAGE];
-export const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
+const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
 
 /** The files of a package read and checked; every problem at once, so an agent fixes them in one go. */
 export function readPackage(

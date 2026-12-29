@@ -77,9 +77,9 @@ export class Keys {
   }
 
   report(k: Key): void {
-    const { name, capability, secret, account, account_name, main, label, reason } = k.data;
+    const { name, capability, secret, account, account_name, label, reason } = k.data;
     const signing = this.signing(k);
-    const shown = { name, capability, secret, signing, account, account_name, main, label, reason };
+    const shown = { name, capability, secret, signing, account, account_name, label, reason };
     const use = this.#store.get("key_use", k.id)?.state ?? null;
     this.#store.report("key", { id: k.id, state: k.state, ...shown, use });
   }
@@ -93,7 +93,7 @@ export class Keys {
     if (k !== null && k.state !== "checking") return k.state === "usable" ? "" : k.data.reason;
     k ??= store.create("exchange_key", r.target, {
       ...{ name: r.name, capability: r.capability, secret: r.secret },
-      ...{ account: "", account_name: "", main: false, label: "", reason: "", sealed: null },
+      ...{ account: "", account_name: "", label: "", reason: "", sealed: null },
     });
     let why = k.data.name ? this.#taken(k.data.name, k.id) : "";
     let found: Partial<KeyData> = {};
@@ -176,7 +176,7 @@ export class Keys {
       : [opened, r.signed_at];
     const id = this.#signedBy(at, proof, signedAt);
     if (id === null) throw new Refused("签名的格式不对，请重新添加");
-    const { account, main, label: called, idleDays } = await this.#ask(at, k, proof);
+    const { account, label: called, idleDays } = await this.#ask(at, k, proof);
     const mark = fingerprint(id);
     for (const other of this.#store.all("exchange_key", "usable", "dead"))
       if (other.data.mark === mark && other.data.secret === secret)
@@ -186,7 +186,7 @@ export class Keys {
       name: k.data.name || this.#name(label, k),
       account,
       account_name: this.#accountName(capability, account),
-      ...{ main, label, mark },
+      ...{ label, mark },
       sealed: own ? sealed : null,
       // What the engine keeps it uses itself, so it never lies unused.
       idle_days: own ? null : idleDays,
