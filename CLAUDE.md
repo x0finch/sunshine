@@ -7,14 +7,22 @@ trade on his phone and the engine sends it.
 
 Hold every change against these four, before it is written and again when it is done.
 
-- **Low coupling.** A part knows what its neighbour offers, never who is behind it. Dependencies point
-  one way. The platform names no exchange and no strategy.
-- **High cohesion.** One subject, one place, all of it. Nobody does another's work for it.
-- **High reuse.** What is the same for all is written once. A new exchange, capability or strategy is
-  an entry added, never a branch. Before building, look for what already exists.
-- **Robustness.** What comes from outside is checked where it comes in. Every state is explicit, and
-  stored before its effect. A restart, a timeout and a lost answer are expected. A part that fails
-  takes only itself down, and stopping always works. Nothing is left looking as if it worked.
+- **Low coupling.** Coupling is how much one module depends on another. A module depends on another's
+  interface, never on its internals. Keep dependencies few and one-way, with no cycles and no shared
+  mutable state. Check: one module can be changed, tested or replaced without touching the others.
+- **High cohesion.** Cohesion is how closely the things inside one module belong together. A module has
+  one responsibility and one reason to change, and what changes together lives together. Check: what
+  it does is said in one sentence without "and".
+- **High reuse.** Every piece of knowledge has one authoritative place. A shared component knows
+  nothing of its callers. Behaviour is extended by adding, not by editing what works. Before building,
+  use what the platform or a mature library already has.
+- **Robustness.** A robust system still works correctly on invalid input and under stress. Validate
+  input at every boundary. Fail loudly and early, never silently. Contain a failure in the part where
+  it happened. After a crash or a timeout, come back to a known state without doing anything twice.
+
+Sources: coupling and cohesion, Stevens, Myers and Constantine, "Structured Design" (1974); interfaces,
+Parnas (1972); one place, Hunt and Thomas, "The Pragmatic Programmer"; adding not editing, Meyer's
+open-closed principle; robustness, the IEEE 610.12 glossary.
 
 ## Hard rules
 
@@ -32,4 +40,5 @@ Hold every change against these four, before it is written and again when it is 
 - Chinese to the maintainer, one thing per sentence. The repository is English.
 - Names are camelCase. One step to a line.
 - `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
+- This file never exceeds 50 lines. To add a line, remove one.
 - Branch from `v3`. Never push to `main`. Each commit passes tests, lint and types.
