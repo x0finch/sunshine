@@ -102,29 +102,29 @@ it("a setting changes with one signature on what it was and what it will be, or 
   const close = d.owner.own().getByRole("button", { name: "全部平仓" });
   await close.evaluate((e) => e.setAttribute("data-same", ""));
 
-  // What is set stands in the page's menu, not on the page.
+  // What is set stands in the page's menu, not on the page. Chosen, it is signed there and then:
+  // with the wrong finger nothing changes, and why is said in its place.
   await d.owner.menu("参数");
-  await d.owner.pick("一次最多花", "0.002 BTC");
-  await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
-  await d.shot(d.owner, "phone-settings");
   await d.owner.finger(false);
-  await d.owner.press("签名确认");
+  await d.owner.pick("一次最多花", "0.002 BTC");
   await d.owner.sees("什么都没改");
-  await d.owner.press("取消");
-  await d.owner.finger(true);
-  await sheet.waitFor({ state: "hidden" });
-  await d.owner.menu("参数");
+  await d.shot(d.owner, "phone-settings");
   expect(await shown.textContent()).toBe("0.001 BTC");
   expect(await params()).toEqual(before);
+  await d.owner.finger(true);
 
+  // While the passkey is asked for, what it is and what it will be stand there.
+  await d.owner.page.evaluate(() => {
+    const real = navigator.credentials.get.bind(navigator.credentials);
+    navigator.credentials.get = (given) =>
+      new Promise((done) => setTimeout(() => done(real(given)), 1500));
+  });
   await d.owner.pick("一次最多花", "0.002 BTC");
-  await d.owner.press("签名确认");
+  await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
   await d.owner.sees("参数已修改");
-  await sheet.waitFor({ state: "hidden" });
-  await d.owner.menu("参数");
+  // The sheet stays, with what it is now.
   await expect.poll(() => shown.textContent()).toBe("0.002 BTC");
-  await d.owner.page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  await d.owner.away();
   expect(await params()).toEqual({ ...before, budget: 0.002 });
   // New figures go into the page that is there; it is not built again under a finger.
   expect(await close.getAttribute("data-same")).toBe("");
@@ -138,9 +138,10 @@ it("with the wrong finger nothing changes", async () => {
   await d.owner.menu("恢复开仓");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
   await d.owner.sees("什么都没改");
-  await d.owner.press("取消");
-  // The question is gone before the next is asked.
-  await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
+  // Back from the question, the list is there again in the same sheet.
+  await d.owner.press("返回");
+  await d.owner.page.getByRole("dialog").getByRole("button", { name: "恢复开仓" }).waitFor();
+  await d.owner.away();
   await d.owner.sees("暂停中");
   await d.owner.finger(true);
   await d.owner.chosen("恢复开仓", "确定");
@@ -170,4 +171,69 @@ it("a page whose engine is gone says how old its figures are", async () => {
   expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
   await d.owner.page.clock.fastForward("01:05");
   await d.owner.sees("1 分钟前更新");
+});
+
+it("what is done with a strategy is one sheet: a page under its list comes in beside it, and the sheet is led to its height", async () => {
+  const { page } = d.owner;
+  const sheet = page.getByRole("dialog");
+  // Come to from the overview, so that there is a page to go back to.
+  await d.owner.go("/");
+  await d.owner.link(/BTC 看涨期权/);
+  await page.waitForURL("**/strategies/call-buyer");
+  await d.owner.sees("持仓中");
+  await d.owner.press("更多");
+  const list = sheet.getByRole("button", { name: "历史版本" });
+  await list.waitFor();
+  await page.waitForTimeout(800);
+  // Its own buttons and what is set first, what the platform has for every strategy next, and
+  // taking it off last.
+  const lines = await sheet.getByRole("button").allTextContents();
+  expect(lines).toEqual(["平仓", "参数", "暂停开仓", "更换密钥", "历史版本", "日志", "下线"]);
+  await d.shot(d.owner, "phone-strategy-menu");
+
+  /** The height at every frame until the page has come and it stands still, and how far the page was
+   * from its place. */
+  const film = () =>
+    sheet.evaluate(
+      (e) =>
+        new Promise<{ heights: number[]; aside: number[] }>((done) => {
+          const seen = { heights: [(e as HTMLElement).offsetHeight], aside: [] as number[] };
+          (e as HTMLElement).dataset.filmed = "";
+          let still = 0;
+          const look = () => {
+            const now = (e as HTMLElement).offsetHeight;
+            const leaf = e.querySelector(".sheet-leaf");
+            if (leaf)
+              seen.aside.push(Math.abs(new DOMMatrix(getComputedStyle(leaf).transform).m41));
+            still = now === seen.heights.at(-1) ? still + 1 : 0;
+            seen.heights.push(now);
+            const came = seen.aside.some((a) => a > 0) && seen.aside.at(-1) === 0;
+            if (still > 20 && came) done(seen);
+            else requestAnimationFrame(look);
+          };
+          requestAnimationFrame(look);
+        }),
+    );
+  /** The most it moved from one frame to the next. */
+  const jump = (all: number[]) => Math.max(...all.slice(1).map((h, i) => Math.abs(h - all[i]!)));
+  const going = film();
+  await page.locator("[data-filmed]").waitFor();
+  await sheet.getByRole("button", { name: "参数" }).click();
+  const deeper = await going;
+  await sheet.getByRole("heading", { name: "参数" }).waitFor();
+  // Neither jumps: the sheet is led to its new height, never half the way in one frame, and the
+  // page comes from the side.
+  const way = Math.abs(deeper.heights.at(-1)! - deeper.heights[0]!);
+  expect(jump(deeper.heights)).toBeLessThanOrEqual(Math.max(6, way / 2));
+  expect(Math.max(...deeper.aside)).toBeGreaterThan(40);
+  expect(deeper.aside.at(-1)).toBe(0);
+  expect(await list.count()).toBe(0);
+
+  // Going back in the browser goes up one page, and from the list out of the sheet.
+  await page.evaluate(() => history.back());
+  await list.waitFor();
+  expect(page.url()).toContain("tab=menu");
+  await page.evaluate(() => history.back());
+  await sheet.waitFor({ state: "hidden" });
+  expect(page.url()).toContain("/strategies/call-buyer");
 });

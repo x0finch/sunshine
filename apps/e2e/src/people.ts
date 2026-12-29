@@ -109,7 +109,14 @@ export class Person {
   /** Something of a menu: the page's own, unless another is named. */
   async menu(item: string, which: string | RegExp = "更多"): Promise<void> {
     await this.press(which);
-    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
+    // A strategy's is a sheet, whose every line is a button; the others grow out of their button.
+    const line = this.dialog().getByRole("button", { name: item, exact: true });
+    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).or(line).click();
+  }
+  /** Puts away the sheet that is open. */
+  async away(): Promise<void> {
+    await this.page.keyboard.press("Escape");
+    await this.gone();
   }
   /** What a strategy shows of its own, in its frame. */
   own = () => this.page.frameLocator("iframe[title=策略自己的页面]");
@@ -155,8 +162,10 @@ export class Person {
   }
   private async answer(yes: string): Promise<void> {
     await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
-    await this.gone();
     await this.page.locator("[data-slot=toast][data-type=success]").first().waitFor();
+    // Asked in a strategy's sheet, the sheet stays for what is done next: it is put away here.
+    if (await this.dialog().isVisible()) await this.page.keyboard.press("Escape");
+    await this.gone();
   }
   async setUp(s: Stack): Promise<void> {
     await this.go("/");

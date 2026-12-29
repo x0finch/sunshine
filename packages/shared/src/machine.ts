@@ -20,6 +20,7 @@ import phone from "../../../contracts/machines/phone.json" with { type: "json" }
 import push from "../../../contracts/machines/push.json" with { type: "json" };
 import request from "../../../contracts/machines/request.json" with { type: "json" };
 import sheet from "../../../contracts/machines/sheet.json" with { type: "json" };
+import sheetPages from "../../../contracts/machines/sheetPages.json" with { type: "json" };
 import signingPage from "../../../contracts/machines/signingPage.json" with { type: "json" };
 import strategyFalls from "../../../contracts/machines/strategyFalls.json" with { type: "json" };
 import strategyHealth from "../../../contracts/machines/strategyHealth.json" with { type: "json" };
@@ -59,6 +60,7 @@ export const MACHINES = {
   push,
   request,
   sheet,
+  sheetPages,
   signingPage,
   strategyFalls,
   strategyHealth,
@@ -91,6 +93,7 @@ export type MachineName =
   | "push"
   | "request"
   | "sheet"
+  | "sheetPages"
   | "signingPage"
   | "strategyFalls"
   | "strategyHealth"

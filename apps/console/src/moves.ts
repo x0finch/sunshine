@@ -36,7 +36,7 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
   );
   // A page that gives way before it has come in is no fault: the browser drops the move that was
   // under way and says so by turning its promise down, which nobody waits for.
-  addEventListener("unhandledrejection", (e) => {
+  addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => {
     const { name, message } = Object(e.reason) as { name?: string; message?: string };
     if (name === "AbortError" && message?.includes("Transition was skipped")) e.preventDefault();
   });

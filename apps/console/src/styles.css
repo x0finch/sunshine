@@ -127,6 +127,61 @@ html {
 .sheet-dim[data-ending-style] {
   opacity: 0;
 }
+/* The pages of a sheet, as a list on a phone gives way to what was chosen from it: the page under
+   comes in from the right over the whole width, and the one above gives way a little and fades. */
+.sheet-leaf {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.sheet-leaf-out {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+.sheet-leaf[data-move="deeper"] {
+  animation: 0.4s var(--sheet-spring) both leaf-from-right;
+}
+.sheet-leaf-out[data-move="deeper"] {
+  animation: 0.4s var(--sheet-spring) both leaf-to-left;
+}
+.sheet-leaf[data-move="shallower"] {
+  animation: 0.4s var(--sheet-spring) both leaf-from-left;
+}
+.sheet-leaf-out[data-move="shallower"] {
+  animation: 0.4s var(--sheet-spring) both leaf-to-right;
+}
+@keyframes leaf-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes leaf-to-left {
+  to {
+    transform: translateX(-30%);
+    opacity: 0;
+  }
+}
+@keyframes leaf-from-left {
+  from {
+    transform: translateX(-30%);
+    opacity: 0;
+  }
+}
+@keyframes leaf-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet-leaf,
+  .sheet-leaf-out {
+    animation: none !important;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .sheet,
   .sheet-dim {

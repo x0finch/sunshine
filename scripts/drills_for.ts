@@ -29,7 +29,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, [...KEYS, "versions", ...APP]],
   [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, [...ORDERS, ...APP]],
   [
-    /^apps\/console\/src\/(routes\/strategies|parts\/(own-page|sandbox|value|areas))/,
+    /^apps\/console\/src\/(routes\/strategies|parts\/(own-page|sandbox|value|areas|strategy-menu))/,
     [...STRATEGIES, ...APP],
   ],
   [
