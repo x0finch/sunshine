@@ -38,8 +38,10 @@ function useKeyboard(open: boolean) {
 }
 
 /** Lets a sheet grow and shrink to what it holds, whatever changed in it. CSS does not animate a height
- * that follows its content, so the new one is measured before it is painted and led up to. */
-function flows(inner: HTMLElement | null) {
+ * that follows its content, so the new one is measured before it is painted and led up to. It is the
+ * parent of `inner` that grows; what changes is looked for in `inner`, or in all of the parent where
+ * `inner` is only a mark in it. */
+export function flows(inner: HTMLElement | null, mark = false) {
   if (!inner) return;
   const sheet = inner.parentElement!;
   let was = 0;
@@ -67,7 +69,7 @@ function flows(inner: HTMLElement | null) {
       if (going === it) going = undefined;
     };
   });
-  changed.observe(inner, { childList: true, characterData: true, subtree: true });
+  changed.observe(mark ? sheet : inner, { childList: true, characterData: true, subtree: true });
   // What is no change of the content, such as the keyboard, is followed at once.
   const sized = new ResizeObserver(() => {
     if (!going) was = sheet.offsetHeight;

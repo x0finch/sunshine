@@ -26,7 +26,7 @@ import {
 import { inRange, type Param } from "@sunshine/strategy/package";
 import { Button } from "./controls";
 import { Filled, type Value } from "./value";
-import { useSheet, Why } from "./sheet";
+import { useSheet, Why, flows } from "./sheet";
 
 export interface Ask {
   title: string;
@@ -74,6 +74,9 @@ const REST_MS = 3000;
 const LOST = ["引擎没有回复", "先别再点，等它恢复后看一下结果"] as const;
 const toEngine = (kind: Wish["kind"]) => !ANSWERED_HERE.has(kind);
 const Context = createContext<(ask: Ask) => void>(() => {});
+/** One and the same at every drawing: a new one would begin to watch only after what changed. */
+const paneFlows = (mark: HTMLElement | null) => flows(mark, true);
+
 /** Every action the owner takes goes through this one dialog and its state machine. */
 export const useAsk = () => useContext(Context);
 
@@ -178,6 +181,8 @@ export function Confirms({ children }: { children: ReactNode }) {
         onOpenChangeComplete={(o) => !o && sheet.down()}
       >
         <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!">
+          {/* Why it failed comes and goes under the question: the pane is led to its new height. */}
+          <i hidden ref={paneFlows} />
           <GlassDialogTitle>{it?.title ?? ""}</GlassDialogTitle>
           {it?.change && (
             <GlassDialogDescription className="tabular-nums">
