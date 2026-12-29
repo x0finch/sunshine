@@ -3,7 +3,7 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
 import type { Asking, Net, Origins } from "@sunshine/capabilities/tools";
-import { nameOf, NoAnswer, Refused } from "./util.ts";
+import { nameOf, NoAnswer, Refused } from "../util.ts";
 
 export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
 

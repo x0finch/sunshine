@@ -16,9 +16,9 @@ import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/reques
 import { seal } from "@sunshine/shared/seal";
 import { Engine } from "../src/app.ts";
 import { Config, PACE } from "../src/config.ts";
-import type { Package } from "../src/store.ts";
+import type { Package } from "../src/store/store.ts";
 import { iso } from "../src/util.ts";
-import type { Http, Resolve } from "../src/door.ts";
+import type { Http, Resolve } from "../src/capabilities/door.ts";
 import { scene as counted } from "./made.ts";
 import { expiries, Okx, READ, TRADE } from "./okx.ts";
 

@@ -15,13 +15,13 @@ import {
   writtenIn,
 } from "@sunshine/strategy/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
-import type { StartBox } from "./box.ts";
-import type { Config } from "./config.ts";
-import type { Keys } from "./keys.ts";
-import { OPEN } from "./orders.ts";
-import type { Package, Store } from "./store.ts";
-import type { RunData, Thing } from "./things.ts";
-import { Failed, Gone, iso, logger, messageOf } from "./util.ts";
+import type { StartBox } from "../box/box.ts";
+import type { Config } from "../config.ts";
+import type { Keys } from "../keys/keys.ts";
+import { OPEN } from "../orders/orders.ts";
+import type { Package, Store } from "../store/store.ts";
+import type { RunData, Thing } from "../store/things.ts";
+import { Failed, Gone, iso, logger, messageOf } from "../util.ts";
 
 const log = logger("engine.versions");
 type Version = Thing<"packageVersion">;

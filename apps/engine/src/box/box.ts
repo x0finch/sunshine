@@ -14,12 +14,12 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CODE } from "@sunshine/strategy/package";
-import type { Config } from "./config.ts";
-import { Failed, Gone, messageOf, Refused, sleep, Stopped } from "./util.ts";
+import type { Config } from "../config.ts";
+import { Failed, Gone, messageOf, Refused, sleep, Stopped } from "../util.ts";
 
 const HERE = import.meta.dirname;
 /** Everything of the engine: its code, its libraries and the rest of the repository. */
-const ENGINE = resolve(HERE, "../../..");
+const ENGINE = resolve(HERE, "../../../..");
 const SANDBOX = "/sandbox";
 const FIRST_UID = 20001;
 // Places that may hold another process's files. A Fly machine also mounts its root filesystem's

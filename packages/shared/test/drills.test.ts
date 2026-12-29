@@ -14,7 +14,7 @@ it("a change runs the drills of what it touches, and all of them when that is no
     "versions",
   ]);
   expect(drillsFor(["apps/e2e/test/orders.test.ts", "README.md"])).toEqual(["orders"]);
-  expect(drillsFor(["apps/engine/src/keys.ts"])).toEqual([
+  expect(drillsFor(["apps/engine/src/keys/keys.ts"])).toEqual([
     ...["keys", "offline", "orders", "rekeyed", "restarts", "stops", "unanswered", "undelivered"],
   ]);
   expect(drillsFor(["apps/engine/test/okx.ts"])).toEqual(ALL);

@@ -1,6 +1,6 @@
 // When a strategy's actions are due. The times are kept with the strategy, so a restart loses none.
 import { every, type Manifest } from "@sunshine/strategy/package";
-import { iso, plus } from "./util.ts";
+import { iso, plus } from "../util.ts";
 
 const DAY = 86_400_000;
 type Timer = { every: number } | { at: string };

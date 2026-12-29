@@ -127,10 +127,16 @@ apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
   src/sign/      the three sheets a trade key is typed and used on; they draw, and never hold a key open
 apps/engine/     the engine, on Bun
-  src/           app.ts puts it together; orders.ts is the path of an order, listeners.ts who hears of what
-    capabilities.ts  how a strategy's call reaches a tool of a capability, and what that is lent
-    door.ts      the only way out, for each capability to its own addresses
-    confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
+  src/           app.ts puts it together and listeners.ts says who hears of what; the rest is a folder to a subject
+    store/       what is stored and its machines: store.ts, the bus, what an older engine left (older.ts)
+    orders/      the path of an order
+    keys/        the keys the engine keeps, and what it knows of those it does not
+    versions/    the versions of a package, and which one is current
+    runs/        strategies running: runs.ts is what the others know; life.ts a process, call.ts one call,
+                 todos.ts what it is to do, health.ts what the owner hears when it does not work
+    box/         a package's process: confine.sh is the kernel's confinement, inside.ts runs in there
+    capabilities/ how a strategy's call reaches a tool, and door.ts, the only way out
+    owner/       what the owner asked (desk.ts), whether it was he (owner.ts), what he is told (notify.ts)
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
@@ -212,13 +218,13 @@ are submitted and approved like any other.
   is asked what it may do (`readKeyInfo`).
 - The engine lends a capability its orders (`create`, `on`), and the capability hands back one function, `onOrder`.
   It is woken by a message, `signed` or `look`, does one step and says what follows (`send`,
-  `again`, `end`), so how an order goes is read in one place, in the capability's file. `orders.ts` knows no
+  `again`, `end`), so how an order goes is read in one place, in the capability's file. `orders/orders.ts` knows no
   capability and keeps what must hold for all: stored before it is sent, sent once for a signature, when to
   look again, what a restart does. That function is in memory alone. After a restart a strategy follows its
   order again by what it kept in its own state, at the action `start`, and the order goes on from the
   state it is in. Nobody follows it in the strategy's place: one that is taken off while an order may be at
   the exchange stays, or is started again, until it heard how that ended.
-- A state that changed is said once, by the store as it moves it, on the bus (`bus.ts`). Who hears of it and
+- A state that changed is said once, by the store as it moves it, on the bus (`store/bus.ts`). Who hears of it and
   does something about it (the pages, the owner's messages, a strategy) stands in `listeners.ts`, all of it, so
   what moves a state names none of them. Listeners write in the same transaction, and one that fails
   undoes only its own. Not on the bus: what is asked before something is done, as whether an order may

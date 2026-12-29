@@ -1,8 +1,8 @@
 // What the store says of a change, and to whom.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { Store } from "../src/store.ts";
-import type { Order } from "../src/things.ts";
+import { Store } from "../src/store/store.ts";
+import type { Order } from "../src/store/things.ts";
 import { besides, scene } from "./made.ts";
 import { play, temporary } from "./stage.ts";
 

@@ -16,9 +16,9 @@ import {
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { granted, type Granted, type Use } from "@sunshine/strategy/use";
 import type { Door } from "./door.ts";
-import type { Keys } from "./keys.ts";
-import type { OrderTools, Wanted } from "./orders.ts";
-import { Refused } from "./util.ts";
+import type { Keys } from "../keys/keys.ts";
+import type { OrderTools, Wanted } from "../orders/orders.ts";
+import { Refused } from "../util.ts";
 
 /** Who calls: the keys it was given and its orders. */
 export interface Caller {

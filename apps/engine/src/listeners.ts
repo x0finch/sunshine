@@ -5,8 +5,8 @@
 import type { Message } from "@sunshine/shared/records";
 import { readPackage } from "@sunshine/strategy/package";
 import type { Engine } from "./app.ts";
-import { CREATED, type Change } from "./bus.ts";
-import { endOf } from "./orders.ts";
+import { CREATED, type Change } from "./store/bus.ts";
+import { endOf } from "./orders/orders.ts";
 
 const KIND = { open: "开仓", close: "平仓" };
 /** Every change of the machine. */

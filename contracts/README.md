@@ -15,7 +15,7 @@ transition that can never be taken.
 
 - A hash is SHA-256 of a value's RFC 8785 (JCS) encoding, made by `canonicalize`.
 - The owner's approval is a WebAuthn assertion (P-256) whose challenge is the request's hash. The
-  requests are in `packages/shared/src/requests.ts`; `apps/engine/src/owner.ts` checks them.
+  requests are in `packages/shared/src/requests.ts`; `apps/engine/src/owner/owner.ts` checks them.
 - What the phone seals for the engine: ephemeral ECDH on P-256, HKDF-SHA-256 with an empty salt
   and the text `sunshine signed request`, AES-256-GCM with the order's hash as additional data.
 - Amounts are decimal strings, times are UTC in ISO 8601 with milliseconds.

@@ -1,0 +1,170 @@
+// What a strategy is to do: its list, kept until it has done each thing, across restarts too, and
+// its timed actions. What came of a command is kept for who asked.
+import { heard, type Manifest } from "@sunshine/strategy/package";
+import { firstTimes, nextTime, type timersOf } from "./clock.ts";
+import type { Action, EndedOrder, Todo } from "../store/things.ts";
+import { iso, plus, sleep } from "../util.ts";
+import type { Held, Run } from "./held.ts";
+
+/** Longest it sleeps in one go: the clock may be set meanwhile. */
+export const LONGEST_SLEEP = 30;
+const START = "start";
+const ENDED = "orderEnded";
+/** What is sent again until the strategy took it: its orders hang on it. */
+const INSISTS = [START, ENDED];
+
+export class Todos {
+  readonly #held: Held;
+  constructor(held: Held) {
+    this.#held = held;
+  }
+
+  /** Something for the strategy to do, kept until it has done it, across restarts too. */
+  give(id: string, action: Action, request?: string): void {
+    const run = this.#held.get(id);
+    // How an order ended is all that one hears that was taken off.
+    if (run === null) return;
+    if (["finishing", "off"].includes(run.state) && action.type !== ENDED) return;
+    const todo: Todo = [action, 0];
+    if (request !== undefined) todo.push(request);
+    run.data.todo.push(todo);
+    this.#held.store.save(run);
+    this.#held.live.get(id)?.wake.ring();
+  }
+
+  /** How an order of its own ended. It may be said twice, once as it ended and once more when the
+   * strategy starts anew and asks. */
+  heard(id: string, order: EndedOrder): void {
+    const action = { type: ENDED, order };
+    const run = this.#held.get(id);
+    if (run === null || !this.#held.versions.readable(run.data.version)) return;
+    const same = JSON.stringify(action);
+    if (run.data.todo.some(([waits]) => JSON.stringify(waits) === same)) return;
+    this.give(id, action);
+  }
+
+  /** The first it is sent in every process, whatever waits. */
+  greet(id: string): void {
+    const run = this.#held.the(id);
+    const rest = run.data.todo.filter(([action]) => action.type !== START);
+    run.data.todo = [[{ type: START }, 0], ...rest];
+    this.#held.store.save(run);
+  }
+
+  /** Whether something waits that it has to take in before it may go: that it started, or how an
+   * order ended. */
+  insists(id: string): boolean {
+    return this.#held.the(id).data.todo.some(([a, tries]) => INSISTS.includes(a.type) && !tries);
+  }
+
+  /** Sets its timers when it was just put on. */
+  wind(id: string, m: Manifest): void {
+    const run = this.#held.the(id);
+    if (run.data.timers !== undefined) return;
+    run.data.timers = firstTimes(m, this.#held.store.now());
+    this.#held.store.save(run);
+  }
+
+  /** What to do now: the first thing that waits, else the timed action that is due, by its name; or
+   * in how many seconds there will be something. What comes at a time of day waits with the rest once
+   * it is due, so neither a restart nor a fall loses it. */
+  next(id: string, timers: ReturnType<typeof timersOf>): Todo | string | number {
+    const { store } = this.#held;
+    const run = this.#held.the(id);
+    const { todo, timers: times = {} } = run.data;
+    const now = store.now();
+    const left = (at: string): number => (Date.parse(at) - now.getTime()) / 1000;
+    if (run.state === "finishing") {
+      const hears = todo.filter(([action]) => INSISTS.includes(action.type));
+      // Not more than a second: that an order is to be signed again is told nobody.
+      return (
+        hears.find((t) => t[3] === undefined || left(t[3]) <= 0) ??
+        Math.min(1, ...hears.map((t) => left(t[3]!)))
+      );
+    }
+    let changed = false;
+    for (const [name, t] of Object.entries(timers))
+      if ("at" in t && left(times[name]!) <= 0) {
+        times[name] = nextTime(t, new Date(times[name]!), now);
+        todo.push([{ type: name }, 0]);
+        changed = true;
+      }
+    if (changed) store.save(run);
+    const ready = todo.find((t) => t[3] === undefined || left(t[3]) <= 0);
+    if (ready) return ready;
+    const [soonest] = Object.keys(timers).sort((a, b) => left(times[a]!) - left(times[b]!));
+    if (soonest === undefined || left(times[soonest]!) > 0)
+      return Math.min(
+        LONGEST_SLEEP,
+        ...todo.map((t) => left(t[3]!)),
+        ...(soonest === undefined ? [] : [left(times[soonest]!)]),
+      );
+    times[soonest] = nextTime(timers[soonest]!, new Date(times[soonest]!), now);
+    store.save(run);
+    return soonest;
+  }
+
+  /** Counts a try before it is made: what brings the process down is not tried for ever. A command
+   * is run once at most, what comes at a time of day up to three times. That it started and how an
+   * order ended is told until it was taken in, ever more seldom. */
+  tryFirst(id: string, next: Todo): boolean {
+    const run = this.#held.the(id);
+    const { todo } = run.data;
+    const m = run.data.manifest;
+    const [first] = todo.splice(
+      todo.findIndex((t) => JSON.stringify(t) === JSON.stringify(next)),
+      1,
+    ) as [Todo];
+    todo.unshift(first);
+    if (INSISTS.includes(first[0].type)) {
+      const rest = Math.min(300, 2 ** first[1]);
+      first[2] ??= null;
+      first[3] = iso(plus(this.#held.store.now(), rest));
+    } else if (first[1] >= (first[2] || heard(m).includes(first[0].type) ? 1 : 3)) {
+      this.#held.write(id, "error", `given up: ${JSON.stringify(first[0]).slice(0, 200)}`);
+      this.#dropFirst(id, "它执行到一半挂了");
+      return false;
+    }
+    first[1] += 1;
+    this.#held.store.save(run);
+    return true;
+  }
+
+  /** It raised. What it is to take in stays and is told again. */
+  failFirst(id: string, why: string): void {
+    if (this.#held.the(id).data.todo[0]![3] === undefined) this.#dropFirst(id, why);
+  }
+
+  #dropFirst(id: string, why: string): void {
+    const run = this.#held.the(id);
+    this.ended(run, false, `没有做成：${why}`);
+    this.#held.store.save(run);
+  }
+
+  /** Crosses the first thing off. What came of a command is kept for who asked, across a restart
+   * too, so that asking again never runs it again. */
+  ended(run: Run, ok: boolean, text: string): void {
+    const request = run.data.todo.shift()?.[2];
+    if (!request) return;
+    const came = Object.entries({
+      ...run.data.cameOf,
+      [request]: [ok, text] as [boolean, string],
+    });
+    run.data.cameOf = Object.fromEntries(came.slice(-20));
+    // Whoever waits looks once this is stored.
+    queueMicrotask(() => this.#held.came.ring());
+  }
+
+  /** What a command came to, once it did or the owner has waited long enough. */
+  async cameOf(id: string, request: string): Promise<[ok: boolean, text: string]> {
+    const { config, tasks, came } = this.#held;
+    const late = sleep(config.pace.command, tasks.signal).then(() => true);
+    late.catch(() => {});
+    for (;;) {
+      const rung = came.next.then(() => false);
+      const found = this.#held.the(id).data.cameOf?.[request];
+      if (found) return found;
+      if (await Promise.race([rung, late])) return [true, "它收到了，还没有做完。结果看它的页面"];
+    }
+  }
+}

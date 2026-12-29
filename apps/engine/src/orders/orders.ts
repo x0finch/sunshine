@@ -10,11 +10,11 @@ import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest, Sealed } from "@sunshine/shared/requests";
-import type { Config } from "./config.ts";
-import { NO_KEY, type Keys } from "./keys.ts";
-import type { Seal } from "./seal.ts";
-import type { Store } from "./store.ts";
-import type { EndedOrder, OrderData, Thing } from "./things.ts";
+import type { Config } from "../config.ts";
+import { NO_KEY, type Keys } from "../keys/keys.ts";
+import type { Seal } from "../keys/seal.ts";
+import type { Store } from "../store/store.ts";
+import type { EndedOrder, OrderData, Thing } from "../store/things.ts";
 import {
   Bell,
   cut,
@@ -27,7 +27,7 @@ import {
   sleep,
   Tasks,
   unless,
-} from "./util.ts";
+} from "../util.ts";
 
 const log = logger("engine.orders");
 /** Has not ended yet. */

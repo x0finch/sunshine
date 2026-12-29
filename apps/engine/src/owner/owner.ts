@@ -4,8 +4,8 @@ import { verifyAuthenticationResponse } from "@simplewebauthn/server";
 import { cose, isoCBOR } from "@simplewebauthn/server/helpers";
 import { fromBase64Url, hashOf, toBase64Url } from "@sunshine/shared/bytes";
 import type { Assertion } from "@sunshine/shared/requests";
-import type { Config } from "./config.ts";
-import type { Asked } from "./things.ts";
+import type { Config } from "../config.ts";
+import type { Asked } from "../store/things.ts";
 
 async function coseOf(spki: string): Promise<Uint8Array<ArrayBuffer>> {
   // Refuses any key but one of P-256.

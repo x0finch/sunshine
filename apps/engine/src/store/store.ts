@@ -5,7 +5,7 @@ import type { SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
 import { carryOver } from "./older.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
-import { iso, logger, plus } from "./util.ts";
+import { iso, logger, plus } from "../util.ts";
 
 const log = logger("engine.store");
 

@@ -6,15 +6,15 @@ import {
   Telling,
   type Sealed,
 } from "@sunshine/shared/requests";
-import type { Config } from "./config.ts";
-import type { Keys } from "./keys.ts";
-import type { Orders } from "./orders.ts";
+import type { Config } from "../config.ts";
+import type { Keys } from "../keys/keys.ts";
+import type { Orders } from "../orders/orders.ts";
 import { signedByOwner } from "./owner.ts";
-import type { Runs } from "./runs.ts";
-import type { Store } from "./store.ts";
-import type { CommandData, Thing } from "./things.ts";
-import { logger, Stopped, Tasks } from "./util.ts";
-import type { Versions } from "./versions.ts";
+import type { Runs } from "../runs/runs.ts";
+import type { Store } from "../store/store.ts";
+import type { CommandData, Thing } from "../store/things.ts";
+import { logger, Stopped, Tasks } from "../util.ts";
+import type { Versions } from "../versions/versions.ts";
 
 const log = logger("engine.desk");
 type Request = OwnerRequest | Telling;

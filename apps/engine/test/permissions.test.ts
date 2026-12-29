@@ -7,8 +7,8 @@ import {
   type EngineForOrder,
 } from "@sunshine/capabilities/tools";
 import { granted, Use } from "@sunshine/strategy/use";
-import { isPublic, MAX_ANSWER } from "../src/door.ts";
-import { MOST_READS } from "../src/runs.ts";
+import { isPublic, MAX_ANSWER } from "../src/capabilities/door.ts";
+import { MOST_READS } from "../src/runs/runs.ts";
 import { doer, okx, play, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;

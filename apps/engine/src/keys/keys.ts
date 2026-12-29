@@ -27,11 +27,11 @@ import {
   type OwnerRequest,
   type Sealed,
 } from "@sunshine/shared/requests";
-import type { Door } from "./door.ts";
+import type { Door } from "../capabilities/door.ts";
 import type { Seal } from "./seal.ts";
-import type { Store } from "./store.ts";
-import type { KeyData, Thing } from "./things.ts";
-import { iso, KeyRefused, logger, messageOf, nameOf, NoAnswer, Refused } from "./util.ts";
+import type { Store } from "../store/store.ts";
+import type { KeyData, Thing } from "../store/things.ts";
+import { iso, KeyRefused, logger, messageOf, nameOf, NoAnswer, Refused } from "../util.ts";
 
 const log = logger("engine.keys");
 type Key = Thing<"exchangeKey">;
