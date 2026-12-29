@@ -12,6 +12,7 @@ import {
   type Order,
   type Tool,
 } from "@sunshine/capabilities/tools";
+import { z } from "zod";
 
 export const HOST = "https://another.example";
 const HOSTS = { "/": HOST };
@@ -88,7 +89,12 @@ async function onOrder(message: Message, order: Order, on: EngineForOrder<Secret
   else order.again();
 }
 
-const propose = Orders.propose(Orders.any);
+/** An order of it: how much, and for a test the key it is to be signed with. */
+const AnotherOrder = z.strictObject({
+  size: z.string(),
+  secret: z.enum(["spot", "swap"]).optional(),
+});
+const propose = Orders.propose(AnotherOrder);
 type Proposes = Tool<Secrets, typeof propose.inputSchema, typeof propose.outputSchema>;
 const proposes = (title: string, secret: "spot" | "swap"): Proposes => ({
   ...{ title, description: "an order" },
@@ -96,7 +102,7 @@ const proposes = (title: string, secret: "spot" | "swap"): Proposes => ({
   annotations: { readOnlyHint: false },
   secrets: [secret, "read"],
   async call({ order }, on) {
-    const { size, secret: asked = secret } = order as { size: string; secret?: typeof secret };
+    const { size, secret: asked = secret } = order;
     // What the compiler would not let a capability write: a strategy may ask it for another key.
     const orderId = await on.orders.create({ ...wanted(size, secret), secret: asked });
     on.orders.on(orderId, onOrder);

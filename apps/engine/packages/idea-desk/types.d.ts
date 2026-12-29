@@ -1,5 +1,5 @@
 // Of idea-desk (agent), written from its manifest.json. Do not submit this file.
-import type { EndedOrder, OkxTools, Told } from "sunshine";
+import type { EndedOrder, Told } from "sunshine";
 
 declare module "sunshine" {
   interface Owned {
@@ -8,7 +8,26 @@ declare module "sunshine" {
     per_day: number;
   }
   interface Granted {
-    okx: Pick<OkxTools, "readMarket" | "proposeOrder" | "followOrder">;
+    okx: {
+      readMarket(input: {
+        path: string;
+        query?: { [name: string]: unknown } | null;
+      }): Promise<unknown[]>;
+      proposeOrder(input: {
+        kind: "open" | "close";
+        order: {
+          instrument: string;
+          side: "buy" | "sell";
+          size: string | number;
+          price: string | number;
+          margin?: "cross" | "isolated";
+          fill?: "partial" | "all";
+        };
+        why: string;
+        minutes?: number;
+      }): Promise<{ orderId: string }>;
+      followOrder(input: { orderId: string | number }): Promise<void>;
+    };
   }
   interface Actions {
     start: {};

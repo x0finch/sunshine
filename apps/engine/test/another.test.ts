@@ -9,5 +9,5 @@ test("another exchange, with three keys of its own names, needs nothing changed"
   const run = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
   const [said, code] = await Promise.all([new Response(run.stderr).text(), run.exited]);
   expect(code === 0 ? "" : said).toBe("");
-  expect(said).toContain("3 pass");
+  expect(said).toContain("4 pass");
 });

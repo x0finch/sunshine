@@ -5,7 +5,9 @@
 // count, and sells only what it holds. It counts in BTC, the coin these options are priced and
 // settled in. It needs no states: an order that is out is `asked`, and there is one at a time.
 import Decimal from "decimal.js";
-import type { Context, EndedOrder, OkxOrder, Owned, Reducer } from "sunshine";
+import type { Context, EndedOrder, Owned, Reducer } from "sunshine";
+
+type Order = Parameters<Context["okx"]["proposeOrder"]>[0]["order"];
 
 interface Held {
   size: string;
@@ -71,7 +73,7 @@ async function answer(state: Now, message: Said, why: string, ctx: Context): Pro
   const cost = price.mul(unit).mul(many);
   if (what === "buy" && cost.gt(state.budget))
     return `要花 ${plain(cost)} BTC，超过你设的 ${state.budget} BTC`;
-  const order: OkxOrder = { instrument, side: what, size: many, price: plain(price) };
+  const order: Order = { instrument, side: what, size: many, price: plain(price) };
   const kind = what === "buy" ? "open" : "close";
   const { orderId: id } = await ctx.okx.proposeOrder({ kind, order, why, minutes: 30 });
   state.asked = { id, do: what, instrument, size: many, cost: plain(cost) };

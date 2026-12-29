@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import type { ExchangeKey } from "@sunshine/capabilities/sign";
-import { expect } from "bun:test";
+import { expect, test } from "bun:test";
 import type { Stage } from "../stage.ts";
 
 const { play } = await import("../stage.ts");
@@ -133,4 +133,15 @@ play("it is asked for the keys of the tools it names, and gets no way to another
   await s.press("other");
   await s.logged("the owner signs no order with swap");
   expect(s.front.ids("order")).toEqual([]);
+});
+
+test("what an agent is told of it, and the types its code is written against, come from the capability", async () => {
+  const { Manifest } = await import("@sunshine/shared/package");
+  const { typesOf } = await import("@sunshine/shared/permissions");
+  const { USE_GUIDE } = await import("@sunshine/shared/use");
+  expect(USE_GUIDE).toContain('"another.proposeSpot" an order');
+  const manifest = Manifest.parse(JSON.parse(buyer("proposeSpot", "followSpot")["manifest.json"]));
+  const types = typesOf(manifest).replace(/\s+/g, " ");
+  expect(types).toContain('order: { size: string; secret?: "spot" | "swap"; };');
+  expect(types).toContain("followSpot(input: { orderId: string | number }): Promise<void>;");
 });

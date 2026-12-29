@@ -5,7 +5,9 @@ declare module "sunshine" {
   export interface Owned {}
   /** What comes with each action. */
   export interface Actions {}
-  /** What the owner approved: okx, web. */
+  /** The tools the owner approved, by capability: each takes and gives what types.d.ts says, which is
+   * written from the capability's own schemas. A call throws when it did not work or was refused, as an
+   * order that opens while the owner paused opening. */
   export interface Granted {}
 
   export type Action = { [K in keyof Actions]: { type: K } & Actions[K] }[keyof Actions];
@@ -29,44 +31,6 @@ declare module "sunshine" {
     history(field: string, since: Date): Promise<{ at: Date; value: number }[]>;
     log(text: string): void;
   }
-
-  /** What the lines "okx.…" of the manifest approve, a tool each. A call throws when it did not work
-   * or was refused, as an order that opens while the owner paused opening. */
-  export interface OkxTools {
-    /** The data of OKX's answer. */
-    readMarket(what: OkxQuery): Promise<unknown[]>;
-    readAccount(what: OkxQuery): Promise<unknown[]>;
-    /** Asks the owner for one order. */
-    proposeOrder(what: {
-      kind: "open" | "close";
-      order: OkxOrder;
-      /** What the owner reads beside it: 400 characters at most. */
-      why: string;
-      /** How long there is to sign it: 30 when left out. */
-      minutes?: number;
-    }): Promise<{ orderId: string }>;
-    /** Goes on with an order of this strategy's own, and has how it ended told once more if it has
-     * ended. One that was proposed is followed until the strategy starts anew: at the action start,
-     * call this for the order it still waits for. */
-    followOrder(what: { orderId: string }): Promise<void>;
-  }
-  export interface OkxQuery {
-    path: `/api/v5/${string}`;
-    query?: Record<string, string | number>;
-  }
-  export interface OkxOrder {
-    instrument: string;
-    side: "buy" | "sell";
-    size: string;
-    price: string;
-    margin?: "cross" | "isolated";
-    fill?: "partial" | "all";
-  }
-  /** A line "web.fetch": gives the site's answer, parsed. Free: the parameters that it leaves to the
-   * code. */
-  export type WebTool<Free extends string = never> = (
-    ...given: [Free] extends [never] ? [] : [given: Partial<Record<Free, string | number>>]
-  ) => Promise<unknown>;
 
   /** Comes with order_ended: how the order ended. */
   export type EndedOrder = { id: string; kind: "open" | "close" } &

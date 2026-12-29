@@ -112,7 +112,7 @@ export function useProblems(use: Use): string[] {
 
 const told = NAMED.map((tool) => {
   const [capability, name] = split(tool);
-  return `  ${`"${tool}"`.padEnd(20)}${toolsOf(capability)[name]!.description}`;
+  return `  ${`"${tool}"`.padEnd(19)} ${toolsOf(capability)[name]!.description}`;
 });
 /** How an agent is told to ask for them. */
 export const USE_GUIDE = `use [{tool, why}]: one line for each tool, which is then there on ctx

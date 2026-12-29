@@ -17,7 +17,7 @@ import {
   type Order,
 } from "../common/capability.ts";
 import { urlOf } from "../common/urls.ts";
-import { format } from "./format.ts";
+import { format, OkxOrder } from "./format.ts";
 import { HOSTS, okx as signer, ORDER_PATH } from "./sign.ts";
 
 const { secrets } = signer;
@@ -60,7 +60,7 @@ export const okx = capability({
   tools: {
     readMarket: {
       title: "读 OKX 行情",
-      description: `OKX's public data: any path under ${publicPaths.join(" or ")}`,
+      description: `OKX's public data: ctx.okx.readMarket({path, query}) gives the data of its answer, for any path under ${publicPaths.join(" or ")}`,
       ...{ inputSchema: Read, outputSchema: Rows },
       annotations: { readOnlyHint: true },
       secrets: [],
@@ -73,7 +73,7 @@ export const okx = capability({
 
     readAccount: {
       title: "能看到你在 OKX 的账户",
-      description: `the owner's account, read only: ${privatePaths.join(", ")}`,
+      description: `the owner's account, read only, as readMarket reads: ${privatePaths.join(", ")}`,
       ...{ inputSchema: Read, outputSchema: Rows },
       annotations: { readOnlyHint: true },
       secrets: ["read"],
@@ -86,10 +86,18 @@ export const okx = capability({
 
     proposeOrder: {
       title: "能请你签订单",
-      description:
-        "proposing orders. Name okx.followOrder too: after a restart nothing else follows them",
-      // What is wrong with an order `format` says, in the owner's words.
-      ...Orders.propose(Orders.any),
+      description: `proposing orders: ctx.okx.proposeOrder({kind, order, why, minutes}) asks the owner for one, of
+      one option, perpetual swap, future or spot pair. Name okx.followOrder too: after a restart nothing
+      else follows them
+        {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price": "0.0048"}
+      instrument is OKX's name of it (BTC-USDT-SWAP, BTC-USD-270326, BTC-USDT); size counts contracts, or
+      for spot the coin; price is of one coin, in what OKX quotes it in. Nothing is rounded: what does not
+      fit OKX's lot and tick is refused, with why. It fills at once at that price or better, or what is
+      left of it is canceled. A close may not exceed the position OKX holds, or for spot the coin's
+      available balance; spot opens by buying and closes by selling. Leverage is what the owner set at
+      OKX. margin: "isolated" is for contracts whose margin is kept apart (else "cross"; close as you
+      opened), and fill: "all" fills whole or not at all`,
+      ...Orders.propose(OkxOrder),
       annotations: { readOnlyHint: false },
       // The platform looks orders and positions up with the read-only one.
       secrets: ["trade", "read"],

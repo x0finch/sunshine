@@ -185,10 +185,8 @@ const Words = z
   .transform((q) => Object.fromEntries(Object.entries(q ?? {}).map(([k, v]) => [k, String(v)])));
 /** One question, by its path. */
 export const Read = z.strictObject({ path: z.string(), query: Words });
-/** Asking for an order and following it. What an order holds is for the exchange to say. */
+/** Asking for an order and following it. What an order holds the exchange says, as a schema of its own. */
 export const Orders = {
-  /** One that is read where it is written out, which says what is wrong with it. */
-  any: z.record(z.string(), z.unknown(), "an order is an object"),
   propose: <T extends z.ZodType<Record<string, unknown>>>(order: T) => ({
     inputSchema: z.strictObject({
       kind: z.enum(["open", "close"], 'kind is "open" or "close"'),
@@ -199,7 +197,7 @@ export const Orders = {
     outputSchema: z.object({ orderId: z.string() }),
   }),
   follow: {
-    inputSchema: z.strictObject({ orderId: z.unknown().transform(String) }),
+    inputSchema: z.strictObject({ orderId: z.union([z.string(), z.number()]).transform(String) }),
     outputSchema: z.void(),
   },
 };

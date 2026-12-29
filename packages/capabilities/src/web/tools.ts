@@ -11,7 +11,7 @@ export const web = capability({
   tools: {
     fetch: {
       title: "读",
-      description: `one outside address, https, answering JSON. Its line has also
+      description: `one outside address, https, answering JSON, whose answer it gives. Its line has also
       as      the name it gets: "as": "dvol" is ctx.web.dvol()
       fixed   {"url": the whole address without a query, and each of its parameters}. "{now}" and "{now-30d}"
               (${Object.keys(SECONDS_IN).join(", ")}) are times the engine fills in, in milliseconds

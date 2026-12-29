@@ -180,14 +180,21 @@ describe("what a package may do", () => {
   it("gives the types its code is written against", () => {
     const types = typesOf(manifest(web({}, { free: ["instrument_name"] })));
     expect(types).toContain("alert_iv: 55 | 65 | 75;");
-    expect(types).toContain('okx: Pick<OkxTools, "readMarket">;');
-    expect(types).toContain('web: { dvol: WebTool<"instrument_name"> };');
-    expect(types).toContain('import type { OkxTools, WebTool } from "sunshine";');
+    // What a tool takes and gives is written from its own schemas.
+    const flat = (text: string): string => text.replace(/\s+/g, " ");
+    expect(flat(types)).toContain(
+      "okx: { readMarket(input: { path: string; query?: { [name: string]: unknown } | null; }): Promise<unknown[]>; };",
+    );
+    expect(types).toContain(
+      'web: {\n      dvol(given: Partial<Record<"instrument_name", string | number>>): Promise<unknown>;',
+    );
+    expect(types).not.toContain("import type");
     expect(types).not.toContain("order_ended");
     // It has the tools it named and no other: none comes with another.
-    expect(typesOf(manifest(trading))).toContain(
-      'okx: Pick<OkxTools, "readMarket" | "proposeOrder">;',
-    );
+    const trader = flat(typesOf(manifest(trading)));
+    expect(trader).toContain('side: "buy" | "sell";');
+    expect(trader).toContain("}): Promise<{ orderId: string }>; };");
+    expect(trader).not.toContain("followOrder");
   });
 });
 

@@ -4,6 +4,7 @@
 // An order is {instrument, side, size, price}: contracts, or for spot the coin; the price is of one
 // coin. It may say margin ("cross" unless "isolated") and fill ("partial" unless "all"). Nothing is
 // rounded: what does not fit is refused.
+import { z } from "zod";
 import { Decimal, plain } from "../common/number.ts";
 import { Refused } from "../common/errors.ts";
 import type { OrderRequest, Query, Signer } from "../common/signer.ts";
@@ -133,29 +134,49 @@ function number(order: Row, name: string): Decimal {
   return value;
 }
 
-/** The order as a strategy wrote it; what is wrong with it is said to the strategy. */
+const NEEDS = "订单要有 instrument、side、size、price，另外只能写 margin 和 fill";
+const NO_PRODUCT =
+  "看不懂这个产品。支持期权、永续、交割和现货，比如 BTC-USD-270108-100000-C、BTC-USDT-SWAP、BTC-USD-270326、BTC-USDT";
+/** Says that a field is missing before it says what is wrong with it. */
+const or = (wrong: string) => ({
+  error: ({ input }: { input?: unknown }) => (input === undefined ? NEEDS : wrong),
+});
+const Amount = (name: string) => z.union([z.string(), z.number()], or(`${name} 不是数字`));
+/** An order as a strategy writes it: contracts, or for spot the coin; the price is of one coin. What
+ * is wrong with it is said to the strategy, in the owner's words. */
+export const OkxOrder = z.strictObject(
+  {
+    instrument: z.string(or(NO_PRODUCT)),
+    side: z.enum(["buy", "sell"], or("side 只能是 buy 或 sell")),
+    size: Amount("size"),
+    price: Amount("price"),
+    margin: z.enum(["cross", "isolated"], "margin 只能是 cross 或 isolated").optional(),
+    fill: z.enum(["partial", "all"], "fill 只能是 partial 或 all").optional(),
+  },
+  {
+    error: (issue) => {
+      if (issue.code !== "unrecognized_keys") return "an order is an object";
+      const legs = issue.keys.includes("legs");
+      return legs ? "OKX 不能把几条腿当一张单成交，一次只能提一条" : NEEDS;
+    },
+  },
+);
+
+/** The order as a strategy wrote it, read once more where it is written out: a test or another caller
+ * may come here without the engine having read it. */
 function read({ kind, order }: Intent) {
-  if ("legs" in order) throw new Refused("OKX 不能把几条腿当一张单成交，一次只能提一条");
-  const { instrument, side, size, price, margin, fill, ...more } = order;
-  if ([instrument, side, size, price].includes(undefined) || Object.keys(more).length)
-    throw new Refused("订单要有 instrument、side、size、price，另外只能写 margin 和 fill");
-  if (margin !== undefined && margin !== "cross" && margin !== "isolated")
-    throw new Refused("margin 只能是 cross 或 isolated");
-  if (fill !== undefined && fill !== "partial" && fill !== "all")
-    throw new Refused("fill 只能是 partial 或 all");
-  const found = typeof instrument === "string" ? readInstrument(instrument) : null;
-  if (found === null)
-    throw new Refused(
-      "看不懂这个产品。支持期权、永续、交割和现货，比如 BTC-USD-270108-100000-C、BTC-USDT-SWAP、BTC-USD-270326、BTC-USDT",
-    );
-  if (side !== "buy" && side !== "sell") throw new Refused("side 只能是 buy 或 sell");
+  const said = OkxOrder.safeParse(order);
+  if (!said.success) throw new Refused(said.error.issues[0]!.message);
+  const { instrument, side, margin, fill } = said.data;
+  const found = readInstrument(instrument);
+  if (found === null) throw new Refused(NO_PRODUCT);
   if (found.product.kind === "spot" && (kind === "open") !== (side === "buy"))
     throw new Refused("现货只能买入开仓、卖出平仓");
   if (found.product.kind === "spot" && margin !== undefined) throw new Refused("现货不能选 margin");
   if (found.product.kind === "option" && margin === "isolated" && kind === "open" && side === "buy")
     throw new Refused("OKX 的逐仓不能买入期权");
   const amounts = { size: number(order, "size"), price: number(order, "price") };
-  return { instrument: instrument as string, side, margin, fill, ...found, ...amounts } as const;
+  return { instrument, side, margin, fill, ...found, ...amounts } as const;
 }
 
 /** The instrument by OKX's own definition, once the order fits it. */

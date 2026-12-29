@@ -19,7 +19,7 @@ The platform gives permissions, sends actions and stores the state. All else is 
 
 ${USE_GUIDE}
 why is for the owner, who sees it beside the permission. Declare no more than you use, and every tool
-you call: none comes with another, so one that proposes orders names okx.followOrder as well.
+you call: none comes with another, so one that proposes orders names the tool that follows them as well.
 
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry
   label, unit            what the owner reads; a unit that is a coin is written "BTC"
@@ -38,7 +38,7 @@ actions {name: {...}}: what the engine sends the reducer
                          what it takes, {name: {label, unit, default, and options or min, max, step}}
   from: "agent"          you send it with tell_strategy; it has from (your name) and message
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
-engine too; order_ended {order}, with okx.proposeOrder; and set {changed}, after the owner changed parameters.
+engine too; order_ended {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
 
 ### strategy.ts: a reducer
 
@@ -63,28 +63,21 @@ These are the types. check_package gives types.d.ts beside them, written from yo
 against both with "strict", and do not submit either.
 
 ${types}
-ctx.okx.readMarket and readAccount({path, query}) give the data of OKX's answer; ctx.web.name() gives the
-site's answer. Every tool gives a promise: await it, one step to a line. It throws when it did not work. Check what came before you use it. What is not in the manifest is
+A tool is ctx.capability.name(input); what each takes and gives stands with it under use above, and in
+types.d.ts. Every tool gives a promise: await it, one step to a line. It throws when it did not work. Check what came before you use it. What is not in the manifest is
 refused. An answer has 4 MB at most, and a strategy reads 300 times a minute at most.
 
-ctx.okx.proposeOrder({kind, order, why, minutes}) asks for one order, kind "open" or "close", of one option,
-perpetual swap, future or spot pair:
-  {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price": "0.0048"}
-instrument is OKX's name of it (BTC-USDT-SWAP, BTC-USD-270326, BTC-USDT); size counts contracts, or for
-spot the coin; price is of one coin, in what OKX quotes it in. Nothing is rounded: what does not fit
-OKX's lot and tick is refused, with why. It fills at once at that price or better, or what is left of
-it is canceled. A close may not exceed the position OKX holds, or for spot the coin's available
-balance; spot opens by buying and closes by selling. Leverage is what the owner set at OKX. margin:
-"isolated" is for contracts whose margin is kept apart (else "cross"; close as you opened), and
-fill: "all" fills whole or not at all.
+A tool that proposes orders takes {kind, order, why, minutes}: kind is "open" or "close", and what an
+order holds its capability says.
 The platform works out no risk: the owner sees the contract, side, size and price, and your words as
 yours, unchecked. So why says for every opening order what can be lost and from where on, in a sentence
 such as 到期价低于 95,000 开始亏，跌得越多亏得越多. The owner signs every order by hand, so propose
 rarely, in 400 characters at most, and leave time to answer.
 Keep the orderId that it gives in the state, with the state you are in, and do not propose it again. On
-start, when you still wait for that order, call ctx.okx.followOrder({orderId}): the engine has forgotten that you do.
+start, when you still wait for that order, call the tool that follows it, of the same capability, with
+{orderId}: the engine has forgotten that you do.
 Until you did, the order can be neither signed nor looked up. If it ended meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
-order.result is "filled" with size and price as OKX filled it, "unfilled", "rejected" with OKX's reason, or
+order.result is "filled" with size and price as the exchange filled it, "unfilled", "rejected" with its reason, or
 "void" when it was never sent: not signed in time, turned down by the owner, or taken back by the platform.
 All you know of the platform is the tools you named. While the owner has paused opening, an open is refused
 and that call counts for nothing; one that wants to stop by itself keeps that in its own state.
