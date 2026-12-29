@@ -26,6 +26,7 @@ Hold every change against these five, before it is written and again when it is 
 6. Follow the docs of the installed version, not memory.
 7. Never skip, delete or loosen a test.
 8. Stop and ask when unsure. List every assumption in the pull request.
+9. Never edit this file without the owner's permission.
 
 ## Working
 
