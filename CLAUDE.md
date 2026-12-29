@@ -19,6 +19,7 @@ Hold every change against these four, before it is written and again when it is 
 - **Robustness.** A robust system still works correctly on invalid input and under stress. Validate
   input at every boundary. Fail loudly and early, never silently. Contain a failure in the part where
   it happened. After a crash or a timeout, come back to a known state without doing anything twice.
+- **Explicit state.** No implicit state machines. Every one is an explicit state machine.
 
 ## Hard rules
 
