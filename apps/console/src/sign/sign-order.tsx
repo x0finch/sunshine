@@ -64,6 +64,9 @@ function whyNot(p: OrderPage, submitting: boolean): string {
   return "";
 }
 
+/** The states in which the order is shown and waits for the owner. */
+const SHOWN = ["ready", "held"];
+
 /** Seconds a signature on it lasts: that much time it must have left. */
 const secondsOf = (capability: string): number => signerOf(capability)?.signatureSeconds ?? 0;
 
@@ -107,11 +110,12 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       setAhead(off);
       const r = await readOrder(id);
       const { order } = r;
-      setBlocked(whyNot(r, now.current === "submitting"));
+      const held = whyNot(r, now.current === "submitting");
+      setBlocked(held);
       if (now.current === "submitting") return;
       // The order being read stays as it is: only whether it can still be signed is news.
       setPage((p) => ({
-        order: now.current === "ready" && p ? p.order : order,
+        order: SHOWN.includes(now.current) && p ? p.order : order,
         engine: r.seal_key,
       }));
       const open = ["waiting", "resign"].includes(order.state);
@@ -123,16 +127,18 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       // One handed over meanwhile is no news to who signed it.
       else if (move("NOT_SIGNABLE"))
         setWhy(open ? TOO_LATE : `这张单${label("order", order.state)}，不能再签名`);
+      move(held ? "HELD" : "FREED");
     } catch (e) {
       setBlocked(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
+      move("HELD");
     }
   }, [id, move]);
   useEffect(() => {
     // It sets state only once the server has answered.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    const reads = ["loading", "ready", "submitting"];
+    const reads = ["loading", ...SHOWN, "submitting"];
     const t = setInterval(() => reads.includes(now.current) && void load(), 3000);
     return () => clearInterval(t);
   }, [load]);
@@ -191,6 +197,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const [title, description] = whyUnsigned(e, "订单没有发送", again);
       toast.error(title, { description });
       move("SIGN_FAILED");
+      // Whether something stands in its way by now is read again.
+      await load();
       return;
     }
     move("SIGNED");
@@ -215,7 +223,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const body =
     o && summary ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
   const unread = o !== undefined && summary === null;
-  const may = state === "ready" && blocked === "" && !unread;
+  const may = state === "ready" && !unread;
   const doing = {
     signing: "等你验证",
     submitting: "引擎正在核对",

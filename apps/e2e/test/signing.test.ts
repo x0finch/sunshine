@@ -94,6 +94,12 @@ it("the signing sheet goes through every state it has", async () => {
   d.s.consoleDown = false;
   await d.owner.slider().waitFor();
   seen.add("ready");
+  // What it cannot read again for a while it holds, and lets go once it can.
+  d.s.consoleDown = true;
+  await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor();
+  seen.add("held");
+  d.s.consoleDown = false;
+  await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor({ state: "detached" });
 
   await d.owner.page.evaluate(() => {
     navigator.credentials.get = () =>

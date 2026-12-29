@@ -12,6 +12,10 @@
       "label": "等你决定",
       "meaning": "The whole order is shown."
     },
+    "held": {
+      "label": "暂时不能签",
+      "meaning": "The order is shown, and for now it cannot be signed: the engine is away or stopped, has not answered a signature, or the order could not be read again."
+    },
     "signing": {
       "label": "签名中",
       "meaning": "The local key signs the whole request."
@@ -34,6 +38,8 @@
   "events": {
     "SIGNABLE": "The order may be signed and the clock is aligned.",
     "NOT_SIGNABLE": "The order has moved on.",
+    "HELD": "Something stands in the way of signing it for now.",
+    "FREED": "Nothing stands in its way any more.",
     "LOAD_FAILED": "It could not be read.",
     "CONFIRM": "The owner pressed sign.",
     "SIGNED": "The key signed.",
@@ -48,8 +54,10 @@
       "on": "SIGNABLE",
       "to": "ready"
     },
+    { "from": ["ready"], "on": "HELD", "to": "held" },
+    { "from": ["held"], "on": "FREED", "to": "ready" },
     {
-      "from": ["loading", "ready"],
+      "from": ["loading", "ready", "held"],
       "on": "NOT_SIGNABLE",
       "to": "closed",
       "do": ["show_why"]

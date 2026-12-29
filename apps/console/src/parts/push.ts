@@ -1,7 +1,7 @@
 // Whether messages are pushed to this device, and turning that on and off.
 import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRunning } from "@/machine";
 import { toast } from "@/parts/toast";
 import { ApiError, post, queries } from "@/api";
 
@@ -55,12 +55,12 @@ export function usePush(owner: boolean) {
     },
     enabled: owner,
   });
-  const [busy, setBusy] = useState(false);
+  const [task, at] = useRunning("page_task");
   const known = phones !== undefined && !here.isPending;
   const set = async (on: boolean) => {
     const manager = window.pushManager;
     if (!manager) return;
-    setBusy(true);
+    task.send("START");
     try {
       // Asked first: a phone asks only right after a press.
       if (on && (await Notification.requestPermission()) !== "granted")
@@ -76,8 +76,12 @@ export function usePush(owner: boolean) {
     } finally {
       await client.invalidateQueries({ queryKey: ["phones"] });
       await client.invalidateQueries({ queryKey: ["this phone"] });
-      setBusy(false);
+      task.send("DONE");
     }
   };
-  return { on: known ? !!here.data && phones.includes(here.data) : undefined, busy, set };
+  return {
+    on: known ? !!here.data && phones.includes(here.data) : undefined,
+    busy: at === "running",
+    set,
+  };
 }

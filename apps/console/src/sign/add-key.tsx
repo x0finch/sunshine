@@ -16,6 +16,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
+import { useRunning } from "@/machine";
 import { Do, Sheet } from "@/parts/sheet";
 import { useOf } from "@/words";
 import { alone } from "./alone";
@@ -41,6 +42,7 @@ export function AddKey(p: {
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<Record<string, string>>({});
+  const [sheet, at] = useRunning("key_sheet");
   const [unnamed, setUnnamed] = useState<KeyRecord | null>(null);
   const [called, setCalled] = useState("");
   const ask = useAsk();
@@ -135,7 +137,8 @@ export function AddKey(p: {
         p.onAdded?.(target);
         const added = client.getQueryData(queries.keys.queryKey)?.keys.find((k) => k.id === target);
         if (!added || added.account_name) return onClose();
-        return setUnnamed(added);
+        setUnnamed(added);
+        return sheet.send("ADDED_UNNAMED");
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
       const at = r.state !== "expired" && keyFields.find((f) => f.wrong === r.answer);
@@ -151,7 +154,7 @@ export function AddKey(p: {
     }
   };
 
-  if (unnamed) {
+  if (at === "naming" && unnamed) {
     const usual = `账户@${unnamed.account.slice(-4)}`;
     const chosen = called.trim() || usual;
     return (

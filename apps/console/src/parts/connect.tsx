@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, KeyRound, Server, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { queries, useOwner } from "@/api";
+import { useRunning } from "@/machine";
 import { Secret } from "./copy";
 import { Do, Sheet } from "./sheet";
 
@@ -38,20 +39,23 @@ export function ConnectEngine(p: { open: boolean; onClose: () => void; first?: b
   const { data: people } = useQuery({ ...queries.people, enabled: useOwner() && p.open });
   const board = useQuery(queries.board);
   const known = board.data?.knows_owner === true && board.data.link.state === "online";
-  const [said, say] = useState("测试连接");
+  const [task, at] = useRunning("page_task");
+  const [found, setFound] = useState("");
   const test = async () => {
-    say("正在测试");
+    task.send("START");
     const { data, error } = await board.refetch();
-    if (!data || error) say("连不上服务，再试一次");
-    else if (data.link.state !== "online") say("引擎没连上，再试一次");
-    else say(data.knows_owner ? "引擎已经认出你" : "引擎还没认出你，再试一次");
+    if (!data || error) setFound("连不上服务，再试一次");
+    else if (data.link.state !== "online") setFound("引擎没连上，再试一次");
+    else setFound(data.knows_owner ? "引擎已经认出你" : "引擎还没认出你，再试一次");
+    task.send("DONE");
   };
+  const said = { idle: "测试连接", running: "正在测试" }[at] ?? found;
   const keys = people?.owner.keys.map((k) => ({ credential_id: k.id, spki: k.spki }));
   return (
     <Sheet
       open={p.open}
       onClose={() => {
-        say("测试连接");
+        task.send("RESET");
         p.onClose();
       }}
       art={<Art known={known} />}

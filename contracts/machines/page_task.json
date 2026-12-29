@@ -1,0 +1,27 @@
+{
+  "description": "One thing a page does that takes a while, such as signing in, turning the push on or asking whether the engine is there. What came of it is the page's; this is only how far it is.",
+  "owner": "frontend",
+  "scope": "one per such thing on a page",
+  "initial": "idle",
+  "states": {
+    "idle": { "label": "没开始", "meaning": "It can be started." },
+    "running": {
+      "label": "正在做",
+      "meaning": "Started and not back yet; it is not started twice."
+    },
+    "done": { "label": "做完了", "meaning": "It came back with what it was after." },
+    "failed": { "label": "没做成", "meaning": "It came back with why not." }
+  },
+  "events": {
+    "START": "The person, or the page as it comes up, started it.",
+    "DONE": "It came back with what it was after.",
+    "FAILED": "It came back with why not.",
+    "RESET": "What it said is taken away, as when its sheet closes."
+  },
+  "transitions": [
+    { "from": ["idle", "done", "failed"], "on": "START", "to": "running" },
+    { "from": ["running"], "on": "DONE", "to": "done" },
+    { "from": ["running"], "on": "FAILED", "to": "failed" },
+    { "from": ["done", "failed"], "on": "RESET", "to": "idle" }
+  ]
+}

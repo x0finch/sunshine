@@ -1,7 +1,7 @@
 // Runs the machines of the pages themselves (contracts/machines). The state is stored first, then
 // come the effects and whoever draws it.
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 export type Effects = Record<string, () => void>;
 export class Running {
@@ -30,6 +30,11 @@ export class Running {
     this.drawn.add(draw);
     return () => this.drawn.delete(draw);
   };
+}
+/** A machine of this one component, and the state it is in. */
+export function useRunning(name: MachineName): [Running, string] {
+  const [machine] = useState(() => new Running(name));
+  return [machine, useStateOf(machine)];
 }
 export const useStateOf = (m: Running): string => {
   const now = () => m.state;

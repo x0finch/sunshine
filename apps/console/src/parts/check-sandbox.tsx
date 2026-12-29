@@ -2,7 +2,7 @@
 // holds is up to its browser, and no machine of a test is an iPhone.
 import hostile from "@sunshine/page/hostile.html?raw";
 import { useEffect, useRef, useState } from "react";
-import { Running } from "@/machine";
+import { Running, useRunning } from "@/machine";
 import { Sandbox } from "./sandbox";
 import { Sheet } from "./sheet";
 
@@ -42,9 +42,11 @@ async function run(box: HTMLElement, only: string, tell: (name: string, through:
 export function CheckSandbox(p: { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const [tried, setTried] = useState<Record<string, boolean>>({});
-  const [over, setOver] = useState(false);
+  const [task, at] = useRunning("page_task");
+  const over = at === "done";
   useEffect(() => {
     let on = true;
+    task.send("START");
     void (async () => {
       for (const only of ["", ...leaves]) {
         if (!on || !box.current) return;
@@ -54,12 +56,12 @@ export function CheckSandbox(p: { onClose: () => void }) {
           (name, through) => on && setTried((all) => ({ ...all, [name]: all[name] || through })),
         );
       }
-      if (on) setOver(true);
+      if (on) task.send("DONE");
     })();
     return () => {
       on = false;
     };
-  }, []);
+  }, [task]);
   const all = [...hostile.matchAll(/^ {4}(\w+): (?:async )?\(\) =>/gm)].map((m) => m[1]!);
   const open = Object.keys(tried).filter((n) => tried[n]);
   const missed = all.filter((n) => !(n in tried));

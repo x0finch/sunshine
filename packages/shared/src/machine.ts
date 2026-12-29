@@ -6,6 +6,7 @@ import emergency_stop from "../../../contracts/machines/emergency_stop.json" wit
 import engine_link from "../../../contracts/machines/engine_link.json" with { type: "json" };
 import exchange_key from "../../../contracts/machines/exchange_key.json" with { type: "json" };
 import fault_notice from "../../../contracts/machines/fault_notice.json" with { type: "json" };
+import key_sheet from "../../../contracts/machines/key_sheet.json" with { type: "json" };
 import key_use from "../../../contracts/machines/key_use.json" with { type: "json" };
 import new_version from "../../../contracts/machines/new_version.json" with { type: "json" };
 import notice from "../../../contracts/machines/notice.json" with { type: "json" };
@@ -14,6 +15,7 @@ import order from "../../../contracts/machines/order.json" with { type: "json" }
 import order_reminder from "../../../contracts/machines/order_reminder.json" with { type: "json" };
 import package_version from "../../../contracts/machines/package_version.json" with { type: "json" };
 import page_move from "../../../contracts/machines/page_move.json" with { type: "json" };
+import page_task from "../../../contracts/machines/page_task.json" with { type: "json" };
 import phone from "../../../contracts/machines/phone.json" with { type: "json" };
 import push from "../../../contracts/machines/push.json" with { type: "json" };
 import request from "../../../contracts/machines/request.json" with { type: "json" };
@@ -43,6 +45,7 @@ export const MACHINES = {
   engine_link,
   exchange_key,
   fault_notice,
+  key_sheet,
   key_use,
   new_version,
   notice,
@@ -51,6 +54,7 @@ export const MACHINES = {
   order_reminder,
   package_version,
   page_move,
+  page_task,
   phone,
   push,
   request,
@@ -73,6 +77,7 @@ export type MachineName =
   | "engine_link"
   | "exchange_key"
   | "fault_notice"
+  | "key_sheet"
   | "key_use"
   | "new_version"
   | "notice"
@@ -81,6 +86,7 @@ export type MachineName =
   | "order_reminder"
   | "package_version"
   | "page_move"
+  | "page_task"
   | "phone"
   | "push"
   | "request"
