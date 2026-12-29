@@ -78,7 +78,7 @@ start, when you still wait for that order, call the tool that follows it, of the
 {orderId}: the engine has forgotten that you do.
 Until you did, the order can be neither signed nor looked up. If it ended meanwhile, orderEnded comes at once. Compare order.id with the one you wait for.
 order.result is "filled" with size and price as the exchange filled it, "unfilled", "rejected" with its reason, or
-"void" when it was never sent: not signed in time, turned down by the owner, or taken back by the platform.
+"void" when it was never sent, with order.why: "rejected" by the owner, "expired" unsigned, or "withdrawn" by the platform.
 All you know of the platform is the tools you named. While the owner has paused opening, an open is refused
 and that call counts for nothing; one that wants to stop by itself keeps that in its own state.
 When the owner takes you off while an order is on its way, you still hear start and orderEnded, but

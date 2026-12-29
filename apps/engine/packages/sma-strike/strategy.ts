@@ -56,8 +56,6 @@ interface Held {
 interface Asked {
   id: string;
   instrument: string;
-  /** Until when the owner may sign it. */
-  until: number;
 }
 interface State {
   status: Status;
@@ -150,8 +148,8 @@ function ended(state: Now, order: EndedOrder, ctx: Context): void {
     return decide(state, ctx, `已卖出 ${named(asked.instrument)}`);
   }
   if (order.result === "rejected") ctx.log(`OKX 没有收这张单：${order.reason}`);
-  // Gone before its time was up, the owner said no; left unsigned, it is asked again.
-  const refused = order.result === "void" && ctx.now.getTime() < asked.until;
+  // The owner said no. One left unsigned, or taken back, is asked again.
+  const refused = order.result === "void" && order.why === "rejected";
   if (order.kind === "open") {
     state.status = refused ? "watching" : "seeking";
     if (refused) decide(state, ctx, "你拒绝了开仓，今天不再提");
@@ -334,8 +332,7 @@ async function propose(
 ): Promise<boolean> {
   try {
     const { orderId } = await ctx.okx.proposeOrder({ kind, order, why, minutes });
-    const until = ctx.now.getTime() + minutes * MINUTE;
-    state.asked = { id: orderId, instrument: order.instrument, until };
+    state.asked = { id: orderId, instrument: order.instrument };
     return true;
   } catch (e) {
     // Thrown on, it would come again every minute and nothing of this one be kept.

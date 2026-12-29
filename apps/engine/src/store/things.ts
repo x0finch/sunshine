@@ -7,8 +7,14 @@ import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 /** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
-/** How an order ended, as its strategy hears it. `void`: the owner rejected it, or it was never signed. */
-export type EndedOrder = { id: string; kind: "open" | "close" } & (Ended | { result: "void" });
+/** Why an order never got to the exchange: the owner rejected it, it was not signed in time, or the
+ * platform took it back. */
+export type Voided = "rejected" | "expired" | "withdrawn";
+/** How an order ended, as its strategy hears it. */
+export type EndedOrder = { id: string; kind: "open" | "close" } & (
+  | Ended
+  | { result: "void"; why: Voided }
+);
 
 export interface OrderData {
   id: string;
@@ -30,6 +36,8 @@ export interface OrderData {
   fill: string;
   /** What its capability said of how it ended; null while it has not, and for one that never got there. */
   ended: Ended | null;
+  /** Its time to be signed ran out. */
+  expired: boolean;
   windowEnds: string | null;
   /** When it was signed last. */
   since: string | null;

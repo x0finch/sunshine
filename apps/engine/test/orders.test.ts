@@ -221,9 +221,34 @@ does.orderEnded = (state, { order }) => void state.ended.push(order);
       result: "rejected",
       reason: expect.stringContaining("余额不足"),
     },
-    { id: never.id, kind: "open", result: "void" },
+    { id: never.id, kind: "open", result: "void", why: "rejected" },
   ]);
 });
+
+play(
+  "one that never got to the exchange says why: rejected, left unsigned, or taken back",
+  async (s) => {
+    const code = `
+does.orderEnded = (state, { order }) => void state.ended.push([order.result, order.why]);
+`;
+    await s.trading(trader({ code }));
+    const rejected = await s.buy();
+    expect(await s.ask("rejectOrder", rejected.id)).toMatchObject({ ok: true });
+    await s.until(() => s.trader.report.ended.length === 1);
+    await s.buy();
+    s.shift += 600;
+    await s.order("void");
+    await s.until(() => s.trader.report.ended.length === 2);
+    await s.buy();
+    expect(await s.command("pauseOpen")).toMatchObject({ ok: true });
+    await s.until(() => s.trader.report.ended.length === 3);
+    expect(s.trader.report.ended).toEqual([
+      ["void", "rejected"],
+      ["void", "expired"],
+      ["void", "withdrawn"],
+    ]);
+  },
+);
 
 play("a proposal goes when its ground does", async (s) => {
   await s.trading();

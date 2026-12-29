@@ -41,8 +41,9 @@ declare module "sunshine" {
       | { result: "unfilled" }
       /** The exchange did not take it. */
       | { result: "rejected"; reason: string }
-      /** It never got there: the owner rejected it, or it was not signed in time. */
-      | { result: "void" }
+      /** It never got there, and why: the owner rejected it, it was not signed in time, or the platform
+       * took it back, as when the owner pauses opening or changes a setting. */
+      | { result: "void"; why: "rejected" | "expired" | "withdrawn" }
     );
   /** Comes with an action that is for an agent. */
   export interface Told {

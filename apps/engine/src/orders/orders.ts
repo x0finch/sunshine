@@ -90,10 +90,13 @@ interface OrderCall extends OrderTools {
 }
 const ONE_AT_A_TIME = "上一张单还没有结束，一次只能有一张";
 
-export const endOf = ({ id, data: { kind, ended } }: Stored): EndedOrder => ({
-  ...{ id, kind },
-  ...(ended ?? { result: "void" }),
-});
+/** How it ended, for its strategy. One that never got to the exchange says why: its state says the
+ * owner rejected it, and of the others whether their time ran out. */
+export const endOf = ({ id, state, data: { kind, ended, expired } }: Stored): EndedOrder => {
+  if (ended) return { id, kind, ...ended };
+  const taken = expired ? "expired" : "withdrawn";
+  return { id, kind, result: "void", why: state === "rejected" ? "rejected" : taken };
+};
 /** What the owner reads of one that ended without a fill. */
 const noteOf = (ended: Ended): string =>
   ended.result === "rejected" ? cut(ended.reason, 200) : "这个价格没有人成交";
@@ -191,7 +194,7 @@ export class Orders {
       signatureSeconds: signatureSeconds,
       hash: hex(hash),
       createdAt: iso(now),
-      ...{ note: "", fill: "", ended: null, windowEnds: null, since: null },
+      ...{ note: "", fill: "", ended: null, expired: false, windowEnds: null, since: null },
     };
   }
 
@@ -501,7 +504,8 @@ export class Orders {
   expire(): void {
     const now = this.#store.now().getTime();
     for (const o of this.#store.all("order", ...UNSIGNED))
-      if (Date.parse(o.data.shown.expiresAt) <= now) this.#move(o, "EXPIRED");
+      if (Date.parse(o.data.shown.expiresAt) <= now)
+        this.#move(o, "EXPIRED", {}, { expired: true });
   }
 
   stop(): Promise<void> {
