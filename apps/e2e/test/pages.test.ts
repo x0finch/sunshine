@@ -15,17 +15,21 @@ const colourOf = () =>
 it("a chart of its own follows the finger, in the colours of the look chosen", async () => {
   await d.owner.go("/strategies/call-buyer");
   const own = d.owner.own();
-  const result = own.locator("#result");
-  await expect.poll(() => result.textContent()).toMatch(/^[亏赚] [\d.]+ BTC$/);
+  // The chart says in its name what comes of the price pointed at: to hold it to the end, and to
+  // sell it today.
+  const chart = own.getByRole("img", { name: /盈亏图/ });
+  const said = () => chart.getAttribute("aria-label");
+  await expect.poll(said).toMatch(/持有到期[亏赚] [\d.]+ BTC，现在卖出大约[亏赚] [\d.]+ BTC/);
+  await own.getByText("最多亏 0.001 BTC").waitFor();
+  await own.getByText("平值波动率 53%，低于你设的 55%").waitFor();
   await d.shot(d.owner, "phone-own-page");
-  const [was, line] = [await result.textContent(), own.locator(".here")];
+  const [was, line] = [await said(), own.locator(".here")];
   const at = await line.getAttribute("x1");
-  // Pointed at, the chart says what comes of the price there: nothing beside it is to be moved.
-  const chart = own.getByRole("img", { name: "到期盈亏图" });
+  // Pointed at, it says what comes of the price there: nothing beside it is to be moved.
   const box = (await chart.boundingBox())!;
-  await chart.hover({ position: { x: box.width - 8, y: box.height / 2 } });
+  await chart.hover({ position: { x: box.width - 12, y: box.height / 2 } });
   expect(await own.getByRole("slider").count()).toBe(0);
-  expect(await result.textContent()).not.toBe(was);
+  expect(await said()).not.toBe(was);
   expect(await line.getAttribute("x1")).not.toBe(at);
   // The page is as high as what it holds: nothing in it scrolls by itself.
   const room = await own

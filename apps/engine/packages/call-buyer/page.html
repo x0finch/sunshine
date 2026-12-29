@@ -1,101 +1,190 @@
-<p id="head" class="headline">—</p>
-<p id="sub" class="quiet"></p>
+<p id="none" class="quiet">现在没有持仓，在等波动率低的时候</p>
 
-<dl id="facts" hidden>
-  <div>
-    <dt id="nowName">现在赚了</dt>
-    <dd id="now"></dd>
-  </div>
-  <div>
-    <dt>最多亏</dt>
-    <dd id="most"></dd>
-  </div>
-  <div>
-    <dt>还剩</dt>
-    <dd id="left"></dd>
-  </div>
-</dl>
+<div id="sum" class="sum" hidden>
+  <b>买入看涨期权</b>
+  <p id="head"></p>
+  <p id="sub"></p>
+  <ul id="checks"></ul>
+</div>
 
 <section id="payoff" hidden>
-  <h2>到期那天会怎样</h2>
-  <svg id="chart" viewBox="0 0 340 150" role="img" aria-label="到期盈亏图"></svg>
-  <p>BTC 在 <output id="at"></output>：<strong id="result"></strong></p>
-  <ul class="plain">
-    <li><span class="dot ok"></span><span id="wins"></span></li>
-    <li><span class="dot bad"></span><span id="loses"></span></li>
-    <li><span class="dot here"></span><span id="room"></span></li>
-  </ul>
+  <svg id="chart" viewBox="0 0 340 230" role="img" aria-label="期权盈亏图"></svg>
+  <p class="legend">
+    <span><i class="end"></i>持有到期</span>
+    <span id="nowKey"><i class="now"></i>现在卖出（估算）</span>
+  </p>
+  <h2 class="big">接下来会怎样</h2>
+  <div id="cases"></div>
+  <h2 class="big" id="whyName">为什么这么做</h2>
+  <p id="why" class="why"></p>
 </section>
 
 <style>
-  .headline {
-    font-size: 1.25rem;
-    line-height: 1.4;
-    font-weight: 600;
-    color: var(--title);
-    margin: 0.25rem 0;
-    text-wrap: balance;
+  /* One card on the page, for what it comes to; everything under it is flat. */
+  .sum {
+    background: var(--card);
+    border-radius: 1.1rem;
+    padding: 1rem 1.1rem;
+    margin: 0.25rem 0 1.2rem;
   }
-  .plain {
+  .sum b {
+    display: block;
+    font-size: 1.1rem;
+    color: var(--title);
+    margin-bottom: 0.35rem;
+  }
+  .sum p {
+    margin: 0;
+    line-height: 1.7;
+    color: var(--muted-foreground);
+  }
+  .sum ul {
     list-style: none;
     padding: 0;
-    margin: 0.75rem 0 0;
+    margin: 0.7rem 0 0;
     display: grid;
-    gap: 0.45rem;
+    gap: 0.3rem;
   }
-  .plain li {
+  .sum li {
     display: flex;
+    align-items: center;
     gap: 0.6rem;
-    align-items: baseline;
   }
-  .dot {
+  .sum li svg {
+    width: 1.15rem;
+    height: 1.15rem;
     flex: none;
-    width: 0.55rem;
-    height: 0.55rem;
+  }
+  .sum li span {
+    color: var(--foreground);
+  }
+  .big {
+    font-size: 1.2rem;
+    font-weight: 600;
+    color: var(--title);
+    margin: 2rem 0 1rem;
+  }
+  .case {
+    display: flex;
+    gap: 0.9rem;
+    align-items: flex-start;
+    margin-bottom: 1.1rem;
+  }
+  .case i {
+    flex: none;
+    width: 2.9rem;
+    height: 2.9rem;
     border-radius: 50%;
+    background: var(--card);
+    display: grid;
+    place-items: center;
   }
-  .dot.ok {
-    background: var(--gain);
-  }
-  .dot.bad {
-    background: var(--loss);
-  }
-  .dot.here {
-    background: var(--info);
-  }
-  .loss {
-    fill: color-mix(in srgb, var(--loss) 22%, transparent);
-  }
-  .gain {
-    fill: color-mix(in srgb, var(--gain) 22%, transparent);
-  }
-  .line {
+  .case svg {
+    width: 1.3rem;
+    height: 1.3rem;
     fill: none;
-    stroke: var(--foreground);
+    stroke: currentColor;
     stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
   }
-  .zero {
-    stroke: var(--border);
+  .case b {
+    color: var(--title);
+    font-size: 1.02rem;
   }
-  .here {
-    stroke: var(--info);
-    stroke-dasharray: 4 3;
+  .case p {
+    margin: 0.1rem 0 0;
+    color: var(--muted-foreground);
+  }
+  .why {
+    margin: 0;
+    line-height: 1.7;
+    color: var(--muted-foreground);
+  }
+  .legend {
+    display: flex;
+    gap: 1.2rem;
+    margin: 0.3rem 0 0;
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
+  }
+  .legend i {
+    display: inline-block;
+    width: 1.3rem;
+    margin-right: 0.4rem;
+    vertical-align: middle;
+    border-top: 2px solid var(--foreground);
+  }
+  .legend i.now {
+    border-top-color: var(--info);
   }
   /* A finger along the chart moves the price; up and down it still scrolls the page. */
   #chart {
+    display: block;
+    width: 100%;
+    height: auto;
     touch-action: pan-y;
     cursor: crosshair;
+  }
+  #chart text {
+    font-size: 9.5px;
+    fill: var(--muted-foreground);
+  }
+  .loss {
+    fill: color-mix(in srgb, var(--loss) 18%, transparent);
+  }
+  .gain {
+    fill: color-mix(in srgb, var(--gain) 20%, transparent);
+  }
+  .grid {
+    stroke: var(--border);
+  }
+  .zero {
+    stroke: var(--muted-foreground);
+    stroke-opacity: 0.6;
+  }
+  .strike {
+    stroke: var(--muted-foreground);
+    stroke-dasharray: 2 4;
+  }
+  .end {
+    fill: none;
+    stroke: var(--foreground);
+    stroke-width: 2.2;
+    stroke-linejoin: round;
+  }
+  .today {
+    fill: none;
+    stroke: var(--info);
+    stroke-width: 1.8;
+    stroke-linejoin: round;
+  }
+  .here {
+    stroke: var(--muted-foreground);
+  }
+  .tip {
+    fill: var(--card);
+    stroke: var(--border);
   }
 </style>
 
 <script>
   const at = (id) => document.getElementById(id);
-  const [W, H] = [340, 150];
   const usd = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
   const btc = (n) => `${Number(Number(n).toFixed(5))} BTC`;
+  const says = (v) => `${v < 0 ? "亏" : "赚"} ${Number(Math.abs(v).toFixed(5))}`;
+  const DAY = 86400000;
+  const TICK =
+    '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m8 12.5 2.8 2.8L16 9.5" stroke="var(--background)" stroke-width="2.2" fill="none"/></svg>';
+  const MARK = {
+    gain: '<path d="M5 15l5-6 4 4 5-7"/><path d="M15 6h4v4"/>',
+    loss: '<path d="M5 9l5 6 4-4 5 7"/><path d="M15 18h4v-4"/>',
+  };
+  const [W, H, L, R, T, B] = [340, 230, 58, 8, 22, 26];
   let held = null;
-  /** The prices the chart spans, and the one pointed at. */
-  let [from, to, price] = [0, 0, 0];
+  /** What the chart is drawn from, and the price pointed at. */
+  let drawn = null;
+  let price = 0;
 
   function shape(position) {
     const [, , day, strike] = position.instrument.split("-");
@@ -105,70 +194,153 @@
     const even = Number(strike) / (1 - position.cost / coins);
     return { ...position, day, strike: Number(strike), coins, ends, even };
   }
-  /** What it makes at the end, in BTC: a call pays what it is above the strike, over the price. */
-  const made = (price) => (held.coins * Math.max(0, price - held.strike)) / price - held.cost;
+  /** What a call is worth today as a share of one BTC, by the usual formula: an estimate. */
+  function callNow(spot, strike, vol, days) {
+    const cdf = (z) => {
+      const t = 1 / (1 + 0.2316419 * Math.abs(z));
+      const d = 0.3989423 * Math.exp((-z * z) / 2);
+      const p =
+        d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+      return z > 0 ? 1 - p : p;
+    };
+    const sd = vol * Math.sqrt(days / 365);
+    const d1 = (Math.log(spot / strike) + (sd * sd) / 2) / sd;
+    return cdf(d1) - (strike / spot) * cdf(d1 - sd);
+  }
 
+  /** As options tools draw it: what it makes over the price, a line for holding it to the end and
+   * one for selling it today, all of both, and where it breaks even. */
   function draw() {
-    const x = (p) => ((p - from) / (to - from)) * W;
-    const top = Math.max(made(to), Number(held.cost)) * 1.15;
-    const y = (v) => H / 2 - (v / top) * (H / 2);
-    const steps = Array.from({ length: 86 }, (_, i) => from + ((to - from) * i) / 85);
+    const { from, to, spot, end, today } = drawn;
+    const x = (p) => L + ((p - from) / (to - from)) * (W - L - R);
+    const steps = Array.from({ length: 121 }, (_, i) => from + ((to - from) * i) / 120);
+    const all = steps.flatMap((p) => (today ? [end(p), today(p)] : [end(p)]));
+    const [most, least] = [Math.max(...all, 0), Math.min(...all, 0)];
+    const y = (v) => T + ((most - v) / (most - least)) * (H - T - B);
+    const line = (of) => steps.map((p) => `${x(p)},${y(of(p))}`).join("L");
     const area = (keep) =>
-      `M0,${y(0)}${steps.map((p) => `L${x(p)},${y(keep(made(p)))}`).join("")}L${W},${y(0)}Z`;
+      `M${x(from)},${y(0)}${steps.map((p) => `L${x(p)},${y(keep(end(p)))}`).join("")}L${x(to)},${y(0)}Z`;
+    const text = (px, py, words, how = "") => `<text x="${px}" y="${py}" ${how}>${words}</text>`;
+    const figure = (v) => `${v > 0 ? "+" : ""}${Number(v.toFixed(5))}`;
+    const rule = (v) =>
+      `<line class="${v === 0 ? "zero" : "grid"}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" />` +
+      text(L - 6, y(v) + 3, figure(v), 'text-anchor="end"');
+    const anchors = ["start", "middle", "end"];
+    const tick = (p, i) => text(x(p), H - 8, usd(p), `text-anchor="${anchors[i]}"`);
+    const px = x(price);
+    const [bw, bx] = [124, px > (L + W) / 2 ? px - 132 : px + 8];
+    const row = (top, name, v, ink) =>
+      text(bx + 9, top, name, `style="fill:${ink}"`) +
+      text(
+        bx + bw - 9,
+        top,
+        says(v),
+        `text-anchor="end" style="fill:var(--${v < 0 ? "loss" : "gain"})"`,
+      );
+    const first = price === spot ? "现在" : "BTC";
     at("chart").innerHTML = `
       <path class="loss" d="${area((v) => Math.min(v, 0))}" />
       <path class="gain" d="${area((v) => Math.max(v, 0))}" />
-      <line class="zero" x1="0" x2="${W}" y1="${y(0)}" y2="${y(0)}" />
-      <path class="line" d="M${steps.map((p) => `${x(p)},${y(made(p))}`).join("L")}" />
-      <line class="here" x1="${x(price)}" x2="${x(price)}" y1="0" y2="${H}" />`;
-    const v = made(price);
-    at("at").textContent = usd(price);
-    at("result").textContent = `${v < 0 ? "亏" : "赚"} ${Math.abs(v).toFixed(5)} BTC`;
-    at("result").style.color = v < 0 ? "var(--loss)" : "var(--gain)";
+      ${[most, 0, least].map(rule).join("")}
+      ${[from, held.strike, to].map(tick).join("")}
+      <line class="strike" x1="${x(held.strike)}" x2="${x(held.strike)}" y1="${T}" y2="${H - B}" />
+      ${text(x(held.strike), T - 8, "行权价", 'text-anchor="middle"')}
+      ${today ? `<path class="today" d="M${line(today)}" />` : ""}
+      <path class="end" d="M${line(end)}" />
+      <circle cx="${x(held.even)}" cy="${y(0)}" r="3.5" style="fill:var(--background);stroke:var(--foreground);stroke-width:1.5" />
+      ${text(x(held.even) + 6, y(0) + 13, `盈亏平衡 ${usd(held.even)}`)}
+      <line class="here" x1="${px}" x2="${px}" y1="${T}" y2="${H - B}" />
+      <circle cx="${px}" cy="${y(end(price))}" r="4" style="fill:var(--foreground)" />
+      ${today ? `<circle cx="${px}" cy="${y(today(price))}" r="4" style="fill:var(--info)" />` : ""}
+      <rect class="tip" x="${bx}" y="${T + 4}" width="${bw}" height="${today ? 54 : 40}" rx="7" />
+      ${text(bx + 9, T + 20, first, 'style="fill:var(--title);font-size:10px"')}
+      ${text(bx + bw - 9, T + 20, usd(price), 'text-anchor="end" style="fill:var(--title);font-size:10px"')}
+      ${row(T + 35, "持有到期", end(price), "var(--foreground)")}
+      ${today ? row(T + 49, "现在卖出", today(price), "var(--info)") : ""}`;
+    const sold = today ? `，现在卖出大约${says(today(price))} BTC` : "";
+    const label = `期权盈亏图。BTC 在 ${usd(price)}：持有到期${says(end(price))} BTC${sold}。左右滑动看别的价位`;
+    at("chart").setAttribute("aria-label", label);
   }
+
+  const check = (tone, words) => {
+    const li = document.createElement("li");
+    li.style.color = `var(--${tone})`;
+    li.innerHTML = TICK;
+    li.append(Object.assign(document.createElement("span"), { textContent: words }));
+    return li;
+  };
+  const one = (tone, when, then) => {
+    const row = Object.assign(document.createElement("div"), { className: "case" });
+    const mark = document.createElement("i");
+    mark.style.color = `var(--${tone})`;
+    mark.innerHTML = `<svg viewBox="0 0 24 24">${MARK[tone]}</svg>`;
+    const words = document.createElement("div");
+    words.append(
+      Object.assign(document.createElement("b"), { textContent: when }),
+      Object.assign(document.createElement("p"), { textContent: then }),
+    );
+    row.append(mark, words);
+    return row;
+  };
 
   sunshine.onState((state) => {
     const fresh = held === null;
     held = state.held && shape(state.held);
-    for (const id of ["payoff", "facts"]) at(id).hidden = held === null;
-    const spot = state.spot ? usd(state.spot) : "—";
-    const vol = state.iv === null ? "—" : `${state.iv}%`;
-    at("sub").textContent = `BTC 现在 ${spot}，平值波动率 ${vol}`;
-    if (held === null) {
-      at("head").textContent = "现在没有持仓，在等波动率低的时候";
-      return;
-    }
-    if (fresh) {
-      from = Math.round((held.strike * 0.7) / 500) * 500;
-      to = Math.round((held.strike * 1.5) / 500) * 500;
-      price = Math.round(state.spot / 500) * 500;
-    }
+    for (const id of ["sum", "payoff"]) at(id).hidden = held === null;
+    at("none").hidden = held !== null;
+    if (held === null) return;
+    const days = Math.max(0, (held.ends - Date.now()) / DAY);
     const day = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
-    at("head").textContent =
-      `买了 ${held.size} 张看涨期权，赌 BTC 在 ${day}前涨过 ${usd(held.even)}`;
-    const gain = state.worth === null ? null : state.worth - held.cost;
-    at("nowName").textContent = gain !== null && gain < 0 ? "现在亏了" : "现在赚了";
-    at("now").textContent = gain === null ? "没有买价" : btc(Math.abs(gain));
-    at("now").style.color = gain === null ? "" : gain < 0 ? "var(--loss)" : "var(--gain)";
-    at("most").textContent = btc(held.cost);
-    at("left").textContent = `${Math.max(0, (held.ends - Date.now()) / 86400000).toFixed(1)} 天`;
-    at("wins").textContent = `涨过 ${usd(held.even)}：开始赚，越涨赚越多`;
-    at("loses").textContent = `到期时不到 ${usd(held.strike)}：付出的 ${btc(held.cost)} 全亏掉`;
     const far = ((held.even - state.spot) / state.spot) * 100;
-    at("room").textContent =
-      far > 0
-        ? `现在离 ${usd(held.even)} 还差 ${far.toFixed(1)}%`
-        : `现在已经高过 ${usd(held.even)}`;
+    const room = far > 0 ? `离那条线还差 ${far.toFixed(1)}%` : "已经高过那条线";
+    at("head").textContent = `买了 ${held.size} 张，赌 BTC 在 ${day}前涨过 ${usd(held.even)}。`;
+    at("sub").textContent = `BTC 现在 ${usd(state.spot)}，${room}，还剩 ${days.toFixed(1)} 天。`;
+    const gain = state.worth === null ? null : state.worth - held.cost;
+    const now =
+      gain === null
+        ? check("muted-foreground", "现在没有买价，卖不出去")
+        : check(
+            gain < 0 ? "loss" : "gain",
+            `现在${gain < 0 ? "亏了" : "赚了"} ${btc(Math.abs(gain))}`,
+          );
+    at("checks").replaceChildren(check("muted-foreground", `最多亏 ${btc(held.cost)}`), now);
+    const times = Number((1 + state.takeProfit / 100).toFixed(2));
+    at("cases").replaceChildren(
+      one("gain", `涨过 ${usd(held.even)}`, "开始赚，越涨赚越多"),
+      one("gain", `值到成本的 ${times} 倍就止盈`, "不等到期，提出卖出，等你签名"),
+      one("loss", `到期不到 ${usd(held.strike)}`, `付出的 ${btc(held.cost)} 全部亏掉，不会亏更多`),
+    );
+    at("why").textContent = state.why ?? "";
+    for (const id of ["why", "whyName"]) at(id).hidden = !state.why;
+
+    // What it would bring if sold today needs the volatility and some time left.
+    const vol = state.iv === null || days <= 0 ? null : state.iv / 100;
+    at("nowKey").hidden = vol === null;
+    const round = (p) => Math.round(p / 500) * 500;
+    const spot = round(state.spot);
+    drawn = {
+      ...{ from: round(held.strike * 0.7), to: round(held.strike * 1.5), spot },
+      end: (p) => (held.coins * Math.max(0, p - held.strike)) / p - held.cost,
+      today: vol && ((p) => held.coins * callNow(p, held.strike, vol, days) - held.cost),
+    };
+    if (fresh) price = spot;
     draw();
   });
   // The price is the one under the pointer, or the finger.
   function point(e) {
-    if (held === null) return;
+    if (drawn === null) return;
+    const { from, to } = drawn;
     const box = at("chart").getBoundingClientRect();
-    const share = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
+    const across = ((e.clientX - box.left) / box.width) * W;
+    const share = Math.min(1, Math.max(0, (across - L) / (W - L - R)));
     price = Math.round((from + (to - from) * share) / 500) * 500;
     draw();
   }
   at("chart").addEventListener("pointermove", point);
   at("chart").addEventListener("pointerdown", point);
+  at("chart").addEventListener("pointerleave", () => {
+    if (drawn === null) return;
+    price = drawn.spot;
+    draw();
+  });
 </script>

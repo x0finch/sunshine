@@ -26,6 +26,8 @@ interface State {
   summary: string;
   iv: number | null;
   spot: number;
+  /** Why it bought what it holds, in the reader's words; empty while it holds nothing. */
+  why: string;
 }
 type Now = State & Readonly<Owned>;
 type On<K extends Action["type"]> = Action & { type: K };
@@ -38,7 +40,7 @@ type Moves = { [K in Action["type"]]?: Move<K> };
 
 export const initial: State = {
   ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quietUntil: 0 },
-  ...{ funds: 0, summary: "等机会", iv: null, spot: 0 },
+  ...{ funds: 0, summary: "等机会", iv: null, spot: 0, why: "" },
 };
 
 const DAY = 86_400_000;
@@ -159,6 +161,8 @@ async function maybeBuy(state: Now, ctx: Context, instrument: string | null): Pr
   const cost = plain(price.mul(size).mul(unit));
   state.asked = { id: orderId, instrument, size: plain(size), unit: plain(unit), cost };
   state.status = "opening";
+  const day = `${ctx.now.getUTCMonth() + 1} 月 ${ctx.now.getUTCDate()} 日`;
+  state.why = `${day}：平值波动率 ${state.iv}%，低于你设的 ${state.buyBelow}%，期权比平时便宜，所以花 ${cost} BTC 买入。`;
 }
 
 async function maybeSell(state: Now, ctx: Context): Promise<void> {
