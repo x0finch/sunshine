@@ -226,7 +226,9 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
   const [was, is] = [heights[0]!, heights.at(-1)!];
   const left = at[heights.findLastIndex((h) => h === was)]!;
   const came = at[heights.findIndex((h, i) => i > 0 && h === is)]!;
-  if (was !== is) expect(came - left).toBeGreaterThan(120);
+  // Of one height, there was no way to go.
+  const took = was === is ? Infinity : came - left;
+  expect(took).toBeGreaterThan(120);
   expect(Math.max(...deeper.aside)).toBeGreaterThan(40);
   expect(deeper.aside.at(-1)).toBe(0);
   expect(await list.count()).toBe(0);
