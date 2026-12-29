@@ -7,7 +7,7 @@ import { folder, INSTRUMENT, play, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
-const PACKAGES = ["vol-watch", "call-buyer", "idea-desk"];
+const PACKAGES = ["vol-watch", "call-buyer", "idea-desk", "sma-strike"];
 
 test("each is whole, and compiles against the types its manifest gives", () => {
   for (const id of PACKAGES) {
