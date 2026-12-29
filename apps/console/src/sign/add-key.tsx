@@ -3,14 +3,14 @@ import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
 import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/capabilities/sign";
-import { initial, label, step } from "@sunshine/shared/machine";
+import { label } from "@sunshine/shared/machine";
 import { type Envelope } from "@sunshine/shared/requests";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
-import { useRunning } from "@/machine";
+import { useRunning, useEach } from "@/machine";
 import { Do, Sheet } from "@/parts/sheet";
 import { useOf } from "@/words";
 import { alone } from "@sunshine/signing/alone";
@@ -42,15 +42,7 @@ export function AddKey(p: {
   const [unnamed, setUnnamed] = useState<KeyRecord | null>(null);
   const [called, setCalled] = useState("");
   const ask = useAsk();
-  const [state, setState] = useState(() => initial("confirmDialog"));
-  const now = useRef(state);
-  const move = (event: string) => {
-    const next = step("confirmDialog", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  };
+  const { state, send: move, again, now } = useEach("confirmDialog");
   useLayoutEffect(alone, []);
   const [capability, setCapability] = useState<string>(p.wanted?.capability ?? NAMES[0]![0]);
   const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(capability)[0]!);
@@ -118,10 +110,7 @@ export function AddKey(p: {
       move("RECEIVED");
       toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
-    if (now.current !== "undelivered") {
-      now.current = initial("confirmDialog");
-      setState(now.current);
-    }
+    if (now() !== "undelivered") again();
   };
 
   if (at === "naming" && unnamed) {

@@ -1,5 +1,6 @@
 import type { RequestState } from "@sunshine/shared/views";
-import { initial, label, step } from "@sunshine/shared/machine";
+import { label } from "@sunshine/shared/machine";
+import { useEach } from "@/machine";
 import { ANSWERED_HERE, needsPasskey, REQUEST_SECONDS } from "@sunshine/shared/requests";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -78,35 +79,29 @@ export const useAsk = () => useContext(Context);
 
 export function Confirms({ children }: { children: ReactNode }) {
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [state, setState] = useState(() => initial("confirmDialog"));
+  const { state, send: move, again } = useEach("confirmDialog");
   const [why, setWhy] = useState("");
   const [values, setValues] = useState<Record<string, Value>>({});
   const closed = useRef(0);
   const shown = useRef(false);
-  const now = useRef(state);
   /** Which question is open: an answer to one that was left does not move the next. */
   const nth = useRef(0);
   const me = useMe();
   const client = useQueryClient();
   const goTo = useNavigate();
 
-  const move = useCallback((event: string) => {
-    const next = step("confirmDialog", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  }, []);
-  const open = useCallback((a: Ask) => {
-    if (a.page && (shown.current || Date.now() - closed.current < REST_MS)) return;
-    setValues(a.fill?.values ?? {});
-    nth.current++;
-    now.current = initial("confirmDialog");
-    setState(now.current);
-    setWhy("");
-    // A question of its own each time, also when the same is asked again.
-    setAsk({ ...a, nth: nth.current });
-  }, []);
+  const open = useCallback(
+    (a: Ask) => {
+      if (a.page && (shown.current || Date.now() - closed.current < REST_MS)) return;
+      setValues(a.fill?.values ?? {});
+      nth.current++;
+      again();
+      setWhy("");
+      // A question of its own each time, also when the same is asked again.
+      setAsk({ ...a, nth: nth.current });
+    },
+    [again],
+  );
   useEffect(() => {
     if (shown.current && !ask) closed.current = Date.now();
     shown.current = ask !== null;

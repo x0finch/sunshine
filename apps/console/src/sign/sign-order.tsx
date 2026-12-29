@@ -5,7 +5,8 @@ import {
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
 import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/capabilities/sign";
-import { initial, label, step } from "@sunshine/shared/machine";
+import { label } from "@sunshine/shared/machine";
+import { useEach } from "@/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import { type Envelope, type Locked } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
@@ -68,7 +69,7 @@ const secondsOf = (capability: string): number => signerOf(capability)?.signatur
 export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useMe();
   const client = useQueryClient();
-  const [state, setState] = useState(() => initial("signingPage"));
+  const { state, send: move, now } = useEach("signingPage");
   useLayoutEffect(alone, []);
   const [page, setPage] = useState<{ order: OrderRecord; engine: string } | null>(null);
   const [key, setKey] = useState<Locked | null>(null);
@@ -86,16 +87,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const [tapped, setTapped] = useState(false);
   /** The finger on the slide, where it came down, and when it leaves. */
   const pressed = useRef<{ x: number; until: Promise<void> } | null>(null);
-  const now = useRef(state);
   const [, tick] = useState(0);
-
-  const move = useCallback((event: string) => {
-    const next = step("signingPage", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -103,12 +95,12 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       setAhead(off);
       const r = await readOrder(id);
       const { order } = r;
-      const held = whyNot(r, now.current === "submitting");
+      const held = whyNot(r, now() === "submitting");
       setBlocked(held);
-      if (now.current === "submitting") return;
+      if (now() === "submitting") return;
       // The order being read stays as it is: only whether it can still be signed is news.
       setPage((p) => ({
-        order: SHOWN.includes(now.current) && p ? p.order : order,
+        order: SHOWN.includes(now()) && p ? p.order : order,
         engine: r.sealKey,
       }));
       const open = ["waiting", "resign"].includes(order.state);
@@ -126,15 +118,15 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       move("LOAD_FAILED");
       move("HELD");
     }
-  }, [id, move]);
+  }, [id, move, now]);
   useEffect(() => {
     // It sets state only once the server has answered.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
     const reads = ["loading", ...SHOWN, "submitting"];
-    const t = setInterval(() => reads.includes(now.current) && void load(), 3000);
+    const t = setInterval(() => reads.includes(now()) && void load(), 3000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, now]);
   const o = page?.order;
   const close = useRef(onClose);
   useEffect(() => {
@@ -258,7 +250,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
                   await pressed.current?.until;
                   await sign();
                   // The thumb goes back, to be slid again.
-                  if (now.current !== "done") throw new Error("not handed over");
+                  if (now() !== "done") throw new Error("not handed over");
                 }}
               >
                 {state === "loading" ? "正在读取" : "滑动签名并发送"}

@@ -1,9 +1,10 @@
 import type { KeyRecord } from "@sunshine/shared/records";
-import { initial, label, step } from "@sunshine/shared/machine";
+import { label } from "@sunshine/shared/machine";
+import { useEach } from "@/machine";
 import { type Envelope } from "@sunshine/shared/requests";
 import { exchangeName, secretWord, signerOf } from "@sunshine/capabilities/sign";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
@@ -18,15 +19,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
   const word = `${secretWord(of.capability, of.secret)}密钥`;
   const me = useMe();
   const client = useQueryClient();
-  const [state, setState] = useState(() => initial("confirmDialog"));
-  const now = useRef(state);
-  const move = (event: string) => {
-    const next = step("confirmDialog", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  };
+  const { state, send: move, again } = useEach("confirmDialog");
 
   useLayoutEffect(alone, []);
 
@@ -58,8 +51,7 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
       move("RECEIVED");
       toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
-    now.current = initial("confirmDialog");
-    setState(now.current);
+    again();
   };
 
   return (
