@@ -93,6 +93,8 @@ it("with its key dead a strategy says so, and closing does not pretend", async (
   await d.owner.menu("平仓");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "确定" }).click();
   await d.owner.sees("没有做成");
+  // Under the sheet, the page says why.
+  await d.owner.away();
   await d.owner.status("只读密钥不能用");
   await d.shot(d.owner, "phone-dead-key");
   await d.owner.go("/");

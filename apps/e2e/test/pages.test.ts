@@ -81,7 +81,7 @@ it("what it is not allowed to ask for is dropped", async () => {
 
 it("a version that changes only what is shown says so, and is shown without a restart", async () => {
   const files = eager();
-  const page = files[PAGE]!.replace("<h2>持仓</h2>", "<h2>现在拿着的</h2>");
+  const page = files[PAGE]!.replace("<b>买入看涨期权</b>", "<b>现在拿着的</b>");
   await d.agent.submit({ ...files, [PAGE]: page }, "换一个标题", "call-buyer@1");
   await d.owner.go("/versions/call-buyer@2");
   await d.owner.sees("只改了展示，交易代码和权限都没有变");
