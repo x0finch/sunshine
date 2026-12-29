@@ -26,12 +26,15 @@ const TOO_LATE = "这张单快过期了，不能再签名";
 /** The slide is at its end before the finger has left it, and a browser asks for a passkey only once
  * it has: https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event */
 const lifted = () =>
-  new Promise<void>((done) => {
+  new Promise<number>((done) => {
     const go = new AbortController();
-    const end = () => (go.abort(), done());
+    const end = (e: Event) => (go.abort(), done((e as PointerEvent).clientX));
     for (const e of ["pointerup", "pointercancel"])
       addEventListener(e, end, { capture: true, signal: go.signal });
   });
+/** How much of the way the finger must have gone when it leaves. The slide itself takes less for
+ * enough, and a flick from half the way: what signs a trade takes the whole way and nothing else. */
+const WHOLE = 0.98;
 
 /** How long it says that the order was handed over, before it closes. */
 const SAID = 1000;
@@ -86,7 +89,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   /** A button instead of the slide, for who tapped it. */
   const [tapped, setTapped] = useState(false);
   /** The finger on the slide, where it came down, and when it leaves. */
-  const pressed = useRef<{ x: number; until: Promise<void> } | null>(null);
+  const pressed = useRef<{ x: number; way: number; until: Promise<number> } | null>(null);
   const [, tick] = useState(0);
 
   const load = useCallback(async () => {
@@ -231,7 +234,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               // Slid over, it is never the start of pulling down the sheet.
               data-base-ui-swipe-ignore=""
               onPointerDownCapture={(e) => {
-                pressed.current = { x: e.clientX, until: lifted() };
+                const thumb = e.currentTarget.querySelector("[data-glass-slide=thumb]");
+                const track = thumb?.parentElement;
+                const way = thumb && track ? track.clientWidth - thumb.clientWidth : 0;
+                pressed.current = { x: e.clientX, way, until: lifted() };
               }}
               onClick={(e) => {
                 const moved = Math.abs(e.clientX - (pressed.current?.x ?? -99));
@@ -247,7 +253,13 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
                 fillClassName="bg-primary text-primary-foreground"
                 className="w-full"
                 onConfirm={async () => {
-                  await pressed.current?.until;
+                  const finger = pressed.current;
+                  pressed.current = null;
+                  // Without a finger it was the keyboard, which has no way to go.
+                  if (finger) {
+                    const leftAt = await finger.until;
+                    if (leftAt - finger.x < finger.way * WHOLE) throw new Error("stopped short");
+                  }
                   await sign();
                   // The thumb goes back, to be slid again.
                   if (now() !== "done") throw new Error("not handed over");

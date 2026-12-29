@@ -33,6 +33,8 @@ it("closing takes a second signature: a slide that stops short sends nothing, an
   await d.owner.toSign(id);
   const { page } = d.owner;
   const thumb = d.owner.thumb();
+  // It is there once the order is read.
+  await d.owner.slider().waitFor();
   const start = (await thumb.boundingBox())!.x;
   await d.owner.slide(0.9);
   await expect.poll(async () => Math.abs((await thumb.boundingBox())!.x - start) < 1).toBe(true);

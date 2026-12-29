@@ -43,7 +43,9 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
     expect(box.x + box.width).toBeLessThanOrEqual(PHONE.viewport!.width);
   };
   const sheet = d.owner.page.getByRole("dialog");
-  await whole(sheet.getByText("只读密钥", { exact: true }));
+  // The word on the row, not the name the picker beside it carries to be read out.
+  const onRow = sheet.locator(":not([data-slot=select-label])");
+  await whole(sheet.getByText("只读密钥", { exact: true }).and(onRow));
   const button = d.owner.picked("只读密钥");
   await whole(button);
   const [outer, name] = [await button.boundingBox(), await button.getByText(/很长/).boundingBox()];
