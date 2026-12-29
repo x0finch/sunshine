@@ -251,7 +251,7 @@ function Keys() {
             maxLength={40}
             aria-label="名字"
             value={naming?.name ?? ""}
-            onChange={(e) => naming && setNaming({ ...naming, name: e.target.value })}
+            onValueChange={(name) => naming && setNaming({ ...naming, name })}
           />
         </form>
       </Sheet>

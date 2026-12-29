@@ -159,7 +159,7 @@ export function AddKey(p: {
             aria-label="账户名字"
             placeholder={usual}
             value={called}
-            onChange={(e) => setCalled(e.target.value)}
+            onValueChange={setCalled}
           />
         </form>
       </Sheet>
@@ -224,8 +224,8 @@ export function AddKey(p: {
               enterKeyHint="next"
               spellCheck={false}
               value={values[f.name] ?? ""}
-              onChange={(e) => {
-                setValues((v) => ({ ...v, [f.name]: e.target.value }));
+              onValueChange={(typed) => {
+                setValues((v) => ({ ...v, [f.name]: typed }));
                 setWrong(({ [f.name]: _, ...rest }) => rest);
               }}
             />
@@ -243,7 +243,7 @@ export function AddKey(p: {
             maxLength={40}
             placeholder="可选"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
           />
         </label>
       </form>

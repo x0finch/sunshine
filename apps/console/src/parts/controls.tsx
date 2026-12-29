@@ -39,7 +39,12 @@ function next(e: KeyboardEvent<HTMLInputElement>) {
   const fields = [...(form?.querySelectorAll("input") ?? [])];
   fields[fields.indexOf(e.currentTarget) + 1]?.focus();
 }
-export const Input = ({ className, ...p }: Omit<ComponentProps<typeof GlassInput>, "size">) => (
+/** A field whose text is the page's own takes each change by `onValueChange`. By `onChange` the field
+ * under it takes the first change back, so that is not offered. */
+export const Input = ({
+  className,
+  ...p
+}: Omit<ComponentProps<typeof GlassInput>, "size" | "onChange">) => (
   <GlassInput
     enterKeyHint="done"
     onKeyDown={next}

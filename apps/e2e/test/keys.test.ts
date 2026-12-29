@@ -135,7 +135,8 @@ it("a name as long as allowed leaves the page whole", async () => {
   await d.owner.page.getByLabel("名字").fill("");
   await d.owner.press("保存");
   await d.owner.sees("先写名字");
-  await d.owner.page.getByLabel("名字").fill(long);
+  // The message that says so has the word in its name too.
+  await d.owner.page.getByLabel("名字", { exact: true }).fill(long);
   await d.owner.press("保存");
   const row = d.owner.page.getByRole("button", { name: new RegExp(`^${long}`) });
   await row.waitFor();

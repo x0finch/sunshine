@@ -139,8 +139,7 @@ export function Filled(o: {
             aria-label={p.label}
             value={typed}
             inputMode={typeof p.default === "number" ? "decimal" : "text"}
-            onChange={(e) => {
-              const said = e.target.value;
+            onValueChange={(said) => {
               setTyped(said);
               // What is no number stays as it was typed, and cannot be signed.
               const n = Number(said);

@@ -162,7 +162,7 @@ function People() {
             aria-label="名字"
             placeholder={adding === "invite" ? "名字" : "名字，比如 claude"}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
           />
         </form>
       </Sheet>

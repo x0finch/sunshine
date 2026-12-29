@@ -32,14 +32,15 @@ it("the question before a command goes through every state it has", async () => 
       new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
   });
   await dialog().getByRole("button", { name: "确定" }).click();
-  await dialog().getByText("签名中").waitFor();
+  // The button says how far it is; glass writes a word twice, once to be seen and once to be read out.
+  await dialog().getByRole("button", { name: "签名中" }).waitFor();
   seen.add("signing");
   await d.owner.sees("什么都没改");
   await d.owner.finger(true);
 
   say("waiting");
   await dialog().getByRole("button", { name: "确定" }).click();
-  await dialog().getByText("等引擎收到").waitFor();
+  await dialog().getByRole("button", { name: "等引擎收到" }).waitFor();
   seen.add("sending");
   say("expired");
   await d.owner.sees("引擎没有回复。先别再点");
