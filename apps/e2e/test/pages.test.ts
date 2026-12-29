@@ -21,8 +21,9 @@ it("a chart of its own follows the finger, in the colours of the look chosen", a
   const [was, line] = [await result.textContent(), own.locator(".here")];
   const at = await line.getAttribute("x1");
   // Pointed at, the chart says what comes of the price there: nothing beside it is to be moved.
-  const box = (await own.getByRole("img", { name: "到期盈亏图" }).boundingBox())!;
-  await d.owner.page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 5 });
+  const chart = own.getByRole("img", { name: "到期盈亏图" });
+  const box = (await chart.boundingBox())!;
+  await chart.hover({ position: { x: box.width - 8, y: box.height / 2 } });
   expect(await own.getByRole("slider").count()).toBe(0);
   expect(await result.textContent()).not.toBe(was);
   expect(await line.getAttribute("x1")).not.toBe(at);

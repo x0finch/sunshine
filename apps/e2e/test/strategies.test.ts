@@ -196,8 +196,9 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
   const film = () =>
     sheet.evaluate(
       (e) =>
-        new Promise<{ heights: number[]; aside: number[] }>((done) => {
-          const seen = { heights: [(e as HTMLElement).offsetHeight], aside: [] as number[] };
+        new Promise<{ heights: number[]; at: number[]; aside: number[] }>((done) => {
+          const first = (e as HTMLElement).offsetHeight;
+          const seen = { heights: [first], at: [performance.now()], aside: [] as number[] };
           (e as HTMLElement).dataset.filmed = "";
           let still = 0;
           const look = () => {
@@ -207,6 +208,7 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
               seen.aside.push(Math.abs(new DOMMatrix(getComputedStyle(leaf).transform).m41));
             still = now === seen.heights.at(-1) ? still + 1 : 0;
             seen.heights.push(now);
+            seen.at.push(performance.now());
             const came = seen.aside.some((a) => a > 0) && seen.aside.at(-1) === 0;
             if (still > 20 && came) done(seen);
             else requestAnimationFrame(look);
@@ -214,17 +216,18 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
           requestAnimationFrame(look);
         }),
     );
-  /** The most it moved from one frame to the next. */
-  const jump = (all: number[]) => Math.max(...all.slice(1).map((h, i) => Math.abs(h - all[i]!)));
   const going = film();
   await page.locator("[data-filmed]").waitFor();
   await sheet.getByRole("button", { name: "参数" }).click();
   const deeper = await going;
   await sheet.getByRole("heading", { name: "参数" }).waitFor();
-  // Neither jumps: the sheet is led to its new height, never half the way in one frame, and the
-  // page comes from the side.
-  const way = Math.abs(deeper.heights.at(-1)! - deeper.heights[0]!);
-  expect(jump(deeper.heights)).toBeLessThanOrEqual(Math.max(6, way / 2));
+  // Neither jumps. The sheet takes its time to the new height, where a jump is there in a frame,
+  // and the page comes from the side.
+  const { heights, at } = deeper;
+  const [was, is] = [heights[0]!, heights.at(-1)!];
+  const left = at[heights.findLastIndex((h) => h === was)]!;
+  const came = at[heights.findIndex((h, i) => i > 0 && h === is)]!;
+  if (was !== is) expect(came - left).toBeGreaterThan(120);
   expect(Math.max(...deeper.aside)).toBeGreaterThan(40);
   expect(deeper.aside.at(-1)).toBe(0);
   expect(await list.count()).toBe(0);
