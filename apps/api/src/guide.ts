@@ -106,8 +106,9 @@ remark, actions for a row of buttons. For the rest use the variables, never a co
   --info --coin-2 --coin-3 --gain --loss --warning --radius
 In a canvas read them with getComputedStyle(document.documentElement). The page is as wide as the
 phone and as high as it needs to be. Handlers go in a script: an attribute such as onclick never runs.
-The platform draws the title, the state, a menu with every button, the orders and the parameters itself,
-so leave those out. Never ask for a key or a password.
+The platform draws the title, the state and the orders itself, and a menu beside the title that holds
+every button and every parameter: the page shows, and what the owner does is in that menu. So leave
+those out, and put no button on the page. Never ask for a key or a password.
 
 ## Before you submit
 

@@ -17,8 +17,6 @@
 <h2>隐含波动率（%），按到期日和行权价</h2>
 <table id="surface"></table>
 
-<div class="actions"><button id="look">马上检查</button></div>
-
 <style>
   #surface td {
     text-align: center;
@@ -99,5 +97,4 @@
     drawSurface(state);
     drawLine(state.alertIv);
   });
-  at("look").addEventListener("click", () => sunshine.dispatch("look"));
 </script>

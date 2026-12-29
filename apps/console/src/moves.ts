@@ -34,6 +34,12 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
     // Before the router, which hears of it too.
     { capture: true },
   );
+  // A page that gives way before it has come in is no fault: the browser drops the move that was
+  // under way and says so by turning its promise down, which nobody waits for.
+  addEventListener("unhandledrejection", (e) => {
+    const { name, message } = Object(e.reason) as { name?: string; message?: string };
+    if (name === "AbortError" && message?.includes("Transition was skipped")) e.preventDefault();
+  });
   const keep = () => {
     trail.set(indexOf(here), here.pathname);
     if (isPlace(here.pathname)) left.set(here.pathname, here.href);

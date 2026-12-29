@@ -33,11 +33,6 @@
   </div>
 </dl>
 
-<div class="actions" id="actions" hidden>
-  <button id="half">平一半</button>
-  <button id="all" class="danger">全部平仓</button>
-</div>
-
 <style>
   .loss {
     fill: color-mix(in srgb, var(--loss) 22%, transparent);
@@ -96,7 +91,7 @@
   sunshine.onState((state) => {
     const fresh = held === null;
     held = state.held && shape(state.held);
-    for (const id of ["payoff", "held", "actions"]) at(id).hidden = held === null;
+    for (const id of ["payoff", "held"]) at(id).hidden = held === null;
     at("none").hidden = held !== null;
     at("spot").textContent = state.spot
       ? `$${Math.round(state.spot).toLocaleString("en-US")}`
@@ -119,6 +114,4 @@
     draw();
   });
   at("price").addEventListener("input", draw);
-  at("half").addEventListener("click", () => sunshine.dispatch("close", { share: 50 }));
-  at("all").addEventListener("click", () => sunshine.dispatch("close", { share: 100 }));
 </script>

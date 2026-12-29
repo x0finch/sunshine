@@ -19,12 +19,29 @@ export const fast =
       ]),
     ),
   });
+/** Buttons on its own page. A strategy has none there, for what the owner does is in the menu; a page
+ * may ask all the same, and the drills hold the platform to what it does with that. */
+const ASKS = `
+<div class="actions">
+  <button id="half">平一半</button>
+  <button id="all" class="danger">全部平仓</button>
+</div>
+<script>
+  document.getElementById("half").addEventListener("click", () => sunshine.dispatch("close", { share: 50 }));
+  document.getElementById("all").addEventListener("click", () => sunshine.dispatch("close", { share: 100 }));
+</script>
+`;
 /** A trader that looks for the next chance at once, so a drill never waits for an order. */
 export const eager = (more: object = {}, every = 1): Record<string, string> => {
   const files = example("call-buyer", fast(every, more));
   const quiet = "ctx.now.getTime() < state.quietUntil";
   expect(files["strategy.ts"]).toContain(quiet);
-  return { ...files, "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "false") };
+  const page = files["page.html"]! + ASKS;
+  return {
+    ...files,
+    "page.html": page,
+    "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "false"),
+  };
 };
 
 export class Drill {
