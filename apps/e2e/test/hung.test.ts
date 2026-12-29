@@ -13,7 +13,7 @@ it("one that was only left in a hurry is no page that hung", async () => {
     await d.owner.page.waitForTimeout(ms);
     await d.owner.page.reload();
   }
-  await d.owner.own().getByText("持仓").first().waitFor();
+  await d.owner.own().getByText("平值波动率").first().waitFor();
   expect(await d.owner.page.getByText("这个页面上次卡住了").count()).toBe(0);
 });
 
@@ -37,5 +37,5 @@ it("a page that hangs is taken down, and opened again only by hand", async () =>
   expect(await d.owner.page.locator("iframe").count()).toBe(0);
   await d.shot(d.owner, "phone-hung");
   await d.owner.press("打开");
-  await d.owner.own().getByText("持仓").first().waitFor();
+  await d.owner.own().getByText("平值波动率").first().waitFor();
 });

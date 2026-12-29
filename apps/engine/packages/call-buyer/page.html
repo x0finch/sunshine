@@ -1,34 +1,68 @@
-<section id="payoff" hidden>
-  <h2>到期盈亏</h2>
-  <svg id="chart" viewBox="0 0 340 150" role="img" aria-label="到期盈亏图"></svg>
-  <p>到期时 BTC 在 <output id="at"></output>：<strong id="result"></strong></p>
-</section>
+<p id="head" class="headline">—</p>
+<p id="sub" class="quiet"></p>
 
-<h2>持仓</h2>
-<p id="none" class="quiet">现在没有</p>
-<table id="held" hidden>
-  <tr>
-    <th>合约</th>
-    <th>张数</th>
-    <th>成本</th>
-    <th>现在值</th>
-  </tr>
-  <tr id="row"></tr>
-</table>
-
-<h2>行情</h2>
-<dl>
+<dl id="facts" hidden>
   <div>
-    <dt>BTC 价格</dt>
-    <dd id="spot">—</dd>
+    <dt id="nowName">现在赚了</dt>
+    <dd id="now"></dd>
   </div>
   <div>
-    <dt>平值波动率</dt>
-    <dd id="iv">—</dd>
+    <dt>最多亏</dt>
+    <dd id="most"></dd>
+  </div>
+  <div>
+    <dt>还剩</dt>
+    <dd id="left"></dd>
   </div>
 </dl>
 
+<section id="payoff" hidden>
+  <h2>到期那天会怎样</h2>
+  <svg id="chart" viewBox="0 0 340 150" role="img" aria-label="到期盈亏图"></svg>
+  <p>BTC 在 <output id="at"></output>：<strong id="result"></strong></p>
+  <ul class="plain">
+    <li><span class="dot ok"></span><span id="wins"></span></li>
+    <li><span class="dot bad"></span><span id="loses"></span></li>
+    <li><span class="dot here"></span><span id="room"></span></li>
+  </ul>
+</section>
+
 <style>
+  .headline {
+    font-size: 1.25rem;
+    line-height: 1.4;
+    font-weight: 600;
+    color: var(--title);
+    margin: 0.25rem 0;
+    text-wrap: balance;
+  }
+  .plain {
+    list-style: none;
+    padding: 0;
+    margin: 0.75rem 0 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+  .plain li {
+    display: flex;
+    gap: 0.6rem;
+    align-items: baseline;
+  }
+  .dot {
+    flex: none;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+  }
+  .dot.ok {
+    background: var(--gain);
+  }
+  .dot.bad {
+    background: var(--loss);
+  }
+  .dot.here {
+    background: var(--info);
+  }
   .loss {
     fill: color-mix(in srgb, var(--loss) 22%, transparent);
   }
@@ -57,6 +91,8 @@
 <script>
   const at = (id) => document.getElementById(id);
   const [W, H] = [340, 150];
+  const usd = (n) => `$${Math.round(n).toLocaleString("en-US")}`;
+  const btc = (n) => `${Number(Number(n).toFixed(5))} BTC`;
   let held = null;
   /** The prices the chart spans, and the one pointed at. */
   let [from, to, price] = [0, 0, 0];
@@ -64,7 +100,10 @@
   function shape(position) {
     const [, , day, strike] = position.instrument.split("-");
     const coins = position.size * position.unit;
-    return { ...position, day, strike: Number(strike), coins };
+    const ends = Date.UTC(2000 + +day.slice(0, 2), day.slice(2, 4) - 1, +day.slice(4), 8);
+    // Above this it has made back what it cost.
+    const even = Number(strike) / (1 - position.cost / coins);
+    return { ...position, day, strike: Number(strike), coins, ends, even };
   }
   /** What it makes at the end, in BTC: a call pays what it is above the strike, over the price. */
   const made = (price) => (held.coins * Math.max(0, price - held.strike)) / price - held.cost;
@@ -83,7 +122,7 @@
       <path class="line" d="M${steps.map((p) => `${x(p)},${y(made(p))}`).join("L")}" />
       <line class="here" x1="${x(price)}" x2="${x(price)}" y1="0" y2="${H}" />`;
     const v = made(price);
-    at("at").textContent = `$${price.toLocaleString("en-US")}`;
+    at("at").textContent = usd(price);
     at("result").textContent = `${v < 0 ? "亏" : "赚"} ${Math.abs(v).toFixed(5)} BTC`;
     at("result").style.color = v < 0 ? "var(--loss)" : "var(--gain)";
   }
@@ -91,26 +130,35 @@
   sunshine.onState((state) => {
     const fresh = held === null;
     held = state.held && shape(state.held);
-    for (const id of ["payoff", "held"]) at(id).hidden = held === null;
-    at("none").hidden = held !== null;
-    at("spot").textContent = state.spot
-      ? `$${Math.round(state.spot).toLocaleString("en-US")}`
-      : "—";
-    at("iv").textContent = state.iv === null ? "—" : `${state.iv}%`;
-    if (held === null) return;
+    for (const id of ["payoff", "facts"]) at(id).hidden = held === null;
+    const spot = state.spot ? usd(state.spot) : "—";
+    const vol = state.iv === null ? "—" : `${state.iv}%`;
+    at("sub").textContent = `BTC 现在 ${spot}，平值波动率 ${vol}`;
+    if (held === null) {
+      at("head").textContent = "现在没有持仓，在等波动率低的时候";
+      return;
+    }
     if (fresh) {
       from = Math.round((held.strike * 0.7) / 500) * 500;
       to = Math.round((held.strike * 1.5) / 500) * 500;
       price = Math.round(state.spot / 500) * 500;
     }
-    const month = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
-    const cells = [
-      `${held.strike.toLocaleString("en-US")} 看涨 ${month}`,
-      ...[held.size, held.cost, state.worth ?? "没有买价"],
-    ];
-    at("row").replaceChildren(
-      ...cells.map((c) => Object.assign(document.createElement("td"), { textContent: c })),
-    );
+    const day = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
+    at("head").textContent =
+      `买了 ${held.size} 张看涨期权，赌 BTC 在 ${day}前涨过 ${usd(held.even)}`;
+    const gain = state.worth === null ? null : state.worth - held.cost;
+    at("nowName").textContent = gain !== null && gain < 0 ? "现在亏了" : "现在赚了";
+    at("now").textContent = gain === null ? "没有买价" : btc(Math.abs(gain));
+    at("now").style.color = gain === null ? "" : gain < 0 ? "var(--loss)" : "var(--gain)";
+    at("most").textContent = btc(held.cost);
+    at("left").textContent = `${Math.max(0, (held.ends - Date.now()) / 86400000).toFixed(1)} 天`;
+    at("wins").textContent = `涨过 ${usd(held.even)}：开始赚，越涨赚越多`;
+    at("loses").textContent = `到期时不到 ${usd(held.strike)}：付出的 ${btc(held.cost)} 全亏掉`;
+    const far = ((held.even - state.spot) / state.spot) * 100;
+    at("room").textContent =
+      far > 0
+        ? `现在离 ${usd(held.even)} 还差 ${far.toFixed(1)}%`
+        : `现在已经高过 ${usd(held.even)}`;
     draw();
   });
   // The price is the one under the pointer, or the finger.

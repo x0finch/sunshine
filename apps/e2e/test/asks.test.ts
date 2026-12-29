@@ -60,5 +60,5 @@ it("a page that was still on its way does not come while a key is typed", async 
   expect(await page.locator("iframe").count()).toBe(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await d.owner.page.reload();
-  await d.owner.own().getByText("持仓").first().waitFor();
+  await d.owner.own().getByText("平值波动率").first().waitFor();
 });
