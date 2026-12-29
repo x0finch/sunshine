@@ -190,8 +190,9 @@ are submitted and approved like any other.
   and none may withdraw.
 - No capability sees a key. It asks for a signature (`on.sign("read", query)`) and gets a signed request; what
   the owner signs is an order, which names its secret (`create({ secret: "trade", … })`) and is sent with
-  that key alone. How it is signed the capability's own
-  exchange says (`signs`), which only computes.
+  that key alone. How it is signed its signer says (`SIGNERS` in `sign.ts`),
+  which only computes and is written once; beside its tools a capability with secrets says only how a key
+  is asked what it may do (`readKeyInfo`).
 - The engine lends a capability its orders (`create`, `on`), and the capability hands back one function, `onOrder`.
   It is woken by a message, `signed` or `look`, does one step and says what follows (`send`,
   `again`, `end`), so how an order goes is read in one place, in the capability's file. `orders.ts` knows no

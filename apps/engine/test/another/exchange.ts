@@ -120,20 +120,17 @@ const another = capability({
   title: "另一家",
   origins: [HOST],
   secrets,
-  signs: {
-    format,
-    async readKeyInfo({ url, ...how }, on) {
-      const answer = await on.fetch(url, how);
-      const { can, account } = answer as { can: string[]; account: string };
-      const [trade, withdraw] = [can.includes("trade"), can.includes("withdraw")];
-      return {
-        can: { trade, withdraw, more: trade },
-        account,
-        main: true,
-        label: "",
-        idleDays: null,
-      };
-    },
+  async readKeyInfo({ url, ...how }, on) {
+    const answer = await on.fetch(url, how);
+    const { can, account } = answer as { can: string[]; account: string };
+    const [trade, withdraw] = [can.includes("trade"), can.includes("withdraw")];
+    return {
+      can: { trade, withdraw, more: trade },
+      account,
+      main: true,
+      label: "",
+      idleDays: null,
+    };
   },
   tools: {
     proposeSpot: proposes("能请你签现货订单", "spot"),

@@ -31,20 +31,17 @@ export const okx = capability({
   title: format.name,
   origins: Object.values(format.hosts),
   secrets,
-  signs: {
-    format,
-    async readKeyInfo(proof, on) {
-      const answer = await toOkx(proof, on);
-      const info = format.parseKeyInfo(answer);
-      if (info.kind === "unknown")
-        throw new NoAnswer(`OKX said ${info.reason.slice(0, 80)} of a key`);
-      if (info.kind === "refused") throw new KeyRefused(info.reason);
-      const { account, main, label, bound } = info;
-      const may = (what: string): boolean => info.can.includes(what);
-      const [trade, withdraw] = [may("trade"), may("withdraw")];
-      const can = { trade, withdraw, more: info.can.some((what) => what !== "read") };
-      return { can, account, main, label, idleDays: bound ? null : format.idleDays };
-    },
+  async readKeyInfo(proof, on) {
+    const answer = await toOkx(proof, on);
+    const info = format.parseKeyInfo(answer);
+    if (info.kind === "unknown")
+      throw new NoAnswer(`OKX said ${info.reason.slice(0, 80)} of a key`);
+    if (info.kind === "refused") throw new KeyRefused(info.reason);
+    const { account, main, label, bound } = info;
+    const may = (what: string): boolean => info.can.includes(what);
+    const [trade, withdraw] = [may("trade"), may("withdraw")];
+    const can = { trade, withdraw, more: info.can.some((what) => what !== "read") };
+    return { can, account, main, label, idleDays: bound ? null : format.idleDays };
   },
   tools: {
     readMarket: {

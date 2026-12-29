@@ -63,8 +63,8 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
 });
 
 test("a manifest is granted the tools it names, one to a line, and none comes with another", () => {
-  for (const { secrets, signs } of Object.values(CAPABILITIES))
-    expect(signs === null).toBe(Object.keys(secrets).length === 0);
+  for (const { secrets, readKeyInfo } of Object.values(CAPABILITIES))
+    expect(readKeyInfo === null).toBe(Object.keys(secrets).length === 0);
   const all = Use.parse([...okx("readMarket", "readAccount", "proposeOrder"), ...web()]);
   expect(granted(all).map((g) => g.path.join("."))).toEqual([
     ...["okx.readMarket", "okx.readAccount", "okx.proposeOrder", "web.site"],
@@ -75,28 +75,22 @@ test("a manifest is granted the tools it names, one to a line, and none comes wi
 test("a capability that is not whole does not compile, and none can be handed a key", () => {
   const { okx } = CAPABILITIES;
   type Okx = typeof okx.secrets;
-  const { title, origins, secrets, signs } = okx;
+  const { title, origins, secrets, readKeyInfo } = okx;
   const { proposeOrder, readMarket } = okx.tools;
-  capability({ title, origins, secrets, signs, tools: { readMarket } });
-  // @ts-expect-error it takes the owner's keys and does not say how it signs
+  capability({ title, origins, secrets, readKeyInfo, tools: { readMarket } });
+  // @ts-expect-error it takes the owner's keys and does not say how one is asked what it may do
   capability({ title, origins, secrets, tools: { readMarket } });
   // @ts-expect-error it does not say where it goes
-  capability({ title, secrets, signs, tools: { readMarket } });
-  capability({
-    ...{ title, origins, secrets },
-    // @ts-expect-error it does not say what a key of it may do
-    signs: { format: signs.format },
-    tools: { readMarket },
-  });
+  capability({ title, secrets, readKeyInfo, tools: { readMarket } });
   capability({
     ...{ title, origins },
     secrets: {},
-    // @ts-expect-error one without a secret has nothing to sign with
-    signs,
+    // @ts-expect-error one without a secret has no key to ask about
+    readKeyInfo,
     tools: {},
   });
   capability({
-    ...{ title, origins, secrets, signs },
+    ...{ title, origins, secrets, readKeyInfo },
     tools: {
       unknownSecret: {
         ...readMarket,

@@ -3,15 +3,22 @@
 // signed question. Which keys a capability takes and who signs with each, the capability says; what a key may
 // and may not be able to do is judged here, the same for all. Nobody else is ever handed a key.
 import { createHash } from "node:crypto";
-import { capabilityOf, type KeyInfo, type Net, type Signs } from "@sunshine/capabilities/tools";
+import {
+  capabilityOf,
+  type KeyInfo,
+  type Net,
+  type ReadKeyInfo,
+} from "@sunshine/capabilities/tools";
 import {
   exchangeName,
   secretOf,
   secretWord,
+  signerOf,
   type ExchangeKey,
   type Query,
   type SecretSpec,
   type SignedQuery,
+  type Signer,
 } from "@sunshine/capabilities/sign";
 import { keyedBy, keysOf, type Manifest } from "@sunshine/shared/package";
 import {
@@ -34,7 +41,8 @@ type UseKey = Extract<OwnerRequest, { kind: "use_key" }>;
 /** What sort of key one is, and the way to where it is asked about. */
 interface At {
   spec: SecretSpec;
-  signs: Signs;
+  format: Signer;
+  readKeyInfo: ReadKeyInfo;
   net: Net;
 }
 
@@ -110,9 +118,10 @@ export class Keys {
     const { capability: id, secret } = k.data;
     const capability = capabilityOf(id);
     const spec = secretOf(id, secret);
-    if (!capability?.signs || spec === null) return null;
+    const format = signerOf(id);
+    if (!capability?.readKeyInfo || !format || spec === null) return null;
     const net = this.#door.for(id, capability.origins);
-    return { spec, signs: capability.signs, net };
+    return { spec, format, readKeyInfo: capability.readKeyInfo, net };
   }
   /** Who signs with it. One the engine knows nothing of signs nothing by itself. */
   signing(k: Key): "auto" | "manual" {
@@ -120,21 +129,21 @@ export class Keys {
   }
 
   /** The question of what a key may do, signed with it now. */
-  async #proofOf({ signs, net }: At, key: ExchangeKey): Promise<[SignedQuery, at: string]> {
+  async #proofOf({ format, net }: At, key: ExchangeKey): Promise<[SignedQuery, at: string]> {
     const at = iso(net.now());
-    const question = signs.format.buildKeyInfoQuery();
-    const proof = await signs.format.signQuery(question, key, at);
+    const question = format.buildKeyInfoQuery();
+    const proof = await format.signQuery(question, key, at);
     return [proof, at];
   }
   /** The id of the key that signed that question; null unless it is exactly that one. */
-  #signedBy({ signs }: At, proof: unknown, at: string): string | null {
-    const question = signs.format.buildKeyInfoQuery();
-    return signs.format.readSigner(question, proof, at);
+  #signedBy({ format }: At, proof: unknown, at: string): string | null {
+    const question = format.buildKeyInfoQuery();
+    return format.readSigner(question, proof, at);
   }
   /** Asks it. Raises Refused when the key may do too much or too little. */
-  async #ask({ spec, signs, net }: At, k: Key, proof: unknown): Promise<KeyInfo> {
+  async #ask({ spec, readKeyInfo, net }: At, k: Key, proof: unknown): Promise<KeyInfo> {
     // #signedBy held it to exactly that question.
-    const found = await signs.readKeyInfo(proof as SignedQuery, net);
+    const found = await readKeyInfo(proof as SignedQuery, net);
     const why = unfit(spec, found, exchangeName(k.data.capability));
     if (why) throw new Refused(why);
     return found;
@@ -220,10 +229,10 @@ export class Keys {
   async sign(id: string | null, query: Query): Promise<SignedQuery> {
     const k = id === null ? null : this.#store.get("exchange_key", id);
     if (k === null) throw new Refused(NO_KEY);
-    const signs = capabilityOf(k.data.capability)?.signs;
+    const format = signerOf(k.data.capability);
     const key = await this.#open(k);
-    if (!signs || !key) throw new Refused(NO_KEY);
-    return signs.format.signQuery(query, key, iso(this.#store.now()));
+    if (!format || !key) throw new Refused(NO_KEY);
+    return format.signQuery(query, key, iso(this.#store.now()));
   }
   async #open(k: Key): Promise<ExchangeKey | null> {
     if (k.state !== "usable" || k.data.sealed === null) return null;

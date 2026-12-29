@@ -1,7 +1,7 @@
 // What a capability is, whichever it is, and how a tool of it is written: once, what it is beside how it
 // is done. Nothing here is ever handed a secret; a tool asks for a signature.
 import { z } from "zod";
-import type { OrderRequest, Query, SecretSpec, SignedQuery, Signer } from "./signer.ts";
+import type { OrderRequest, Query, SecretSpec, SignedQuery } from "./signer.ts";
 
 type Given<T> = T | Promise<T>;
 export type Secrets = Record<string, SecretSpec>;
@@ -129,15 +129,10 @@ export interface KeyInfo {
   /** Days without use after which it is stopped there; null when it never is. */
   idleDays: number | null;
 }
-/** What a capability that takes secrets says of them. A key is checked, wherever it is kept, by one
- * question signed with it. */
-export interface Signs {
-  /** These compute and nothing more. */
-  format: Pick<Signer, "buildKeyInfoQuery" | "signQuery" | "readSigner" | "summarizeOrder">;
-  /** Asks that question. Raises KeyRefused when the key is not taken there, NoAnswer when nothing is
-   * known of it. */
-  readKeyInfo(proof: SignedQuery, on: Net): Promise<KeyInfo>;
-}
+/** Asks the place a key is for what it may do, by one question signed with it, wherever it is kept. How
+ * that is signed stands with its signer (sign.ts). Raises KeyRefused when the key is not taken there,
+ * NoAnswer when nothing is known of it. */
+export type ReadKeyInfo = (proof: SignedQuery, on: Net) => Promise<KeyInfo>;
 
 /** A tool, whichever: what it takes and gives is held to its schemas, so `call` has no types here. */
 export type AnyTool = Omit<Tool, "call"> & { call(input: never, on: never): unknown };
@@ -147,13 +142,13 @@ export interface AnyCapability {
   origins: Origins;
   secrets: Secrets;
   /** Null when it takes no secret. */
-  signs: Signs | null;
+  readKeyInfo: ReadKeyInfo | null;
   tools: Record<string, AnyTool>;
 }
 type Schemas = Record<string, z.ZodType>;
 /** A capability as it is written: all of it in one place, and held together by the compiler. A tool takes
  * only a secret named above it, is called with what its own `inputSchema` reads and gives what its
- * `outputSchema` takes; one that takes secrets says how it signs, and one that takes none cannot. */
+ * `outputSchema` takes; one that takes secrets says how a key is asked what it may do, and one that takes none cannot. */
 export function capability<
   const S extends Secrets,
   I extends Schemas,
@@ -169,11 +164,11 @@ export function capability<
     } & {
       [K in keyof I]: Tool<S, I[K], O[K]>;
     };
-  } & ([keyof S] extends [never] ? { signs?: never } : { signs: Signs }),
+  } & ([keyof S] extends [never] ? { readKeyInfo?: never } : { readKeyInfo: ReadKeyInfo }),
 ): Capability<S, { [K in keyof I]: Tool<S, I[K], O[K]> }> {
   const { title, origins, secrets, tools } = it;
-  const signs = (it.signs ?? null) as Capability<S>["signs"];
-  return { title, origins, secrets, signs, tools };
+  const readKeyInfo = (it.readKeyInfo ?? null) as Capability<S>["readKeyInfo"];
+  return { title, origins, secrets, readKeyInfo, tools };
 }
 /** One as `capability` gives it. */
 export interface Capability<
@@ -181,7 +176,7 @@ export interface Capability<
   T extends Record<string, AnyTool> = Record<string, AnyTool>,
 > extends AnyCapability {
   secrets: S;
-  signs: [keyof S] extends [never] ? null : Signs;
+  readKeyInfo: [keyof S] extends [never] ? null : ReadKeyInfo;
   tools: T;
 }
 

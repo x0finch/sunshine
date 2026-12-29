@@ -1,7 +1,7 @@
 // How a strategy's call reaches a tool of a capability. The engine calls them all
 // alike and names none: what each may reach, sign and order it is lent here, and only for a tool that
 // says it takes that secret.
-import type { Query, SignedOrderRequest } from "@sunshine/capabilities/sign";
+import { signerOf, type Query, type SignedOrderRequest } from "@sunshine/capabilities/sign";
 import {
   fillOf,
   MOMENT,
@@ -49,7 +49,7 @@ export class Capabilities {
       throw new Refused(
         `ctx.${path.join(".")}: ${read.error.issues.map((i) => i.message).join("; ")}`,
       );
-    const on = this.#lend(found, capability, net, caller);
+    const on = this.#lend(found, net, caller);
     // Which one it is shows only now, so its types are let go of here and nowhere else: what it takes
     // was just held to its own schema.
     const answer = await tool.call(read.data as never, on as never);
@@ -58,7 +58,7 @@ export class Capabilities {
 
   /** What a tool may do with the secrets it names, which is all it gets of them: those the engine signs
    * with it signs with, and with those the owner signs with it may only ask for an order. */
-  #lend(found: Granted, { signs }: AnyCapability, net: Net, { keys, orders }: Caller): object {
+  #lend(found: Granted, net: Net, { keys, orders }: Caller): object {
     const { capability, auto, manual } = found;
     const signer = (keyOf: (secret: string) => string | null) => (secret: string, query: Query) => {
       if (!auto.includes(secret)) throw new Refused(`the engine does not sign with ${secret}`);
@@ -72,7 +72,7 @@ export class Capabilities {
     const on = (id: string, onOrder: OnOrder<Secrets>): void => {
       if (!manual.length) throw new Refused("this tool follows no order");
       orders.on(id, (message, step, had) => {
-        const { format } = signs!;
+        const format = signerOf(capability)!;
         const send = (signed: unknown): Promise<unknown> => {
           if (message.type !== "signed") throw new Error("only what was just signed is sent");
           const key = format.readSigner(step.request, signed, message.at);
