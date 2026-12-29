@@ -18,10 +18,9 @@ import { Running, useStateOf } from "@/machine";
 import { FundsOf } from "./areas";
 import { isAlone } from "@sunshine/signing/alone";
 import { Button } from "./controls";
-import { Label } from "./frame";
 import { GrayRows } from "./opening";
 import { Sandbox, type Hosted } from "./sandbox";
-import { SettingOf, type Value } from "./value";
+import type { Value } from "./value";
 
 interface Given {
   s: StrategyRecord;
@@ -32,14 +31,12 @@ interface Given {
   press: (name: string, input: Record<string, Value>) => void;
   /** Asks for several at once, as the page would have them. */
   set: (values: Record<string, Value>) => void;
-  change: (name: string, value: Value) => void;
-  /** Between the page and the settings. */
+  /** Under the page. */
   children?: ReactNode;
 }
 
 export function OwnPage(p: Given) {
   const html = useQuery(queries.html(p.s.version)).data?.html;
-  const params = Object.entries(paramsOf(p.manifest));
   return (
     <>
       <FundsOf s={p.s} hue={["bg-info", "text-info"]} />
@@ -51,20 +48,6 @@ export function OwnPage(p: Given) {
         </div>
       )}
       {p.children}
-      {params.length > 0 && (
-        <section>
-          <Label>参数</Label>
-          {params.map(([name, param]) => (
-            <SettingOf
-              key={name}
-              p={param}
-              was={p.s.params[name] ?? param.default}
-              change={(v) => p.change(name, v)}
-              readOnly={p.readOnly}
-            />
-          ))}
-        </section>
-      )}
     </>
   );
 }

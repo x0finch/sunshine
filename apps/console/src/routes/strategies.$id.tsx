@@ -25,6 +25,7 @@ import {
   KeyRound,
   Power,
   ScrollText,
+  SlidersHorizontal,
   TriangleAlert,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -38,12 +39,12 @@ import { KeyPicker, needed, useUsable } from "@/parts/keys";
 import { Moved, OrderRow } from "@/parts/rows";
 import { Do, Sheet, Sheets } from "@/parts/sheet";
 import { OwnPage } from "@/parts/own-page";
-import type { Value } from "@/parts/value";
+import { SettingOf, type Value } from "@/parts/value";
 import { ago, isStopped, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
-    tab: z.enum(["versions", "logs", "keys"]).optional().catch(undefined),
+    tab: z.enum(["versions", "logs", "keys", "params"]).optional().catch(undefined),
   }),
   loader: ({ context: { client }, params: { id } }) =>
     void client.prefetchQuery(queries.strategy(id)),
@@ -134,7 +135,7 @@ function Strategy() {
   // Said only once a call or two were missed: while all is well it would always be "just now".
   const late =
     !!s?.updatedAt && dataUpdatedAt - Date.parse(s.updatedAt) > (2 * beat(manifest) + 60) * 1000;
-  const to = (which?: "versions" | "logs" | "keys") =>
+  const to = (which?: "versions" | "logs" | "keys" | "params") =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const close = () => to();
   const readOnly = !owner || !s || ["finishing", "off"].includes(s.state);
@@ -156,6 +157,11 @@ function Strategy() {
                 onSelect={() => command(s.opens === "paused" ? "resumeOpen" : "pauseOpen")}
               >
                 {s.opens === "paused" ? "恢复开仓" : "暂停开仓"}
+              </Item>
+            )}
+            {s && Object.keys(paramsOf(manifest)).length > 0 && (
+              <Item icon={SlidersHorizontal} onSelect={() => to("params")}>
+                参数
               </Item>
             )}
             {owner && s && (
@@ -230,7 +236,6 @@ function Strategy() {
             covered={tab !== undefined}
             press={(name, input) => command(name, input, true)}
             set={set}
-            change={change}
           >
             {orders}
           </OwnPage>
@@ -247,6 +252,25 @@ function Strategy() {
       <Sheets>{tab === "logs" && owner && <Logs id={id} onClose={close} />}</Sheets>
       <Sheets>
         {tab === "keys" && owner && s && <ChangeKeys s={s} manifest={manifest} onClose={close} />}
+      </Sheets>
+      <Sheets>
+        {tab === "params" && s && (
+          <Sheet open onClose={close} title="参数">
+            {Object.entries(paramsOf(manifest)).map(([name, param]) => (
+              <SettingOf
+                key={name}
+                p={param}
+                was={s.params[name] ?? param.default}
+                // The question comes in the sheet's place, with what it is and what it will be.
+                change={(v) => {
+                  close();
+                  change(name, v);
+                }}
+                readOnly={readOnly}
+              />
+            ))}
+          </Sheet>
+        )}
       </Sheets>
     </>
   );

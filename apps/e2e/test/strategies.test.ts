@@ -39,7 +39,7 @@ it("what a strategy did is read before what is set, and a first hour draws no hi
   await d.owner.sees("持仓中");
   await d.owner.page.getByRole("link", { name: /#\d{4,}/ }).waitFor();
   const titles = await d.owner.page.getByRole("heading", { level: 2 }).allTextContents();
-  expect(titles).toEqual(["订单", "参数"]);
+  expect(titles).toEqual(["订单"]);
   const top = async (l: ReturnType<typeof d.owner.page.locator>) => (await l.boundingBox())!.y;
   const own = d.owner.page.getByRole("region", { name: "策略自己的页面" });
   expect(await top(own)).toBeLessThan(
@@ -72,17 +72,17 @@ it("in its first week the funds are drawn by the hour, and the hour pointed at i
 it("what the reader opened on a strategy's page stays open while its figures move", async () => {
   await d.owner.go("/strategies/vol-watch");
   await d.owner.own().getByText("$100,000").waitFor();
-  const picker = d.owner.picked("超过多少提醒");
-  await picker.evaluate((e) => e.scrollIntoView({ block: "center" }));
-  // Pressed within a frame of the scroll, the browser still gives the press to the frame that was there.
-  await d.owner.page.waitForTimeout(200);
-  await picker.click();
+  await d.owner.menu("参数");
+  await d.owner.picked("超过多少提醒").click();
   const choice = d.owner.page.getByRole("option", { name: "75%" });
   await choice.waitFor();
   await d.s.okx({ spot: 101_000 });
   await d.owner.own().getByText("$101,000").waitFor({ timeout: 30_000 });
   expect(await choice.isVisible()).toBe(true);
   await d.owner.page.keyboard.press("Escape");
+  await choice.waitFor({ state: "hidden" });
+  await d.owner.page.keyboard.press("Escape");
+  await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
   await d.s.okx({ spot: 100_000 });
   await d.owner.own().getByText("$100,000").waitFor({ timeout: 30_000 });
 });
@@ -102,6 +102,8 @@ it("a setting changes with one signature on what it was and what it will be, or 
   const close = d.owner.own().getByRole("button", { name: "全部平仓" });
   await close.evaluate((e) => e.setAttribute("data-same", ""));
 
+  // What is set stands in the page's menu, not on the page.
+  await d.owner.menu("参数");
   await d.owner.pick("一次最多花", "0.002 BTC");
   await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
   await d.shot(d.owner, "phone-settings");
@@ -110,13 +112,19 @@ it("a setting changes with one signature on what it was and what it will be, or 
   await d.owner.sees("什么都没改");
   await d.owner.press("取消");
   await d.owner.finger(true);
+  await sheet.waitFor({ state: "hidden" });
+  await d.owner.menu("参数");
   expect(await shown.textContent()).toBe("0.001 BTC");
   expect(await params()).toEqual(before);
 
   await d.owner.pick("一次最多花", "0.002 BTC");
   await d.owner.press("签名确认");
   await d.owner.sees("参数已修改");
+  await sheet.waitFor({ state: "hidden" });
+  await d.owner.menu("参数");
   await expect.poll(() => shown.textContent()).toBe("0.002 BTC");
+  await d.owner.page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
   expect(await params()).toEqual({ ...before, budget: 0.002 });
   // New figures go into the page that is there; it is not built again under a finger.
   expect(await close.getAttribute("data-same")).toBe("");
