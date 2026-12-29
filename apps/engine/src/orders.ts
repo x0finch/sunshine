@@ -5,7 +5,7 @@
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
 // request is sent once; no answer is never taken for a no. How much to risk is between the strategy and
 // the owner: the platform works out no figure for it.
-import type { Outcome, OrderWanted } from "@sunshine/services/run";
+import type { Ended, OrderWanted } from "@sunshine/services/tools";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
@@ -68,7 +68,8 @@ export interface OrderStep {
   /** It is not there. The owner is asked to sign again as soon as the last signature can no longer be
    * accepted, and not before. */
   again(note?: string): void;
-  end(outcome: Outcome): void;
+  /** `fill`: what the owner reads of a fill. */
+  end(ended: Ended, fill?: string): void;
 }
 /** `keys`: those the strategy had when it proposed the order. When it was sent and this says nothing
  * more, the exchange took it; when this raises after that, nobody knows whether it did. */
@@ -89,9 +90,13 @@ interface OrderCall extends OrderTools {
 }
 const ONE_AT_A_TIME = "上一张单还没有结束，一次只能有一张";
 
-export const endOf = ({ id, state: result, data: { kind, order, fill } }: Stored): EndedOrder => ({
-  ...{ id, kind, result, order, fill },
+export const endOf = ({ id, data: { kind, ended } }: Stored): EndedOrder => ({
+  ...{ id, kind },
+  ...(ended ?? { result: "void" }),
 });
+/** What the owner reads of one that ended without a fill. */
+const noteOf = (ended: Ended): string =>
+  ended.result === "rejected" ? cut(ended.reason, 200) : "这个价格没有人成交";
 
 export class Orders {
   readonly #store: Store;
@@ -175,7 +180,6 @@ export class Orders {
       key,
       account: this.#keys.accountName(key),
       strategy: manifest.name,
-      demo: this.#config.demo,
       expires_at: iso(plus(now, keep * 60)),
     };
     const hash = await hashOf(shown);
@@ -185,7 +189,7 @@ export class Orders {
       signature_seconds: signatureSeconds,
       hash: hex(hash),
       created_at: iso(now),
-      ...{ note: "", fill: "", window_ends: null, since: null, reminded: false },
+      ...{ note: "", fill: "", ended: null, window_ends: null, since: null, reminded: false },
     };
   }
 
@@ -279,16 +283,16 @@ export class Orders {
         this.#move(o, "SEND_DONE");
       }
     };
-    const refused = (expired: boolean, note: string): void =>
-      void this.#move(o, "REFUSED", { signature_expired: expired }, { note: cut(note, 200) });
+    const refused = (expired: boolean, changes: Partial<OrderData>): void =>
+      void this.#move(o, "REFUSED", { signature_expired: expired }, changes);
     const handle: OrderStep = {
       ...this.#handle(o),
       send,
-      again: (note = "") => says(() => refused(true, note))(),
-      end: (outcome) =>
+      again: (note = "") => says(() => refused(true, { note: cut(note, 200) }))(),
+      end: (ended, fill = "") =>
         says(() => {
-          if (outcome.result === "filled") this.#move(o, "FILL_FOUND", {}, { fill: outcome.fill });
-          else refused(false, outcome.note);
+          if (ended.result === "filled") this.#move(o, "FILL_FOUND", {}, { ended, fill });
+          else refused(false, { ended, note: noteOf(ended) });
         })(),
     };
     let taken = true;
@@ -386,10 +390,10 @@ export class Orders {
         if (this.#store.the("order", o.id).state !== "checking") return;
         move("NOT_FOUND", { request_window_closed: closed }, {});
       },
-      end: (outcome) =>
-        outcome.result === "filled"
-          ? move("FILL_FOUND", {}, { fill: outcome.fill, note: "" })
-          : move("CANCEL_FOUND", {}, { note: outcome.note }),
+      end: (ended, fill = "") =>
+        ended.result === "filled"
+          ? move("FILL_FOUND", {}, { ended, fill, note: "" })
+          : move("CANCEL_FOUND", {}, { ended, note: noteOf(ended) }),
     };
     try {
       await onMessage({ type: "look" }, handle, o.data.keys);

@@ -204,7 +204,7 @@ export async function fill(w: h.Worker) {
       {
         rev: 5000,
         kind: "engine",
-        data: { stop: "running", demo: false, seal_key: "k".repeat(88), version: "3" },
+        data: { stop: "running", seal_key: "k".repeat(88), version: "3" },
       },
     ],
     1e6,

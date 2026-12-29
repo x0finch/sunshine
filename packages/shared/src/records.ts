@@ -13,7 +13,6 @@ export interface ShownOrder {
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
   account: string;
   strategy: string;
-  demo: boolean;
   /** What the engine worked out, for information: what becomes of the position, and what the order
    * comes to by the size of a contract, each a label and words. */
   position: string;
@@ -134,7 +133,6 @@ export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "message" | 
 }
 export interface EngineRecord {
   stop: string;
-  demo: boolean;
   /** P-256 public key the phone seals to, base64url of the uncompressed point. */
   seal_key: string;
   version: string;

@@ -3,30 +3,27 @@
 import {
   address,
   MOMENT,
-  SPECS,
+  SERVICES,
+  type AnyService,
+  type AnyTool,
   type ServiceId,
-  type ServiceSpec,
-  type Specs,
-  type ToolSpec,
 } from "@sunshine/services/tools";
 import { z } from "zod";
 import { field, text } from "./fields.ts";
 
-type Tool = { [S in ServiceId]: `${S}.${keyof Specs[S]["tools"] & string}` }[ServiceId];
+type Name = {
+  [S in ServiceId]: `${S}.${keyof (typeof SERVICES)[S]["tools"] & string}`;
+}[ServiceId];
 /** Which tool it is does not matter here, so their own types are let go of. */
-const toolsOf = (service: ServiceId): Record<string, ToolSpec> => SPECS[service].tools;
-const split = (tool: Tool) => tool.split(".") as [service: ServiceId, name: string];
-/** Those that a line may name. */
-const NAMED = (Object.keys(SPECS) as ServiceId[]).flatMap((service) => {
-  const all = toolsOf(service);
-  const brought = Object.values(all).flatMap((t) => t.brings ?? []);
-  return Object.keys(all)
-    .filter((name) => !brought.includes(name))
-    .map((name) => `${service}.${name}` as Tool);
-});
-const goesOut = (tool: Tool): boolean => {
+const toolsOf = (service: ServiceId): AnyService["tools"] => SERVICES[service].tools;
+const split = (tool: Name) => tool.split(".") as [service: ServiceId, name: string];
+/** Every tool there is. A strategy names each one it uses; none comes with another. */
+const NAMED = (Object.keys(SERVICES) as ServiceId[]).flatMap((service) =>
+  Object.keys(toolsOf(service)).map((name) => `${service}.${name}` as Name),
+);
+const goesOut = (tool: Name): boolean => {
   const [service, name] = split(tool);
-  return toolsOf(service)[name]!.outside;
+  return toolsOf(service)[name]!.annotations.openWorldHint === true;
 };
 const INSIDE = NAMED.filter((t) => !goesOut(t));
 const OUTSIDE = NAMED.filter(goesOut);
@@ -64,8 +61,7 @@ export type Use = z.output<typeof Use>;
 
 export interface Granted {
   service: ServiceId;
-  tool: string;
-  spec: ToolSpec;
+  tool: AnyTool;
   /** Those of its secrets that the engine signs with by itself, and those the owner signs with. */
   auto: string[];
   manual: string[];
@@ -75,17 +71,14 @@ export interface Granted {
 }
 /** What `ctx` has of them. */
 export const granted = (use: Use): Granted[] =>
-  use.flatMap((line) => {
+  use.map((line): Granted => {
     const [service, name] = split(line.tool);
-    const all = toolsOf(service);
-    return [name, ...(all[name]!.brings ?? [])].map((tool): Granted => {
-      const as = "as" in line ? line.as : tool;
-      const spec = all[tool]!;
-      const { secrets }: ServiceSpec = SPECS[service];
-      const by = (signing: string) => spec.secrets.filter((n) => secrets[n]!.signing === signing);
-      const [auto, manual] = [by("auto"), by("manual")];
-      return { service, tool, spec, auto, manual, path: [service, as], line };
-    });
+    const as = "as" in line ? line.as : name;
+    const tool = toolsOf(service)[name]!;
+    const { secrets }: AnyService = SERVICES[service];
+    const by = (signing: string) => tool.secrets.filter((n) => secrets[n]!.signing === signing);
+    const [auto, manual] = [by("auto"), by("manual")];
+    return { service, tool, auto, manual, path: [service, as], line };
   });
 
 /** What is wrong with them that no line says by itself. */
@@ -98,9 +91,9 @@ export function useProblems(use: Use): string[] {
     if (seen.has(name)) out.push(`use: ctx.${name} is there twice`);
     seen.add(name);
   }
-  if (new Set(all.filter((g) => g.spec.secrets.length).map((g) => g.service)).size > 1)
+  if (new Set(all.filter((g) => g.tool.secrets.length).map((g) => g.service)).size > 1)
     out.push("use: a strategy has one exchange at most");
-  const personal = all.some((g) => g.spec.secrets.length);
+  const personal = all.some((g) => g.tool.secrets.length);
   for (const line of use) {
     if (!("fixed" in line)) continue;
     const at = `use ${line.as}`;
@@ -118,7 +111,7 @@ export function useProblems(use: Use): string[] {
 
 const told = NAMED.map((tool) => {
   const [service, name] = split(tool);
-  return `  ${`"${tool}"`.padEnd(20)}${toolsOf(service)[name]!.guide}`;
+  return `  ${`"${tool}"`.padEnd(20)}${toolsOf(service)[name]!.description}`;
 });
 /** How an agent is told to ask for them. */
 export const USE_GUIDE = `use [{tool, why}]: one line for each tool, which is then there on ctx

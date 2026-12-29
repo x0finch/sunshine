@@ -73,6 +73,13 @@ export const headOf = (s: OrderSummary): { does: string; what: string[] } => ({
   what: [nameOf(s.product).join("，"), ...endOf(s.product)],
 });
 
+/** A fill, for the owner: at what price, and how much of it when that is not all. */
+export function fillOf(of: OrderSummary, { price, size }: { price: string; size: string }): string {
+  const { product, priceCoin, size: wanted } = of;
+  const part = Number(size) < Number(wanted) ? `（只成交了 ${sizeOf({ product, size })}）` : "";
+  return `均价 ${price} ${priceCoin}${part}`;
+}
+
 /** The same as short lines, for a message. */
 export const linesOf = (s: OrderSummary): string[] => [
   `${SIDE[s.side]} ${nameOf(s.product).join("，")}`,

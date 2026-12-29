@@ -132,8 +132,8 @@ jobs:
             echo "::error::FLY_API_TOKEN 打不开 $APP，用 fly tokens create deploy -a $APP 重新生成"
             exit 1
           fi
-          # The app was v2's, and a secret of the first two names would win over fly.toml. Telegram's
-          # belong to the console alone.
+          # The app was v2's: a secret named TRADING_ENABLED would win over fly.toml, DRY_RUN means
+          # nothing any more, and Telegram's belong to the console alone.
           for name in DRY_RUN TRADING_ENABLED TELEGRAM_TOKEN TELEGRAM_CHAT; do
             if jq -e --arg n "$name" 'any(.[]; .name == $n)' <<< "$names" > /dev/null; then
               flyctl secrets unset "$name" --stage --app "$APP"

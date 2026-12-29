@@ -72,7 +72,7 @@ play("a new version takes its place, starts from nothing, and there is no way ba
   age(s);
   await s.up();
   await s.until(() => s.trader.state === "off");
-  const look = `ctx.history("funds", new Date(0)).map((p) => p.value)`;
+  const look = `(await ctx.history("funds", new Date(0))).map((p) => p.value)`;
   await s.put(doer({ look }));
   await s.until(() => s.trader.report.ticks >= 1);
   expect(s.trader.report).not.toHaveProperty("a");

@@ -132,10 +132,9 @@ apps/e2e/        the whole system locally (`stack`) and the drills in a browser 
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
 packages/services/ what strategies use, a folder each: all of OKX is in src/okx, the outside addresses in src/web
   src/okx/       sign.ts     its keys, reading a request out and signing it; the signing page loads this alone
-                 tools.ts    its tools and which key each takes; the pages and the back end read it too
-                 format.ts   how it writes requests and answers, for the engine alone
-                 run.ts      how each tool is done and how an order goes, for the engine alone
-  src/           sign.ts, tools.ts and run.ts list the services; common/ is what all of them are made of
+                 format.ts   how it writes requests and answers
+                 tools.ts    its tools, each written once: what it takes and gives, which key, and how it is done
+  src/           sign.ts and tools.ts list the services; common/ is what all of them are made of
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```
@@ -172,11 +171,15 @@ are submitted and approved like any other.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
 - A strategy is a plug-in that uses services (OKX, the web), and all services have the same shape.
-  Each is one folder in `packages/services/src`, all of it, by the owner's decision: `tools.ts` says which tools
-  it offers, what goes in and out of each and which secrets it takes, `run.ts` how they are done. A new one is
-  its folder and a line in each list its files are for (`tools.ts`, `run.ts`, and `sign.ts` when it takes a
-  secret). A manifest's `use` approves tools one to a line, each with its why, and the engine calls all alike.
-  A service knows nothing of the engine, only what it is lent.
+  Each is one folder in `packages/services/src`, all of it, by the owner's decision: `tools.ts` has its tools,
+  each written once, in the words of MCP: `title`, `description`, `inputSchema`, `outputSchema`, `annotations`,
+  and with them the secrets it takes and `call`, how it is done. A new one is its folder and a line in each
+  list its files are for (`tools.ts`, and `sign.ts` when it takes a secret). A manifest's `use` approves tools
+  one to a line, each with its why, and none comes with another; the engine calls all alike.
+  A service knows nothing of the engine, only what it is lent, and says itself where it goes (`origins`).
+- A strategy knows the services it named and nothing else of the platform: beside their tools it has the
+  time, its own history, a note to the owner and its log. Whether opening is paused, and taking an order
+  back, are the owner's and the engine's.
 - An exchange names its own secrets, as many as it has, beside how it signs. What the platform goes by is
   `signing` alone: `auto`, the engine keeps it and signs by itself, or `manual`, the owner signs on the phone
   each time. The names stand in no other part of the platform, and a test runs the engine with an exchange that
@@ -202,8 +205,8 @@ are submitted and approved like any other.
 - The page that signs finds who reads and signs a request in `SIGNERS`, by the service's name.
 - An exchange's folder alone knows how that exchange writes things and talks to it. The signing page loads
   `sign.ts` and nothing of its other files or of another library, since it opens the trade key there; a test
-  holds it to that. The platform imports the three lists and never a service's folder. `format.ts` says what a
-  request or an answer means; `onOrder` in `run.ts` says what follows. What is written for each product, and how it reads, is kept in tests. How each answer of
+  holds it to that. The platform imports the two lists and never a service's folder. `format.ts` says what a
+  request or an answer means; `onOrder` in `tools.ts` says what follows. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.
 - All drills are done within two minutes, from the first machine's start to the last
@@ -218,9 +221,11 @@ are submitted and approved like any other.
   there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
   out to the frontend.
 - One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
-- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false in the code; `apps/engine/fly.toml`
-  turns both to real trading, by the owner's decision. There is no demo stage: the first order is
-  real.
+- `TRADING_ENABLED` defaults to false in the code; `apps/engine/fly.toml` turns it on, by the owner's
+  decision. There is no demo stage and no demo trading: the first order is real.
+- What production never uses is not in its code, by the owner's decision: no switch sends the engine to a
+  stand-in or lets package code run unconfined. A test or the local stack hands the engine what stands in
+  (`apps/engine/test/main.ts`), from outside.
 - One engine, on one machine.
 
 ## Commands

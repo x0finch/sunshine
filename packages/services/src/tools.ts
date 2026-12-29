@@ -1,19 +1,18 @@
-// What every service declares: its secrets, its tools and which secret each of them takes. Nothing of how
-// it is done is loaded with it, so the pages and the back end read it too. A new service is added here,
-// to run.ts and, when it takes a secret, to sign.ts.
-import type { ServiceSpec } from "./common/spec.ts";
+// Every service a strategy can use: its secrets, its tools and how each is done. The engine, the pages
+// and the back end go by this list alone, and only the engine calls a tool. A new service is added
+// here and, when it takes a secret, to sign.ts, which is all the signing page loads.
+import type { AnyService } from "./common/tool.ts";
 import { okx } from "./okx/tools.ts";
 import { web } from "./web/tools.ts";
 
 export { address, MOMENT, SECONDS_IN } from "./common/address.ts";
-export {
-  Orders,
-  type InputOf,
-  type OutputOf,
-  type ServiceSpec,
-  type ToolSpec,
-} from "./common/spec.ts";
+export { KeyRefused, messageOf, NoAnswer, Refused } from "./common/errors.ts";
+export { logger } from "./common/log.ts";
+export { fillOf } from "./common/summary.ts";
+export * from "./common/tool.ts";
 
-export const SPECS = { okx, web } satisfies Record<string, ServiceSpec>;
-export type ServiceId = keyof typeof SPECS;
-export type Specs = { [K in ServiceId]: (typeof SPECS)[K] };
+export const SERVICES = { okx, web };
+export type ServiceId = keyof typeof SERVICES;
+/** One of them, whichever: its own types are let go of. */
+export const serviceOf = (id: string): AnyService | null =>
+  Object.hasOwn(SERVICES, id) ? SERVICES[id as ServiceId] : null;

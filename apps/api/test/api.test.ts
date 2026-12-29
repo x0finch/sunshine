@@ -432,7 +432,7 @@ describe("what the engine reports", () => {
     expect(answered.size).toBeGreaterThanOrEqual(8);
   });
   it("says whom it knows: an older one says nothing, and another's key is not the owner's", async () => {
-    const engine = { stop: "running", demo: false, seal_key: "k", version: "3" };
+    const engine = { stop: "running", seal_key: "k", version: "3" };
     let rev = 500;
     const knows = async (data: object) => {
       await sync(w, [{ rev: rev++, kind: "engine", data: { ...engine, ...data } }]);

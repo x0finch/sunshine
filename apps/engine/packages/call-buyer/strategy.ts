@@ -29,7 +29,12 @@ interface State {
 }
 type Now = State & Readonly<Owned>;
 type On<K extends Action["type"]> = Action & { type: K };
-type Moves = { [K in Action["type"]]?: (state: Now, action: On<K>, ctx: Context) => void };
+type Move<K extends Action["type"]> = (
+  state: Now,
+  action: On<K>,
+  ctx: Context,
+) => void | Promise<void>;
+type Moves = { [K in Action["type"]]?: Move<K> };
 
 export const initial: State = {
   ...{ status: "watching", asked: null, held: null, worth: null, banked: "0", quiet_until: 0 },
@@ -46,39 +51,44 @@ const expiryOf = (day: string): number =>
 // What it does in each state when something happens. What is not here is ignored there.
 const machine: Record<Status, Moves> = {
   watching: { look: lookToBuy, close: nothingToClose },
-  opening: { start: followAgain, look: readMarket, close: nothingToClose, order_ended: opened },
+  opening: { start: followAgain, look: lookOnly, close: nothingToClose, order_ended: opened },
   holding: { look: lookToSell, close: closeNow },
-  closing: { start: followAgain, look: readMarket, close: nothingToClose, order_ended: closed },
+  closing: { start: followAgain, look: lookOnly, close: nothingToClose, order_ended: closed },
 };
 
-export const reducer: Reducer<State> = (state, action, ctx) => {
+export const reducer: Reducer<State> = async (state, action, ctx) => {
   const go = <K extends Action["type"]>(type: K, it: On<K>) =>
     machine[state.status][type]?.(state, it, ctx);
-  go(action.type, action);
+  await go(action.type, action);
   if (action.type === "start") return;
-  value(state, ctx);
+  await value(state, ctx);
   state.summary = SUMMARY[state.status];
 };
 
 /** Started anew while it waits for an order: only it knows which, and nobody follows it instead. */
-function followAgain(state: Now, _: Action, ctx: Context): void {
-  if (state.asked) ctx.okx.followOrder({ orderId: state.asked.id });
+async function followAgain(state: Now, _: Action, ctx: Context): Promise<void> {
+  if (state.asked) await ctx.okx.followOrder({ orderId: state.asked.id });
 }
 
-function lookToBuy(state: Now, action: Action, ctx: Context): void {
-  maybeBuy(state, ctx, readMarket(state, action, ctx));
+async function lookOnly(state: Now, _: Action, ctx: Context): Promise<void> {
+  await readMarket(state, ctx);
 }
 
-function lookToSell(state: Now, action: Action, ctx: Context): void {
-  const instrument = readMarket(state, action, ctx);
+async function lookToBuy(state: Now, _: Action, ctx: Context): Promise<void> {
+  const instrument = await readMarket(state, ctx);
+  await maybeBuy(state, ctx, instrument);
+}
+
+async function lookToSell(state: Now, _: Action, ctx: Context): Promise<void> {
+  const instrument = await readMarket(state, ctx);
   if (!over(state.held!, ctx)) return maybeSell(state, ctx);
   // It ended while it was held; what it was worth last is what it made.
   settle(state);
-  maybeBuy(state, ctx, instrument);
+  await maybeBuy(state, ctx, instrument);
 }
 
-function closeNow(state: Now, { share }: On<"close">, ctx: Context): void {
-  sell(state, ctx, "你点了“平仓”。", share);
+async function closeNow(state: Now, { share }: On<"close">, ctx: Context): Promise<void> {
+  await sell(state, ctx, "你点了“平仓”。", share);
 }
 
 function nothingToClose(_: Now, __: Action, ctx: Context): void {
@@ -86,21 +96,18 @@ function nothingToClose(_: Now, __: Action, ctx: Context): void {
 }
 
 /** Reads the market into the state, and gives the call it would buy. */
-function readMarket(state: Now, _: Action, ctx: Context): string | null {
-  const [index] = ctx.okx.readMarket({
+async function readMarket(state: Now, ctx: Context): Promise<string | null> {
+  const tickers = await ctx.okx.readMarket({
     path: "/api/v5/market/index-tickers",
     query: { instId: "BTC-USD" },
-  }) as {
-    idxPx: string;
-  }[];
+  });
+  const [index] = tickers as { idxPx: string }[];
   state.spot = Number(index!.idxPx);
-  const options = ctx.okx.readMarket({
+  const summary = await ctx.okx.readMarket({
     path: "/api/v5/public/opt-summary",
     query: { instFamily: "BTC-USD" },
-  }) as {
-    instId: string;
-    markVol: string;
-  }[];
+  });
+  const options = summary as { instId: string; markVol: string }[];
   const [best] = options
     .map(({ instId, markVol }) => {
       const [, , day, strike, right] = instId.split("-") as string[];
@@ -117,60 +124,62 @@ function readMarket(state: Now, _: Action, ctx: Context): string | null {
 }
 
 /** The best price for one BTC, in BTC; null without a quote. */
-function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx"): Decimal | null {
-  const [row] = ctx.okx.readMarket({
-    path: "/api/v5/market/ticker",
-    query: { instId: instrument },
-  }) as {
-    askPx: string;
-    bidPx: string;
-  }[];
+type Side = "askPx" | "bidPx";
+async function quote(ctx: Context, instrument: string, side: Side): Promise<Decimal | null> {
+  const query = { instId: instrument };
+  const ticker = await ctx.okx.readMarket({ path: "/api/v5/market/ticker", query });
+  const [row] = ticker as { askPx: string; bidPx: string }[];
   const price = new Decimal(row?.[side] || 0);
   return price.gt(0) ? price : null;
 }
 
-function maybeBuy(state: Now, ctx: Context, instrument: string | null): void {
-  if (ctx.now.getTime() < state.quiet_until || !ctx.okx.opens) return;
+async function maybeBuy(state: Now, ctx: Context, instrument: string | null): Promise<void> {
+  if (ctx.now.getTime() < state.quiet_until) return;
   if (instrument === null || state.iv === null || state.iv >= state.buy_below) return;
-  const price = quote(ctx, instrument, "askPx");
+  const price = await quote(ctx, instrument, "askPx");
   if (price === null) return;
   const instFamily = instrument.split("-").slice(0, 2).join("-");
   const query = { instType: "OPTION", instFamily, instId: instrument };
-  const [made] = ctx.okx.readMarket({ path: "/api/v5/public/instruments", query }) as {
-    ctVal: string;
-    ctMult: string;
-    lotSz: string;
-  }[];
+  const instruments = await ctx.okx.readMarket({ path: "/api/v5/public/instruments", query });
+  const [made] = instruments as { ctVal: string; ctMult: string; lotSz: string }[];
   const unit = new Decimal(made!.ctVal).mul(made!.ctMult);
   const lots = new Decimal(state.budget).div(price.mul(unit).mul(made!.lotSz)).floor();
   if (lots.lt(1)) return;
   const size = lots.mul(made!.lotSz);
   const order = { instrument, side: "buy" as const, size: plain(size), price: plain(price) };
   const why = `平值波动率 ${state.iv}%，低于你设的 ${state.buy_below}%。最多亏掉付的权利金。`;
-  const { orderId } = ctx.okx.proposeOrder({ kind: "open", order, why, minutes: 30 });
+  let orderId: string;
+  try {
+    const proposed = await ctx.okx.proposeOrder({ kind: "open", order, why, minutes: 30 });
+    orderId = proposed.orderId;
+  } catch (e) {
+    // Refused, as while the owner paused opening: it looks again next time.
+    return ctx.log(`没有提开仓单：${e instanceof Error ? e.message : String(e)}`);
+  }
   const cost = plain(price.mul(size).mul(unit));
   state.asked = { id: orderId, instrument, size: plain(size), unit: plain(unit), cost };
   state.status = "opening";
 }
 
-function maybeSell(state: Now, ctx: Context): void {
+async function maybeSell(state: Now, ctx: Context): Promise<void> {
   if (ctx.now.getTime() < state.quiet_until) return;
-  value(state, ctx);
+  await value(state, ctx);
   if (state.worth === null) return;
   const gain = new Decimal(state.worth).div(state.held!.cost).mul(100).minus(100);
-  if (gain.gte(state.take_profit))
-    sell(state, ctx, `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${state.take_profit}%。`, 100);
+  if (gain.lt(state.take_profit)) return;
+  const why = `已经赚了 ${gain.toFixed(0)}%，达到你设的止盈 ${state.take_profit}%。`;
+  await sell(state, ctx, why, 100);
 }
 
-function sell(state: Now, ctx: Context, why: string, share: number): void {
+async function sell(state: Now, ctx: Context, why: string, share: number): Promise<void> {
   const { instrument, size, unit } = state.held!;
-  const price = quote(ctx, instrument, "bidPx");
+  const price = await quote(ctx, instrument, "bidPx");
   if (price === null) return ctx.notify("平仓单提不出来", "现在没有买价");
   // A part of it is whole contracts, and one at least.
   const part = Decimal.max(1, new Decimal(size).mul(share).div(100).floor());
   const sold = plain(Decimal.min(part, size));
   const order = { instrument, side: "sell" as const, size: sold, price: plain(price) };
-  const { orderId } = ctx.okx.proposeOrder({ kind: "close", order, why, minutes: 15 });
+  const { orderId } = await ctx.okx.proposeOrder({ kind: "close", order, why, minutes: 15 });
   const cost = plain(price.mul(sold).mul(unit));
   state.asked = { id: orderId, instrument, size: sold, unit, cost };
   state.status = "closing";
@@ -221,9 +230,9 @@ function settle(state: Now): void {
 }
 
 /** Without a price for what it holds, what it has is not known: the last figure stands. */
-function value(state: Now, ctx: Context): void {
+async function value(state: Now, ctx: Context): Promise<void> {
   const { held } = state;
-  const price = held && !over(held, ctx) ? quote(ctx, held.instrument, "bidPx") : null;
+  const price = held && !over(held, ctx) ? await quote(ctx, held.instrument, "bidPx") : null;
   if (held && price === null) return;
   state.worth = held && price ? plain(price.mul(held.size).mul(held.unit)) : null;
   state.funds = new Decimal(state.capital)

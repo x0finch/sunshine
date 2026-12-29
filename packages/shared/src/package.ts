@@ -89,7 +89,7 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
 }
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
-const personalTools = (m: Manifest) => granted(m.use).filter((g) => g.spec.secrets.length);
+const personalTools = (m: Manifest) => granted(m.use).filter((g) => g.tool.secrets.length);
 /** The one service it has that takes the owner's keys, or null. */
 export const keyedBy = (m: Manifest): string | null => personalTools(m)[0]?.service ?? null;
 /** What it stores may hold what the owner has, so nothing it writes itself may go out. */

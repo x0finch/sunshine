@@ -12,7 +12,7 @@
 #   ENGINE_TOKEN                 the text whose SHA-256 is the Worker's ENGINE_HASH
 #   OWNER_KEYS                   copied from the console's page 用户
 #   HEARTBEAT_URL                a dead-man's switch such as healthchecks.io
-#   DRY_RUN, TRADING_ENABLED     fly.toml turns both to real trading; without them neither is
+#   TRADING_ENABLED              fly.toml turns it on; without it no order is sent
 FROM oven/bun:1.4.5-slim
 
 ENV DATA_DIR=/data

@@ -1,10 +1,17 @@
-// Another exchange, with three keys under names of its own: one line in each list of services, as a
+// Another exchange, with three keys under names of its own: one line in each of the two lists, as a
 // real one would be added, and nothing else of the platform is told of it. It is loaded before
 // anything reads those lists (another.test.ts), in a process of its own.
 import { createHmac, randomUUID } from "node:crypto";
 import { signerOf, SIGNERS, urlOf, type Signer } from "@sunshine/services/sign";
-import { Orders, SPECS, type ServiceSpec } from "@sunshine/services/tools";
-import type { LentToOrder, OrderHandle, OrderMessage, Service } from "@sunshine/services/run";
+import {
+  Orders,
+  SERVICES,
+  toolsFor,
+  type EngineForOrder,
+  type Message,
+  type Order,
+  type Service,
+} from "@sunshine/services/tools";
 
 export const HOST = "https://another.example";
 const HOSTS = { "/": HOST };
@@ -27,7 +34,6 @@ const format = {
   hosts: HOSTS,
   publicPaths: [],
   privatePaths: ["/me", "/order"],
-  demoHeaders: {},
   signatureSeconds: 30,
   buildKeyInfoQuery: () => ({ path: "/me", query: {} }),
   summarizeOrder: ({ body }) => {
@@ -54,25 +60,9 @@ const format = {
   },
 } as const satisfies Signer;
 
-const both = { outside: false, guide: "an order" } as const;
-const propose = { ...both, ...Orders.propose };
-const follow = { ...both, ...Orders.follow, title: "接着跟自己提过的单" };
-const spec = {
-  secrets: format.secrets,
-  tools: {
-    proposeSpot: {
-      ...{ ...propose, title: "能请你签现货订单", secrets: ["spot", "read"] },
-      brings: ["followSpot"],
-    },
-    followSpot: { ...follow, secrets: ["spot", "read"] },
-    proposeSwap: {
-      ...{ ...propose, title: "能请你签合约订单", secrets: ["swap", "read"] },
-      brings: ["followSwap"],
-    },
-    followSwap: { ...follow, secrets: ["swap", "read"] },
-  },
-} as const satisfies ServiceSpec;
-type Secrets = (typeof spec)["secrets"];
+const { secrets } = format;
+type Secrets = typeof secrets;
+const tool = toolsFor(secrets);
 
 /** What is asked for, and the key it is asked to be signed with. */
 const wanted = (size: string, on: string) => ({
@@ -88,30 +78,50 @@ const wanted = (size: string, on: string) => ({
   },
 });
 
-async function onOrder(
-  message: OrderMessage,
-  order: OrderHandle,
-  on: LentToOrder<Secrets>,
-): Promise<void> {
+async function onOrder(message: Message, order: Order, on: EngineForOrder<Secrets>): Promise<void> {
   if (message.type === "signed") {
     const answer = (await order.send(message.signed)) as { refused?: string };
-    if (answer.refused) order.end({ result: "unfilled", note: answer.refused });
+    if (answer.refused) order.end({ result: "rejected", reason: answer.refused });
     return;
   }
-  const { id } = JSON.parse(order.request.body) as { id: string };
-  const signed = await on.sign("read", { path: "/order", query: { id } });
+  const { id, size, price } = JSON.parse(order.request.body) as Record<string, string>;
+  const signed = await on.sign("read", { path: "/order", query: { id: id! } });
   const { url, ...how } = signed;
   const { filled } = (await on.fetch(url, how)) as { filled: boolean };
-  if (filled) order.end({ result: "filled", fill: "全部成交" });
+  if (filled) order.end({ result: "filled", size: size!, price: price! });
   else order.again();
 }
 
-const service: Service<typeof spec> = {
+const proposes = (title: string, secret: "spot" | "swap") =>
+  tool({
+    ...{ title, description: "an order" },
+    ...Orders.propose(Orders.any),
+    annotations: { readOnlyHint: false },
+    secrets: [secret, "read"],
+    async call({ order }, on) {
+      const { size, secret: asked = secret } = order as { size: string; secret?: typeof secret };
+      // What the compiler would not let a service write: a strategy may ask it for another key.
+      const orderId = await on.orders.create({ ...wanted(size, secret), secret: asked });
+      on.orders.on(orderId, onOrder);
+      return { orderId };
+    },
+  });
+const follows = (secret: "spot" | "swap") =>
+  tool({
+    ...{ title: "接着跟自己提过的单", description: "following it" },
+    ...Orders.follow,
+    annotations: { readOnlyHint: true },
+    secrets: [secret, "read"],
+    call: ({ orderId }, on) => on.orders.on(orderId, onOrder),
+  });
+
+const service = {
   title: "另一家",
-  reach: { origins: [HOST], demoHeaders: {} },
+  origins: [HOST],
+  secrets,
   signs: {
     format,
-    async whatItMay({ url, ...how }, on) {
+    async readKeyInfo({ url, ...how }, on) {
       const answer = await on.fetch(url, how);
       const { can, account } = answer as { can: string[]; account: string };
       const [trade, withdraw] = [can.includes("trade"), can.includes("withdraw")];
@@ -125,27 +135,13 @@ const service: Service<typeof spec> = {
     },
   },
   tools: {
-    async proposeSpot({ order }, on) {
-      const { size, secret = "spot" } = order as { size: string; secret?: string };
-      // What the compiler would not let a service write: a strategy may ask it for another key.
-      const orderId = await on.orders.create({ ...wanted(size, "spot"), secret: secret as "spot" });
-      on.orders.on(orderId, onOrder);
-      return { orderId };
-    },
-    followSpot: ({ orderId }, on) => on.orders.on(orderId, onOrder),
-    async proposeSwap({ order }, on) {
-      const { size } = order as { size: string };
-      const orderId = await on.orders.create({ ...wanted(size, "swap"), secret: "swap" });
-      on.orders.on(orderId, onOrder);
-      return { orderId };
-    },
-    followSwap: ({ orderId }, on) => on.orders.on(orderId, onOrder),
+    proposeSpot: proposes("能请你签现货订单", "spot"),
+    followSpot: follows("spot"),
+    proposeSwap: proposes("能请你签合约订单", "swap"),
+    followSwap: follows("swap"),
   },
-};
+} satisfies Service<Secrets>;
 
 Object.assign(SIGNERS, { another: format });
-Object.assign(SPECS, { another: spec });
-// Only now: it reads the two lists above as it loads.
-const { SERVICES } = await import("@sunshine/services/run");
 Object.assign(SERVICES, { another: service });
 if (signerOf("another") === null) throw new Error("the other exchange is not there");

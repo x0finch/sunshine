@@ -3,7 +3,8 @@
   "name": "BTC 看涨期权",
   "use": [
     { "tool": "okx.readMarket", "why": "看期权报价和波动率" },
-    { "tool": "okx.proposeOrder", "why": "买入和卖出看涨期权" }
+    { "tool": "okx.proposeOrder", "why": "买入和卖出看涨期权" },
+    { "tool": "okx.followOrder", "why": "重启后接着跟自己提过的单" }
   ],
   "state": {
     "capital": {

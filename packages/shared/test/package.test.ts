@@ -62,12 +62,7 @@ describe("a package", () => {
     [
       "a tool nobody knows",
       (v: any) => (v.use[0].tool = "okx.withdraw"),
-      "tool is one of okx.readMarket, okx.readAccount, okx.proposeOrder, web.fetch",
-    ],
-    [
-      "one that comes with another",
-      (v: any) => (v.use[0].tool = "okx.followOrder"),
-      "tool is one of",
+      "tool is one of okx.readMarket, okx.readAccount, okx.proposeOrder, okx.followOrder, web.fetch",
     ],
     ["no reason for one", (v: any) => delete v.use[0].why, "why"],
     ["a line said twice", (v: any) => v.use.push(v.use[0]), "ctx.okx.readMarket is there twice"],
@@ -189,8 +184,9 @@ describe("what a package may do", () => {
     expect(types).toContain('web: { dvol: WebTool<"instrument_name"> };');
     expect(types).toContain('import type { OkxTools, WebTool } from "sunshine";');
     expect(types).not.toContain("order_ended");
+    // It has the tools it named and no other: none comes with another.
     expect(typesOf(manifest(trading))).toContain(
-      'okx: Pick<OkxTools, "readMarket" | "proposeOrder" | "followOrder"> & Trading;',
+      'okx: Pick<OkxTools, "readMarket" | "proposeOrder">;',
     );
   });
 });

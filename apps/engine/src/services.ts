@@ -1,9 +1,18 @@
 // How a strategy's call reaches a tool of a service. The engine calls them all
 // alike and names none: what each may reach, sign and order it is lent here, and only for a tool that
 // says it takes that secret.
-import { serviceOf, SERVICES, type Net, type OnOrder } from "@sunshine/services/run";
 import type { Query, SignedOrderRequest } from "@sunshine/services/sign";
-import { MOMENT, SECONDS_IN, type ServiceSpec } from "@sunshine/services/tools";
+import {
+  fillOf,
+  MOMENT,
+  SECONDS_IN,
+  serviceOf,
+  type AnyService,
+  type Ended,
+  type Net,
+  type OnOrder,
+  type Secrets,
+} from "@sunshine/services/tools";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { granted, type Granted, type Use } from "@sunshine/shared/use";
 import type { Door } from "./door.ts";
@@ -32,63 +41,61 @@ export class Services {
     const said = JSON.stringify(asked);
     const found = granted(use).find((g) => JSON.stringify(g.path) === said);
     if (found === undefined) throw new Refused(`它的 manifest 没有写要用 ${said}`);
-    const { service, tool, spec, path } = found;
-    const net = this.#door.for(service, SERVICES[service].reach);
-    const read = spec.input.safeParse(whole(found, given, net.now()));
+    const { tool, path } = found;
+    const service: AnyService = serviceOf(found.service)!;
+    const net = this.#door.for(found.service, service.origins);
+    const read = tool.inputSchema.safeParse(whole(found, given, net.now()));
     if (!read.success)
       throw new Refused(
         `ctx.${path.join(".")}: ${read.error.issues.map((i) => i.message).join("; ")}`,
       );
+    const on = this.#lend(found, service, net, caller);
     // Which one it is shows only now, so its types are let go of here and nowhere else: what it takes
     // was just held to its own schema.
-    const tools = SERVICES[service].tools as unknown as Record<
-      string,
-      (input: unknown, on: unknown) => unknown
-    >;
-    const on = { ...net, ...this.#lent(found, net, caller) };
-    const answer = await tools[tool]!(read.data, on);
-    return spec.output.parse(answer);
+    const answer = await tool.call(read.data as never, on as never);
+    return tool.outputSchema.parse(answer);
   }
 
   /** What a tool may do with the secrets it names, which is all it gets of them: those the engine signs
    * with it signs with, and with those the owner signs with it may only ask for an order. */
-  #lent({ service, auto, manual }: Granted, net: Net, { keys, orders }: Caller): object {
-    const signer = (keyOf: (secret: string) => string | null) => ({
-      sign: (secret: string, query: Query) => {
-        if (!auto.includes(secret)) throw new Refused(`the engine does not sign with ${secret}`);
-        return this.#keys.sign(keyOf(secret), query);
-      },
-    });
-    const lent: Record<string, unknown> = {};
-    if (auto.length)
-      Object.assign(
-        lent,
-        signer((secret) => keys[secret] ?? null),
-      );
-    if (manual.length)
-      lent.orders = {
-        create: (wanted: Wanted) => {
-          if (!manual.includes(wanted.secret))
-            throw new Refused(`the owner signs no order with ${wanted.secret}`);
-          return orders.create({ ...wanted, content: { ...wanted.content, service } });
-        },
-        on: (id: string, onOrder: OnOrder<ServiceSpec["secrets"]>) =>
-          orders.on(id, (message, step, had) => {
-            const send = (signed: unknown): Promise<unknown> => {
-              if (message.type !== "signed") throw new Error("only what was just signed is sent");
-              const { format } = serviceOf(service)!.signs!;
-              const key = format.readSigner(step.request, signed, message.at);
-              if (key === null) throw new Refused("签名的格式不对，没有发送");
-              // readSigner held it to exactly this request and its signature.
-              const { url, ...how } = signed as SignedOrderRequest;
-              return step.send(key, () => net.fetch(url, how));
-            };
-            // Another key of the same account will do once the one it had is gone.
-            const on = { ...net, ...signer((secret) => this.#keys.usable(had[secret] ?? null)) };
-            return onOrder(message, { ...step, send }, on);
-          }),
-      };
-    return lent;
+  #lend(found: Granted, { signs }: AnyService, net: Net, { keys, orders }: Caller): object {
+    const { service, auto, manual } = found;
+    const signer = (keyOf: (secret: string) => string | null) => (secret: string, query: Query) => {
+      if (!auto.includes(secret)) throw new Refused(`the engine does not sign with ${secret}`);
+      return this.#keys.sign(keyOf(secret), query);
+    };
+    const create = (wanted: Wanted): Promise<string> => {
+      if (!manual.includes(wanted.secret))
+        throw new Refused(`the owner signs no order with ${wanted.secret}`);
+      return orders.create({ ...wanted, content: { ...wanted.content, service } });
+    };
+    const on = (id: string, onOrder: OnOrder<Secrets>): void => {
+      if (!manual.length) throw new Refused("this tool follows no order");
+      orders.on(id, (message, step, had) => {
+        const { format } = signs!;
+        const send = (signed: unknown): Promise<unknown> => {
+          if (message.type !== "signed") throw new Error("only what was just signed is sent");
+          const key = format.readSigner(step.request, signed, message.at);
+          if (key === null) throw new Refused("签名的格式不对，没有发送");
+          // readSigner held it to exactly this request and its signature.
+          const { url, ...how } = signed as SignedOrderRequest;
+          return step.send(key, () => net.fetch(url, how));
+        };
+        // How a fill reads is the same for every exchange, once its request is read.
+        const end = (ended: Ended): void => {
+          const summary = ended.result === "filled" ? format.summarizeOrder(step.request) : null;
+          step.end(
+            ended,
+            summary === null ? "" : fillOf(summary, ended as { size: string; price: string }),
+          );
+        };
+        // Another key of the same account will do once the one it had is gone.
+        const sign = signer((secret) => this.#keys.usable(had[secret] ?? null));
+        return onOrder(message, { ...step, send, end }, { ...net, sign });
+      });
+    };
+    const sign = signer((secret) => keys[secret] ?? null);
+    return { ...net, sign, orders: { create, on } };
   }
 }
 

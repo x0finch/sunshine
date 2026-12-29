@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/services/sign";
+import { SERVICES } from "@sunshine/services/tools";
 import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
@@ -27,6 +28,9 @@ export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
 const OKX = SIGNERS.okx;
+/** A site outside, and an address the internet could have for it. */
+const SITE = "example.com";
+const SITE_AT = "93.184.215.14";
 
 /** A trader that does what its buttons say, so a test decides when it proposes. */
 const TRADER = `
@@ -34,8 +38,8 @@ import { inspect } from "node:util";
 const born = Math.random();
 export const initial = { status: "flat", starts: 0, ended: [], funds: 0.02, asked: null };
 const does = {
-  start(state, action, ctx) {
-    if (state.asked) ctx.okx.followOrder({ orderId: state.asked });
+  async start(state, action, ctx) {
+    if (state.asked) await ctx.okx.followOrder({ orderId: state.asked });
   },
   tick(state) {
     if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
@@ -45,8 +49,14 @@ const does = {
     if (order.id === state.asked) state.asked = null;
     if (order.result === "filled") state.status = order.kind === "open" ? "holding" : "flat";
   },
-  buy(state, action, ctx) { state.asked = ctx.okx.proposeOrder({ kind: "open", order: order(action), why: "测试", minutes: 10 }).orderId; },
-  sell(state, action, ctx) { state.asked = ctx.okx.proposeOrder({ kind: "close", order: order(action), why: "测试", minutes: 10 }).orderId; },
+  async buy(state, action, ctx) {
+    const { orderId } = await ctx.okx.proposeOrder({ kind: "open", order: order(action), why: "测试", minutes: 10 });
+    state.asked = orderId;
+  },
+  async sell(state, action, ctx) {
+    const { orderId } = await ctx.okx.proposeOrder({ kind: "close", order: order(action), why: "测试", minutes: 10 });
+    state.asked = orderId;
+  },
   exit: () => process.exit(3),
   hang() { for (;;); },
   raise(state) {
@@ -65,7 +75,9 @@ const does = {
 };
 const order = ({ type, size }) =>
   ({ instrument: INSTRUMENT, side: type, size: String(size), price: "0.05" });
-export const reducer = (state, action, ctx) => does[action.type]?.(state, action, ctx);
+export const reducer = async (state, action, ctx) => {
+  await does[action.type]?.(state, action, ctx);
+};
 `;
 export const INSTRUMENT = `BTC-USD-${expiries()[2]}-100000-C`;
 
@@ -76,7 +88,7 @@ export const okx = (...tools: string[]): Json[] =>
 /** `access` is the tools it has of OKX, `params` what of its state the owner changes. */
 export function trader({
   code = "",
-  access = ["readMarket", "proposeOrder"],
+  access = ["readMarket", "proposeOrder", "followOrder"],
   params = { size: { label: "大小", default: 1, options: [1, 2, 3] } },
 }: Json = {}): Files {
   const input = { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } };
@@ -113,19 +125,19 @@ export const initial = { seen: [], funds: 0.02, note: "刚开始" };
 const order = (side, size) => ({ instrument: INSTRUMENT, side, size, price: "0.05" });
 const does = {
   tick(state) { state.ticks = (state.ticks ?? 0) + 1; state.born = born; },
-  buy(state, action, ctx) { ctx.okx.proposeOrder({ kind: "open", order: order("buy", String(action.size)), why: "测试", minutes: 10 }); },
-  sell(state, action, ctx) { ctx.okx.proposeOrder({ kind: "close", order: order("sell", "1"), why: "测试", minutes: 10 }); },
+  async buy(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "open", order: order("buy", String(action.size)), why: "测试", minutes: 10 }); },
+  async sell(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "close", order: order("sell", "1"), why: "测试", minutes: 10 }); },
   order_ended(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
   set(state, { changed }) { state.seen.push(["set", ...changed, state.size]); },
   idea(state, { from, message }) { state.seen.push([from, message.text]); },
   exit() { process.exit(3); },
-  look(state, action, ctx) {
-    try { ctx.log("got " + JSON.stringify(look(state, ctx))); }
+  async look(state, action, ctx) {
+    try { ctx.log("got " + JSON.stringify(await look(state, ctx))); }
     catch (e) { ctx.log("refused " + e.message); }
   },
 };
-const look = (state, ctx) => LOOK;
-export function reducer(state, action, ctx) { (on[action.type] ?? does[action.type])?.(state, action, ctx); }
+const look = async (state, ctx) => LOOK;
+export async function reducer(state, action, ctx) { await (on[action.type] ?? does[action.type])?.(state, action, ctx); }
 `;
 export function doer({
   on = "{}",
@@ -295,6 +307,8 @@ export class Stage {
 
   async set({ dir, pace, ...changes }: Json & { dir: string }): Promise<this> {
     await Promise.all([this.okx.up(), this.front.up()]);
+    for (const origin of SERVICES.okx.origins) this.standIns[origin] = this.okx.url;
+    this.standIns[SITE] = this.okx.url;
     const { heartbeat, ...config } = changes;
     this.config = new Config({
       data: join(dir, "engine"),
@@ -304,10 +318,7 @@ export class Stage {
       rpId: RP,
       origin: ORIGIN,
       trading: true,
-      standIns: { okx: this.okx.url, "example.com": this.okx.url },
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
-      // Confining takes root; the test of the confinement itself always has it.
-      unconfined: process.getuid!() !== 0,
       pace: { ...PACE, sync: 0.1, poll: 0.5, ...pace },
       ...config,
     });
@@ -325,18 +336,29 @@ export class Stage {
     this.#shift = seconds;
     this.okx.ahead = seconds * 1000;
   }
+  /** What stands in for the outside world here: for an origin of a service, or for a site by its
+   * name. The engine knows of none: it asks for the real address, and this answers it. */
+  readonly standIns: Record<string, string> = {};
+  /** As `fetch`, with the stand-ins where they are. */
+  readonly reach: Http = (url, init) => {
+    const { origin, host } = new URL(url);
+    const named = new Headers(init?.headers as HeadersInit | undefined).get("host") ?? host;
+    const at = this.standIns[origin] ?? this.standIns[named];
+    return fetch(at === undefined ? url : at + url.slice(origin.length), init);
+  };
   /** How the engine reaches out, and what a name leads to. */
-  http: Http = fetch;
+  http: Http = this.reach;
   /** From the next start on, does this with an order on its way to OKX; `go` lets it through. */
   onOrder(work: (go: () => Promise<Response>) => Promise<Response>): void {
     this.http = (url, init) => {
-      const go = (): Promise<Response> => fetch(url, init);
+      const go = (): Promise<Response> => this.reach(url, init);
       return String(url).endsWith("/api/v5/trade/order") && init?.method === "POST"
         ? work(go)
         : go();
     };
   }
-  find: Resolve = (host) => Promise.reject(new Error(`no address of ${host}`));
+  find: Resolve = (host) =>
+    host === SITE ? Promise.resolve([SITE_AT]) : Promise.reject(new Error(`no address of ${host}`));
   now = (): Date => new Date(Date.now() + this.#shift * 1000);
   later(seconds: number): string {
     return iso(new Date(this.now().getTime() + seconds * 1000));
@@ -345,7 +367,10 @@ export class Stage {
   // The engine's life.
 
   async up(): Promise<void> {
-    this.#engine = new Engine(this.config, this.http, this.now, (host) => this.find(host));
+    const find: Resolve = (host) => this.find(host);
+    // Confining takes root; the test of the confinement itself always has it.
+    const confined = process.getuid!() === 0;
+    this.#engine = new Engine(this.config, this.http, this.now, find, confined);
     await this.#engine.run();
   }
   /** Ends the engine as a power cut would: nothing is said to anyone, storage as it is. */

@@ -171,7 +171,6 @@ export const okx = {
       (name) => `/api/v5/trade/${name}`,
     ),
   ],
-  demoHeaders: { "x-simulated-trading": "1" },
   signatureSeconds: SECONDS,
 
   buildKeyInfoQuery: () => ({ path: "/api/v5/account/config", query: {} }),

@@ -2,6 +2,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
+import { Box, type StartBox } from "./box.ts";
 import type { Config } from "./config.ts";
 import { Desk } from "./desk.ts";
 import { Keys } from "./keys.ts";
@@ -45,6 +46,8 @@ export class Engine {
     http: Http = fetch,
     now: () => Date = () => new Date(),
     find: Resolve = resolve,
+    /** Only a test on a machine that refuses the kernel's confinement runs package code without it. */
+    confined = true,
   ) {
     const data = config.prepare();
     this.config = config;
@@ -53,10 +56,11 @@ export class Engine {
     this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
     const { store } = this;
-    const door = new Door(config, http, now, signal, find);
+    const door = new Door(http, now, signal, find);
+    const start: StartBox = (files) => Box.start(files, config, confined);
     this.notices = new Notices(store);
     this.keys = new Keys(store, this.#seal, door);
-    this.versions = new Versions(store, config, this.keys);
+    this.versions = new Versions(store, config, this.keys, start);
     this.orders = new Orders(store, config, this.#seal, this.keys);
     this.runs = new Runs(
       store,
@@ -66,6 +70,7 @@ export class Engine {
       this.notices,
       this.keys,
       new Services(door, this.keys),
+      start,
     );
     this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);
     this.keys.used = (id, going) => this.#keyUsed(id, going);
@@ -87,7 +92,6 @@ export class Engine {
   report(): void {
     this.store.report("engine", {
       stop: this.store.the("emergency_stop", "engine").state,
-      demo: this.config.demo,
       seal_key: this.#seal.public,
       version: "3",
       owner: this.config.owner.map((k) => k.credential_id),

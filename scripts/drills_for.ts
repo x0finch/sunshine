@@ -19,8 +19,8 @@ const STRATEGIES = ["agents", "asks", "hung", "pages", "strategies"];
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
   [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
-  // The stand-in for OKX that every drill trades with.
-  [/^apps\/engine\/test\/okx\.ts$/, ALL],
+  // The stand-in for OKX that every drill trades with, and the engine as the drills start it.
+  [/^apps\/engine\/test\/(okx|main)\.ts$/, ALL],
   [/\.md$|^\.claude\/|^apps\/[^/]+\/test\/|^packages\/[^/]+\/test\//, []],
   [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
   [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],

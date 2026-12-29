@@ -5,8 +5,7 @@
   "type": "module",
   "exports": {
     "./sign": "./src/sign.ts",
-    "./tools": "./src/tools.ts",
-    "./run": "./src/run.ts"
+    "./tools": "./src/tools.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

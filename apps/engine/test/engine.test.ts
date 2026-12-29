@@ -5,7 +5,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { inspect } from "node:util";
-import { Config, fromEnv } from "../src/config.ts";
+import { fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
 import { folder, play, trader, type Stage } from "./stage.ts";
 
@@ -285,20 +285,19 @@ play("the example strategy buys and sells with two signatures", async (s) => {
   expect(s.front.of("log").filter((x) => x.level === "error")).toEqual([]);
 });
 
-test("live trading takes no shortcuts", () => {
-  const given = { data: "/d", url: "x", token: "", owner: [], rpId: "", origin: "" };
-  expect(() => new Config({ ...given, demo: false, unconfined: true })).toThrow("unconfined");
-  const standIns = { okx: "http://x" };
-  expect(() => new Config({ ...given, demo: false, standIns })).toThrow("stand-in");
+test("nothing set on the machine sends an engine elsewhere or lets package code out", () => {
   const env = {
     ...{ DATA_DIR: "/d", CONSOLE_URL: "https://c", ENGINE_TOKEN: "s3cret" },
     ...{ RP_ID: "c", CONSOLE_ORIGIN: "https://c" },
   };
   const config = fromEnv(env);
-  expect(config).toMatchObject({ demo: true, trading: false, unconfined: false });
+  expect(config.trading).toBe(false);
   expect(inspect(config) + JSON.stringify(config)).not.toContain("s3cret");
   // A word that is neither is no answer to whether money is at stake.
-  expect(() => fromEnv({ ...env, DRY_RUN: "yes" })).toThrow("DRY_RUN");
+  expect(() => fromEnv({ ...env, TRADING_ENABLED: "yes" })).toThrow("TRADING_ENABLED");
+  // What a rehearsal once set: there is nothing left for it to turn.
+  const once = { STAND_INS: '{"okx":"http://x"}', UNCONFINED: "true", DRY_RUN: "true" };
+  expect(fromEnv({ ...env, ...once })).toEqual(config);
 });
 
 play("a package with a syntax error cannot be approved and says where", async (s) => {

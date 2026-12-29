@@ -15,7 +15,7 @@ import {
   writtenIn,
 } from "@sunshine/shared/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
-import { Box } from "./box.ts";
+import type { StartBox } from "./box.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
 import { OPEN } from "./orders.ts";
@@ -54,11 +54,13 @@ export class Versions {
   readonly #store: Store;
   readonly #config: Config;
   readonly #keys: Keys;
+  readonly #startBox: StartBox;
 
-  constructor(store: Store, config: Config, keys: Keys) {
+  constructor(store: Store, config: Config, keys: Keys, start: StartBox) {
     this.#store = store;
     this.#config = config;
     this.#keys = keys;
+    this.#startBox = start;
   }
 
   // Reading.
@@ -185,7 +187,7 @@ export class Versions {
    * runs is touched: when this fails, that goes on. */
   async #start(t: Version): Promise<Start> {
     const name = t.data.package;
-    const box = await Box.start(this.files(t.id), this.#config);
+    const box = await this.#startBox(this.files(t.id));
     try {
       // Read only once its code is loaded, which takes longer than some strategies rest.
       const run = this.#store.get("strategy_run", name);

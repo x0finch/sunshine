@@ -57,10 +57,10 @@ play("one that is taken off is asked for no new signature", async (s) => {
 play("one that is taken off proposes nothing more", async (s) => {
   const code = `
 const before = does.order_ended;
-does.order_ended = (state, action, ctx) => {
+does.order_ended = async (state, action, ctx) => {
   before(state, action, ctx);
   try {
-    does.buy(state, { type: "buy", size: 1 }, ctx);
+    await does.buy(state, { type: "buy", size: 1 }, ctx);
   } catch (e) {
     state.why = e.message;
   }

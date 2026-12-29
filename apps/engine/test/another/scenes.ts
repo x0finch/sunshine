@@ -1,5 +1,5 @@
 // What another.test.ts runs, with the exchange of exchange.ts among the services.
-import "./exchange.ts";
+import { HOST } from "./exchange.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
@@ -41,7 +41,7 @@ async function exchange(s: Stage): Promise<{ sent: [on: string, key: string][] }
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   server.unref();
-  s.config.standIns.another = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  s.standIns[HOST] = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   await s.up();
   return { sent };
 }
@@ -59,12 +59,12 @@ const buyer = (...tools: string[]): Json => ({
   "strategy.ts": `// @ts-nocheck
 export const initial = { ended: "" };
 const does = {
-  spot: (state, _, { another }) => void another.proposeSpot({ kind: "open", order: { size: "1" }, why: "试" }),
-  swap: (state, _, { another }) => void another.proposeSwap({ kind: "open", order: { size: "2" }, why: "试" }),
-  other: (state, _, { another }) => void another.proposeSpot({ kind: "open", order: { size: "1", secret: "swap" }, why: "试" }),
-  order_ended: (state, { order }) => void (state.ended += order.result + " "),
+  async spot(state, _, { another }) { await another.proposeSpot({ kind: "open", order: { size: "1" }, why: "试" }); },
+  async swap(state, _, { another }) { await another.proposeSwap({ kind: "open", order: { size: "2" }, why: "试" }); },
+  async other(state, _, { another }) { await another.proposeSpot({ kind: "open", order: { size: "1", secret: "swap" }, why: "试" }); },
+  order_ended(state, { order }) { state.ended += order.result + " "; },
 };
-export const reducer = (state, action, ctx) => does[action.type]?.(state, action, ctx);`,
+export const reducer = async (state, action, ctx) => { await does[action.type]?.(state, action, ctx); };`,
   "page.html": "<p>试单</p>",
 });
 

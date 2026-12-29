@@ -21,9 +21,8 @@ function wordsFor(line: Line, title: string): Permission {
 }
 export const permissionsOf = (m: Manifest): Permission[] =>
   m.use.map((line) => {
-    // What the line brings along needs no words of its own.
     const [named] = granted([line]) as [Granted];
-    return wordsFor(line, named.spec.title);
+    return wordsFor(line, named.tool.title);
   });
 
 const same = (p: Permission): string => JSON.stringify([p.says, p.more]);
@@ -55,9 +54,8 @@ function typeOfService(id: string, all: Granted[]): string {
     return [`${path[1]}: ${type}Tool${free && `<${free}>`}`];
   });
   if (outside.length) return `{ ${outside.join("; ")} }`;
-  const names = all.map((g) => JSON.stringify(g.tool)).join(" | ");
-  const trading = all.some((g) => g.manual.length);
-  return `Pick<${type}Tools, ${names}>${trading ? " & Trading" : ""}`;
+  const names = all.map((g) => JSON.stringify(g.path[1])).join(" | ");
+  return `Pick<${type}Tools, ${names}>`;
 }
 /** The types of one package, to stand beside its strategy.ts: what `sunshine` holds follows from the
  * manifest, so a name that is not in it does not compile. They help to write it and guard nothing. */
@@ -85,7 +83,7 @@ export function typesOf(m: Manifest): string {
     block("Granted", permitted),
     block("Actions", actions),
   ].join("\n");
-  const named = body.match(/\b(EndedOrder|Told|Trading|[A-Z]\w*Tools?)\b/g) ?? [];
+  const named = body.match(/\b(EndedOrder|Told|[A-Z]\w*Tools?)\b/g) ?? [];
   const used = [...new Set(named)].sort((a, b) => a.localeCompare(b));
   return `// Of ${m.id} (${kindOf(m)}), written from its manifest.json. Do not submit this file.
 ${used.length ? `import type { ${used.join(", ")} } from "sunshine";\n` : ""}

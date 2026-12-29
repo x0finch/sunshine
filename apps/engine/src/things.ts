@@ -1,4 +1,5 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
+import type { Ended } from "@sunshine/services/tools";
 import type { MachineName } from "@sunshine/shared/machine";
 import type { Manifest } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
@@ -6,14 +7,8 @@ import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 
 /** An order as a strategy writes it: the exchange it is for says what is in it. */
 export type Order = Record<string, unknown>;
-export interface EndedOrder {
-  id: string;
-  kind: "open" | "close";
-  /** The state it ended in. */
-  result: string;
-  order: Order;
-  fill: string;
-}
+/** How an order ended, as its strategy hears it. `void`: the owner rejected it, or it was never signed. */
+export type EndedOrder = { id: string; kind: "open" | "close" } & (Ended | { result: "void" });
 
 export interface OrderData {
   id: string;
@@ -30,8 +25,11 @@ export interface OrderData {
   signature_seconds: number;
   hash: string;
   created_at: string;
+  /** What the owner reads of how it went. */
   note: string;
   fill: string;
+  /** What its service said of how it ended; null while it has not, and for one that never got there. */
+  ended: Ended | null;
   window_ends: string | null;
   /** When it was signed last. */
   since: string | null;
@@ -107,12 +105,6 @@ export interface CommandData {
   answer: string;
 }
 
-/** Who paused it last, and with what words when it was the strategy. */
-export interface Opens {
-  by?: "owner" | "strategy";
-  reason?: string;
-}
-
 export interface Kinds {
   order: OrderData;
   strategy_run: RunData;
@@ -121,7 +113,7 @@ export interface Kinds {
   key_use: KeyUse;
   command: CommandData;
   emergency_stop: object;
-  opens_switch: Opens;
+  opens_switch: object;
   strategy_health: object;
 }
 export type Kind = keyof Kinds & MachineName;

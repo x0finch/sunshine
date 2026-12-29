@@ -315,7 +315,6 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
             )}
             <Line name="账户">
               {exchangeName(o.shown.service)}，{o.shown.account}
-              {o.shown.demo && <span className="text-warning">，模拟盘</span>}
             </Line>
           </dl>
           <Head>{ESTIMATED}</Head>

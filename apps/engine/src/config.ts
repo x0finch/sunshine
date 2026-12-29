@@ -27,13 +27,8 @@ interface Settings {
   owner: OwnerKey[];
   rpId: string;
   origin: string;
-  demo?: boolean;
   trading?: boolean;
-  /** Where an exchange is really found; only a rehearsal points it at a stand-in. */
-  standIns?: Record<string, string>;
   heartbeatUrl?: string;
-  /** Package code without the kernel's confinement: for a test on a machine that refuses it. */
-  unconfined?: boolean;
   /** The most memory a package's process may take. */
   packageBytes?: number;
   pace?: typeof PACE;
@@ -46,11 +41,8 @@ export class Config {
   readonly owner: readonly OwnerKey[];
   readonly rpId: string;
   readonly origin: string;
-  readonly demo: boolean;
   readonly trading: boolean;
-  readonly standIns: Record<string, string>;
   readonly heartbeatUrl: string;
-  readonly unconfined: boolean;
   readonly packageBytes: number;
   readonly pace: typeof PACE;
 
@@ -61,17 +53,10 @@ export class Config {
     this.owner = s.owner;
     this.rpId = s.rpId;
     this.origin = s.origin;
-    this.demo = s.demo ?? true;
     this.trading = s.trading ?? false;
-    this.standIns = s.standIns ?? {};
     this.heartbeatUrl = s.heartbeatUrl ?? "";
-    this.unconfined = s.unconfined ?? false;
     this.packageBytes = s.packageBytes ?? 1 << 30;
     this.pace = s.pace ?? PACE;
-    if (!this.demo && this.unconfined)
-      throw new Error("live trading never runs package code unconfined");
-    if (!this.demo && Object.keys(this.standIns).length)
-      throw new Error("live trading never talks to a stand-in for the exchange");
   }
 
   /** Where the engine keeps what it knows, made when it is not there yet. */
@@ -113,11 +98,8 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     owner: JSON.parse(env.OWNER_KEYS ?? "[]") as OwnerKey[],
     rpId: need("RP_ID"),
     origin: need("CONSOLE_ORIGIN"),
-    demo: on("DRY_RUN", true),
     trading: on("TRADING_ENABLED", false),
-    standIns: JSON.parse(env.STAND_INS ?? "{}") as Record<string, string>,
     heartbeatUrl: env.HEARTBEAT_URL ?? "",
-    unconfined: on("UNCONFINED", false),
     packageBytes: bytes,
   });
 }

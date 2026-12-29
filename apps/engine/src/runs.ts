@@ -3,7 +3,6 @@ import {
   buttonsOf,
   heard,
   inRange,
-  keyedBy,
   kindOf,
   type Manifest,
   paramsOf,
@@ -13,7 +12,7 @@ import {
 import { granted } from "@sunshine/shared/use";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
-import { Box, type Said } from "./box.ts";
+import type { Box, Said, StartBox } from "./box.ts";
 import type { Services } from "./services.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
@@ -74,7 +73,6 @@ const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 
-type Withdrawn = { id: string; why: string };
 /** What stands on the overview is one word or figure; anything else is not for it. */
 const shownOf = (v: unknown): string | number | boolean | null =>
   typeof v === "string"
@@ -91,6 +89,7 @@ export class Runs {
   readonly #notices: Notices;
   readonly #keys: Keys;
   readonly #services: Services;
+  readonly #startBox: StartBox;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
   readonly #tasks = new Tasks("engine.runs");
@@ -106,6 +105,7 @@ export class Runs {
     notices: Notices,
     keys: Keys,
     services: Services,
+    start: StartBox,
   ) {
     this.#store = store;
     this.#config = config;
@@ -114,6 +114,7 @@ export class Runs {
     this.#notices = notices;
     this.#keys = keys;
     this.#services = services;
+    this.#startBox = start;
   }
 
   #get(id: string): Run | null {
@@ -294,7 +295,7 @@ export class Runs {
       const { version, manifest } = this.#the(id).data;
       const m = manifest;
       const timers = timersOf(m);
-      const starting = Box.start(this.#versions.files(version), this.#config);
+      const starting = this.#startBox(this.#versions.files(version));
       // Told to end while it starts, it is still to be stopped once it is there.
       starting.then(
         (box) => (signal.aborted || this.#tasks.signal.aborted ? box.stop() : undefined),
@@ -424,14 +425,9 @@ export class Runs {
   #context(run: Run): object {
     const d = run.data;
     const m = d.manifest;
-    const opens =
-      run.state !== "finishing" && this.#store.get("opens_switch", run.id)?.state !== "paused";
     const now = iso(this.#store.now());
-    return {
-      ...{ now, opens, state: { ...d.memory, ...d.params } },
-      tools: granted(m.use).map((g) => g.path),
-      trades: trades(m) ? keyedBy(m) : null,
-    };
+    const tools = granted(m.use).map((g) => g.path);
+    return { now, state: { ...d.memory, ...d.params }, tools };
   }
 
   /** Counts a try before it is made: what brings the process down is not tried for ever. A command
@@ -584,8 +580,6 @@ export class Runs {
       throw new Refused("what it did is no list");
     const m = d.manifest;
     const memory = this.#mine(m, said.memory, given);
-    const withdrawn: Withdrawn[] = [];
-    const pauses: string[] = [];
     store.tx(() => {
       d.memory = memory;
       d.worked_at = iso(store.now());
@@ -594,7 +588,7 @@ export class Runs {
         this.#ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
       }
       order.store();
-      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did, withdrawn, pauses);
+      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did);
       this.#keep(run, m);
       store.save(run);
       const health = store.get("strategy_health", id);
@@ -609,13 +603,7 @@ export class Runs {
         }
       }
       this.report(run);
-      // Only now that its own is stored: taking back what it proposed is one more thing for it to hear.
-      const [reason] = pauses;
-      if (reason !== undefined) this.#pause(id, "strategy", reason);
     });
-    // Only now: how each ended is one more thing for the strategy to do.
-    for (const { why, ...which } of withdrawn)
-      this.#orders.withdraw({ strategy: id, ...which }, why);
   }
 
   /** What is left of its state without what only the owner changes. */
@@ -653,7 +641,7 @@ export class Runs {
   }
 
   /** One thing a strategy did. */
-  #do(run: Run, did: unknown[], withdrawn: Withdrawn[], pauses: string[]): void {
+  #do(run: Run, did: unknown[]): void {
     const d = run.data;
     const [what, a, b] = did;
     if (what === "notify" && typeof a === "string") {
@@ -666,16 +654,7 @@ export class Runs {
         open: { label: "看策略", path: `/strategies/${run.id}` },
       });
     } else if (what === "log" && typeof a === "string") this.write(run.id, "info", a);
-    else if (what === "pause" && typeof a === "string") pauses.push(a);
-    else if (what === "withdraw" && typeof a === "string")
-      withdrawn.push({ id: a, why: "策略收回了它" });
     else throw new Refused(`nothing the platform knows: ${JSON.stringify(did).slice(0, 100)}`);
-  }
-
-  /** A strategy may stop itself from opening; only the owner lets it go on. False when it was so. */
-  #pause(id: string, by: "owner" | "strategy", reason = ""): boolean {
-    const now = this.#store.the("opens_switch", id);
-    return this.#store.move(now, "PAUSE", {}, { by, reason: reason.slice(0, 500) }) !== null;
   }
 
   write(id: string, level: "info" | "warning" | "error", text: string): void {
@@ -735,9 +714,8 @@ export class Runs {
     if (run === null) return "引擎没有这个策略";
     if (name === "pause_open" || name === "resume_open") {
       const moved =
-        name === "pause_open"
-          ? this.#pause(id, "owner")
-          : store.move(store.the("opens_switch", id), "RESUME") !== null;
+        store.move(store.the("opens_switch", id), name === "pause_open" ? "PAUSE" : "RESUME") !==
+        null;
       return moved ? "" : "已经是这样了";
     }
     if (name === "take_off") return this.#takeOff(id);

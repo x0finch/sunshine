@@ -29,25 +29,26 @@ export const initial: State = {
 
 const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
 
-export const reducer: Reducer<State> = (state, action, ctx) => {
+export const reducer: Reducer<State> = async (state, action, ctx) => {
   if (action.type === "start") {
-    if (state.asked) ctx.okx.followOrder({ orderId: state.asked.id });
+    if (state.asked) await ctx.okx.followOrder({ orderId: state.asked.id });
     return;
   }
   const day = ctx.now.toISOString().slice(0, 10);
   if (state.count.day !== day) state.count = { day, orders: 0 };
-  if (action.type === "idea") hear(state, action.from, action.message, ctx);
+  if (action.type === "idea") await hear(state, action.from, action.message, ctx);
   if (action.type === "order_ended") ended(state, action.order);
-  value(state, ctx);
+  await value(state, ctx);
   state.summary = state.asked ? "等你签名" : "等 Agent";
 };
 
-function hear(state: Now, from: string, message: Record<string, unknown>, ctx: Context): void {
+type Said = Record<string, unknown>;
+async function hear(state: Now, from: string, message: Said, ctx: Context): Promise<void> {
   const why = (typeof message.why === "string" ? message.why : "").trim().slice(0, 300);
   if (!why) return ctx.log(`${from} 没有说理由，没有理会`);
   let result: string;
   try {
-    result = answer(state, message, `${from}：${why}`, ctx);
+    result = await answer(state, message, `${from}：${why}`, ctx);
   } catch (e) {
     // The platform's own refusal is an error too; the agent reads why in the list.
     result = `没有提单：${(e as Error).message}`;
@@ -56,7 +57,7 @@ function hear(state: Now, from: string, message: Record<string, unknown>, ctx: C
   ctx.log(`${from}：${why}（${result}）`);
 }
 
-function answer(state: Now, message: Record<string, unknown>, why: string, ctx: Context): string {
+async function answer(state: Now, message: Said, why: string, ctx: Context): Promise<string> {
   const { do: what, instrument, size } = message;
   if (what === "nothing") return "不动";
   if (what !== "buy" && what !== "sell") return `看不懂：${JSON.stringify(what)}`;
@@ -64,7 +65,7 @@ function answer(state: Now, message: Record<string, unknown>, why: string, ctx: 
     return "只做 BTC 的币本位期权";
   if (state.asked) return "上一张单还没有结束";
   if (state.count.orders >= state.per_day) return "今天提的单够多了";
-  const { price, unit } = quote(ctx, instrument, what === "buy" ? "askPx" : "bidPx");
+  const { price, unit } = await quote(ctx, instrument, what === "buy" ? "askPx" : "bidPx");
   if (price === null) return "这个合约现在没有报价";
   const many = plain(String(size));
   const cost = price.mul(unit).mul(many);
@@ -72,7 +73,7 @@ function answer(state: Now, message: Record<string, unknown>, why: string, ctx: 
     return `要花 ${plain(cost)} BTC，超过你设的 ${state.budget} BTC`;
   const order: OkxOrder = { instrument, side: what, size: many, price: plain(price) };
   const kind = what === "buy" ? "open" : "close";
-  const { orderId: id } = ctx.okx.proposeOrder({ kind, order, why, minutes: 30 });
+  const { orderId: id } = await ctx.okx.proposeOrder({ kind, order, why, minutes: 30 });
   state.asked = { id, do: what, instrument, size: many, cost: plain(cost) };
   state.count.orders += 1;
   return `提了 #${id}`;
@@ -100,20 +101,16 @@ function ended(state: Now, order: EndedOrder): void {
 }
 
 /** The best price of one BTC in BTC, and how many BTC one contract is. */
-function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
-  const [row] = ctx.okx.readMarket({
+async function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
+  const ticker = await ctx.okx.readMarket({
     path: "/api/v5/market/ticker",
     query: { instId: instrument },
-  }) as {
-    askPx: string;
-    bidPx: string;
-  }[];
+  });
+  const [row] = ticker as { askPx: string; bidPx: string }[];
   const instFamily = instrument.split("-").slice(0, 2).join("-");
   const query = { instType: "OPTION", instFamily, instId: instrument };
-  const [made] = ctx.okx.readMarket({ path: "/api/v5/public/instruments", query }) as {
-    ctVal: string;
-    ctMult: string;
-  }[];
+  const instruments = await ctx.okx.readMarket({ path: "/api/v5/public/instruments", query });
+  const [made] = instruments as { ctVal: string; ctMult: string }[];
   const price = new Decimal(row?.[side] || 0);
   return {
     price: price.gt(0) ? price : null,
@@ -121,10 +118,10 @@ function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
   };
 }
 
-function value(state: Now, ctx: Context): void {
+async function value(state: Now, ctx: Context): Promise<void> {
   let funds: Decimal | null = new Decimal(state.capital).plus(state.banked);
   for (const [instrument, had] of Object.entries(state.held)) {
-    const { price, unit } = quote(ctx, instrument, "bidPx");
+    const { price, unit } = await quote(ctx, instrument, "bidPx");
     had.worth = price && plain(price.mul(unit).mul(had.size));
     funds = funds && had.worth ? funds.plus(had.worth).minus(had.cost) : null;
   }

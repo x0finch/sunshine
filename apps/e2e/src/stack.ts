@@ -158,7 +158,7 @@ export class Stack {
   }
 
   startEngine(env: Record<string, string> = {}): void {
-    this.run("engine", "bun", ["src/main.ts"], "apps/engine", {
+    this.run("engine", "bun", ["test/main.ts"], "apps/engine", {
       DATA_DIR: join(this.dir, "engine"),
       CONSOLE_URL: `http://127.0.0.1:${PORTS.console}`,
       ENGINE_TOKEN: this.engineToken,
@@ -166,7 +166,7 @@ export class Stack {
       RP_ID: RP,
       CONSOLE_ORIGIN: CONSOLE,
       TRADING_ENABLED: "true",
-      STAND_INS: JSON.stringify({ okx: OKX }),
+      STAND_IN: OKX,
       ...env,
     });
   }

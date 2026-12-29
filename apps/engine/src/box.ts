@@ -57,6 +57,9 @@ function readable(dir: string): void {
     else chmodSync(join(dir, f.name), 0o644);
 }
 
+/** Starts a package's code. */
+export type StartBox = (files: Record<string, string>) => Promise<Box>;
+
 export class Box {
   /** What it printed last. */
   readonly lastWords: string[] = [];
@@ -96,7 +99,7 @@ export class Box {
   }
 
   /** Lays the code out, starts it and waits until its module is loaded. */
-  static async start(files: Record<string, string>, config: Config): Promise<Box> {
+  static async start(files: Record<string, string>, config: Config, confined = true): Promise<Box> {
     const base = join(config.data, "packages");
     mkdirSync(base, { recursive: true });
     const code = mkdtempSync(join(base, "package-"));
@@ -112,7 +115,7 @@ export class Box {
       const bun = realpathSync(process.execPath);
       const script = [join(HERE, "confine.sh")];
       let run = ["/bin/sh", ...script, "open", code, bun];
-      if (!config.unconfined) {
+      if (confined) {
         if (process.getuid?.() !== 0)
           throw new Error("the engine must run as root to confine package code");
         mkdirSync(SANDBOX, { recursive: true });

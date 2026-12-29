@@ -1,7 +1,13 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
-import { SERVICES, type Lent, type LentToOrder } from "@sunshine/services/run";
-import { SPECS } from "@sunshine/services/tools";
+import {
+  SERVICES,
+  toolsFor,
+  type Engine,
+  type EngineForOrder,
+  type Secrets,
+  type Service,
+} from "@sunshine/services/tools";
 import { granted, Use } from "@sunshine/shared/use";
 import { isPublic, MAX_ANSWER } from "../src/door.ts";
 import { MOST_READS } from "../src/runs.ts";
@@ -25,11 +31,15 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
   s.okx.spot = 98_765;
   const tickers = "/api/v5/market/index-tickers";
   const positions = "/api/v5/account/positions";
-  const ticker = `ctx.okx.readMarket({ path: "${tickers}", query: { instId: "BTC-USD" } })[0].idxPx`;
-  const held = `ctx.okx.readAccount({ path: "${positions}" }).length`;
+  const ticker = `(await ctx.okx.readMarket({ path: "${tickers}", query: { instId: "BTC-USD" } }))[0].idxPx`;
+  const held = `(await ctx.okx.readAccount({ path: "${positions}" })).length`;
   expect(await looked(s, okx("readMarket"), ticker)).toBe('got "98765"');
   expect(await looked(s, okx("readMarket"), held)).toContain("readAccount is not a function");
   expect(await looked(s, okx("readMarket"), `Object.keys(ctx.okx)`)).toBe('got ["readMarket"]');
+  // It knows the services it uses and nothing else of the platform.
+  expect(await looked(s, okx("readMarket"), `Object.keys(ctx).sort()`)).toBe(
+    'got ["history","log","notify","now","okx"]',
+  );
   expect(await looked(s, okx("readAccount"), held)).toBe("got 0");
   expect(await looked(s, okx("readAccount"), ticker)).toContain("readMarket is not a function");
   const both = okx("readMarket", "readAccount");
@@ -46,44 +56,47 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
     ...["/api/v5/market//ticker", "/api/v5/market/%2e%2e/account/balance", "https://a.com/x"],
   ])
     for (const tool of ["readMarket", "readAccount"])
-      expect(await looked(s, both, `ctx.okx.${tool}({ path: "${path}" })`)).toContain("，不能读 ");
+      expect(await looked(s, both, `await ctx.okx.${tool}({ path: "${path}" })`)).toContain(
+        "，不能读 ",
+      );
   // What went wrong is no empty account.
   s.okx.account_code = "50013";
   expect(await looked(s, okx("readAccount"), held)).toContain("refused OKX 没有给出数据：50013");
 });
 
-test("whatever a manifest may be granted, the engine does", () => {
-  for (const [id, { secrets, tools }] of Object.entries(SPECS)) {
-    const does = SERVICES[id as keyof typeof SERVICES];
-    expect(Object.keys(does.tools)).toEqual(Object.keys(tools));
-    expect(does.signs === null).toBe(Object.keys(secrets).length === 0);
-  }
+test("a manifest is granted the tools it names, one to a line, and none comes with another", () => {
+  for (const { secrets, signs } of Object.values(SERVICES))
+    expect(signs === null).toBe(Object.keys(secrets).length === 0);
   const all = Use.parse([...okx("readMarket", "readAccount", "proposeOrder"), ...web()]);
   expect(granted(all).map((g) => g.path.join("."))).toEqual([
-    ...["okx.readMarket", "okx.readAccount", "okx.proposeOrder", "okx.followOrder", "web.site"],
+    ...["okx.readMarket", "okx.readAccount", "okx.proposeOrder", "web.site"],
   ]);
 });
 
 // Held by the compiler: `vp check` fails where one of these would compile.
 test("a service that is not whole does not compile, and none can be handed a key", () => {
-  const { okx, web } = SERVICES;
-  type All = typeof SERVICES;
-  // @ts-expect-error one is missing
-  ({ okx }) satisfies All;
-  const { readMarket } = okx.tools;
-  // @ts-expect-error tools are missing
-  ({ okx: { ...okx, tools: { readMarket } }, web }) satisfies All;
+  const { okx } = SERVICES;
+  type Okx = typeof okx.secrets;
+  const whole = <S extends Secrets>(_: Service<S>): void => {};
+  whole<Okx>(okx);
   // @ts-expect-error it takes the owner's keys and does not say how it signs
-  ({ okx: { ...okx, signs: null }, web }) satisfies All;
+  whole<Okx>({ ...okx, signs: null });
   // @ts-expect-error it does not say what a key of it may do
-  ({ okx: { ...okx, signs: { format: okx.signs.format } }, web }) satisfies All;
-  // @ts-expect-error what it is called with is something else
-  okx.tools.proposeOrder satisfies (input: number, on: never) => unknown;
-  // @ts-expect-error it gives back the order's id
-  okx.tools.proposeOrder satisfies (...given: never) => Promise<number>;
-  type Okx = (typeof SPECS)["okx"]["secrets"];
+  whole<Okx>({ ...okx, signs: { format: okx.signs.format } });
+  // @ts-expect-error it does not say where it goes
+  whole<Okx>({ title: okx.title, secrets: okx.secrets, signs: okx.signs, tools: okx.tools });
+  const tool = toolsFor(okx.secrets);
+  const { proposeOrder, readMarket } = okx.tools;
+  // @ts-expect-error it has no key of that name
+  tool({ ...readMarket, secrets: ["spot"] });
+  // @ts-expect-error what it is called with is its own schema's
+  tool({ ...readMarket, call: (query: { path: number }) => [query] });
+  // @ts-expect-error it gives back what its schema says
+  tool({ ...proposeOrder, call: () => ({ orderId: 1 }) });
+  // @ts-expect-error it says whether it changes anything
+  tool({ ...readMarket, annotations: {} });
   const touch = (_: unknown): void => {};
-  const uses = (on: Lent<Okx>, order: LentToOrder<Okx>, site: Lent<{}>): void => {
+  const uses = (on: Engine<Okx>, order: EngineForOrder<Okx>, site: Engine<{}>): void => {
     // @ts-expect-error the trade key signs nothing by itself
     void on.sign("trade", { path: "/", query: {} });
     // @ts-expect-error nor is an order signed with the one the engine keeps
@@ -92,8 +105,10 @@ test("a service that is not whole does not compile, and none can be handed a key
     touch(on.secret);
     // @ts-expect-error nor while an order goes on
     touch(order.secret);
-    // @ts-expect-error a site is read without any
-    touch(site.sign);
+    // @ts-expect-error nor does an order ask for another
+    touch(order.orders);
+    // @ts-expect-error a site has no key to sign with
+    void site.sign("read", { path: "/", query: {} });
   };
   expect(uses).toBeFunction();
 });
@@ -119,7 +134,7 @@ play("code that goes around ctx is refused what its manifest does not say", asyn
 play("a site may have any name", async (s) => {
   await s.open();
   const [site] = web({ instId: "BTC-USD" });
-  const look = `ctx.web.constructor().data.length`;
+  const look = `(await ctx.web.constructor()).data.length`;
   expect(await looked(s, [{ ...site, as: "constructor" }], look)).toBe("got 1");
 });
 
@@ -130,16 +145,16 @@ play(
     const asked: string[] = [];
     s.http = (url, init) => {
       asked.push(String(url));
-      return fetch(url, init);
+      return s.reach(url, init);
     };
     await s.crash();
     await s.up();
     const query = { instId: "BTC-USD", from: "{now-30d}", to: "{now}" };
-    expect(await looked(s, web(query), `ctx.web.site().data.length`)).toBe("got 1");
+    expect(await looked(s, web(query), `(await ctx.web.site()).data.length`)).toBe("got 1");
     const sent = new URL(asked.find((u) => u.includes("from="))!).searchParams;
     expect(Number(sent.get("to")) - Number(sent.get("from"))).toBe(30 * 86_400_000);
     expect(Math.abs(Number(sent.get("to")) - Date.now())).toBeLessThan(60_000);
-    const own = `ctx.web.site({ instId: "ETH-USD" }).data.length`;
+    const own = `(await ctx.web.site({ instId: "ETH-USD" })).data.length`;
     expect(await looked(s, web(query), own)).toContain("site 没有写 instId 可以由代码填");
     expect(await looked(s, web({}, "instId"), own)).toBe("got 1");
   },
@@ -164,13 +179,13 @@ play(
     };
     s.find = (host) => Promise.resolve(places[host] ?? []);
     s.http = (url, init) => {
-      if (!String(url).includes("/told")) return fetch(url, init);
+      if (!String(url).includes("/told")) return s.reach(url, init);
       asked.push([String(url), init as Json]);
       return Promise.resolve(Response.json({ told: true }));
     };
     await s.open();
     const at = (host: string): Json[] => web({ url: `https://${host}/told` });
-    const look = `ctx.web.site().told`;
+    const look = `(await ctx.web.site()).told`;
     for (const host of ["inner.example.org", "mixed.example.org", "none.example.org"])
       expect(await looked(s, at(host), look)).toContain(`${host} 指向内部地址，不能读`);
     expect(asked).toEqual([]);
@@ -186,7 +201,7 @@ play(
 
 play("an answer that is too long is cut off, and so is one that reads without end", async (s) => {
   s.http = (url, init) => {
-    if (!String(url).includes("long=1")) return fetch(url, init);
+    if (!String(url).includes("long=1")) return s.reach(url, init);
     const part = new Uint8Array(1 << 20).fill(32);
     let parts = 0;
     return Promise.resolve(
@@ -201,10 +216,10 @@ play("an answer that is too long is cut off, and so is one that reads without en
     );
   };
   await s.open();
-  expect(await looked(s, web({ long: 1 }), `ctx.web.site()`)).toBe(
+  expect(await looked(s, web({ long: 1 }), `await ctx.web.site()`)).toBe(
     "refused more than 4 MB from example.com",
   );
-  const often = `(() => { for (let n = 0; ; n++) try { ctx.web.site(); } catch (e) { return [n, e.message]; } })()`;
+  const often = `await (async () => { for (let n = 0; ; n++) try { await ctx.web.site(); } catch (e) { return [n, e.message]; } })()`;
   expect(await looked(s, web(), often)).toBe(
     `got [${MOST_READS - 1},"一分钟里最多读 ${MOST_READS} 次"]`,
   );
@@ -225,11 +240,11 @@ test("which addresses are the internet's", () => {
 play("one strategy reads the account and an outside address, and proposes on both", async (s) => {
   await s.open();
   const use = [...okx("readMarket", "readAccount", "proposeOrder"), ...web({ instId: "BTC-USD" })];
-  const on = `{ look(state, action, ctx) {
-    const held = ctx.okx.readAccount({ path: "/api/v5/account/positions" }).length;
-    const outside = ctx.web.site().data.length;
+  const on = `{ async look(state, action, ctx) {
+    const held = (await ctx.okx.readAccount({ path: "/api/v5/account/positions" })).length;
+    const outside = (await ctx.web.site()).data.length;
     if (held || outside !== 1) return;
-    ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "两边都看过" });
+    await ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "两边都看过" });
   } }`;
   await s.put(doer({ use, on }));
   expect(await s.press("look")).toMatchObject({ ok: true, text: "已提出 #1001，还要你签名" });

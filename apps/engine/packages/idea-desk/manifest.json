@@ -3,7 +3,8 @@
   "name": "Agent 期权分析师",
   "use": [
     { "tool": "okx.readMarket", "why": "核对 Agent 说的合约和价格" },
-    { "tool": "okx.proposeOrder", "why": "替 Agent 提单" }
+    { "tool": "okx.proposeOrder", "why": "替 Agent 提单" },
+    { "tool": "okx.followOrder", "why": "重启后接着跟自己提过的单" }
   ],
   "state": {
     "capital": {

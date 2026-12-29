@@ -70,7 +70,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - run: |
-          docker run -d --name engine -e DRY_RUN=false -e TRADING_ENABLED=true \
+          docker run -d --name engine -e TRADING_ENABLED=true \
             -e CONSOLE_URL=https://console.invalid -e CONSOLE_ORIGIN=https://console.invalid \
             -e RP_ID=console.invalid -e ENGINE_TOKEN=nobody engine
           sleep 10

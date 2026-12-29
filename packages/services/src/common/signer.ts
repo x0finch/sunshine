@@ -49,8 +49,6 @@ export interface Signer {
    * owner's account. */
   publicPaths: readonly string[];
   privatePaths: readonly string[];
-  /** What marks a request as one of demo trading. */
-  demoHeaders: Record<string, string>;
   /** Seconds a signed order stays valid. */
   signatureSeconds: number;
 

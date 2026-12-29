@@ -63,8 +63,8 @@ play("an agent reaches only the actions that are for one", async (s) => {
 play(
   "what only the owner changes stays as it is, and nothing else of that call counts",
   async (s) => {
-    const on = `{ look(state, action, ctx) {
-    state.note = "改过"; ctx.notify("不该听到"); ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "测试" }); state.size = 3;
+    const on = `{ async look(state, action, ctx) {
+    state.note = "改过"; ctx.notify("不该听到"); await ctx.okx.proposeOrder({ kind: "open", order: order("buy", "1"), why: "测试" }); state.size = 3;
   }, sell(state) { state.note = "改过"; throw new Error("坏了"); } }`;
     await s.trading(doer({ on }));
     expect(await s.press("look")).toMatchObject({ ok: false });
@@ -96,7 +96,7 @@ play("how an order ended is told until it took it", async (s) => {
   await s.crash();
   await s.up();
   await s.until(() => seen(s).length, 40);
-  expect(seen(s)).toEqual([["1001", "open", "rejected"]]);
+  expect(seen(s)).toEqual([["1001", "open", "void"]]);
 });
 
 play("what comes at a time of day comes once, also after the engine was away", async (s) => {
@@ -117,7 +117,7 @@ play("what comes at a time of day comes once, also after the engine was away", a
 
 play("it keeps the history of a figure and reads it back", async (s) => {
   const on = `{ buy(state, { size }) { state.funds = size; } }`;
-  const look = `ctx.history("funds", new Date(0)).map((p) => [p.at instanceof Date, p.value])`;
+  const look = `(await ctx.history("funds", new Date(0))).map((p) => [p.at instanceof Date, p.value])`;
   await s.trading(doer({ on, look }));
   await s.until(() => report(s).ticks >= 2);
   await s.press("buy", { size: 2 });
@@ -128,32 +128,30 @@ play("it keeps the history of a figure and reads it back", async (s) => {
     ["funds", 0.02],
     ["funds", 2],
   ]);
-  await s.put(doer({ look: `ctx.history("note", new Date(0))` }));
+  await s.put(doer({ look: `await ctx.history("note", new Date(0))` }));
   await s.press("look");
   await s.logged("refused manifest 的 state 没有写要记 note 的历史");
 });
 
-play("it may stop itself from opening, and only the owner lets it go on", async (s) => {
-  const on = `{ look(state, action, ctx) {
-    ctx.okx.pauseOpens("亏得太多了"); state.may = ctx.okx.opens;
-  } }`;
-  await s.trading(doer({ on }));
-  await s.press("buy", { size: 1 });
-  await s.order("waiting");
-  await s.press("look");
-  await s.told("试单 自己暂停了开仓\n要继续，请在它的页面恢复开仓\n亏得太多了");
-  await s.order("void");
-  await s.until(() => seen(s).length);
-  expect(seen(s)).toEqual([["1001", "open", "void"]]);
-  expect(s.trader.opens).toBe("paused");
-  expect(report(s).may).toBe(false);
-  expect(await s.press("buy", { size: 1 })).toMatchObject({
-    ok: false,
-    text: "没有做成：已暂停开仓",
-  });
-  expect(await s.press("resume_open")).toMatchObject(DONE);
-  expect(await s.press("buy", { size: 1 })).toMatchObject(DONE);
-});
+play(
+  "while the owner paused opening an open is refused, and only the owner lets it go on",
+  async (s) => {
+    await s.trading(doer());
+    await s.press("buy", { size: 1 });
+    await s.order("waiting");
+    expect(await s.press("pause_open")).toMatchObject(DONE);
+    expect((await s.order("void")).note).toBe("你暂停了开仓");
+    await s.until(() => seen(s).length);
+    expect(seen(s)).toEqual([["1001", "open", "void"]]);
+    expect(s.trader.opens).toBe("paused");
+    expect(await s.press("buy", { size: 1 })).toMatchObject({
+      ok: false,
+      text: "没有做成：已暂停开仓",
+    });
+    expect(await s.press("resume_open")).toMatchObject(DONE);
+    expect(await s.press("buy", { size: 1 })).toMatchObject(DONE);
+  },
+);
 
 play("a version that only looks different is put on without stopping anything", async (s) => {
   await s.trading(doer());
@@ -202,7 +200,7 @@ play("a version takes the state on, and one that cannot run is not put on", asyn
   expect(report(s)).toMatchObject({
     fresh: "新字段",
     seen: [
-      ["1001", "open", "rejected"],
+      ["1001", "open", "void"],
       ["set", "size", 3],
     ],
   });

@@ -3,7 +3,7 @@
 // signed question. Which keys a service takes and who signs with each, the service says; what a key may
 // and may not be able to do is judged here, the same for all. Nobody else is ever handed a key.
 import { createHash } from "node:crypto";
-import { serviceOf, type Net, type Owned, type Signs } from "@sunshine/services/run";
+import { serviceOf, type KeyInfo, type Net, type Signs } from "@sunshine/services/tools";
 import {
   exchangeName,
   secretOf,
@@ -45,7 +45,7 @@ const DAYS_LEFT = 4;
 
 /** Why a key that may do this is not taken, or an empty text. One that signs by itself may do nothing but
  * read, and none may take money out. */
-function unfit({ signing }: SecretSpec, { can }: Owned, exchange: string): string {
+function unfit({ signing }: SecretSpec, { can }: KeyInfo, exchange: string): string {
   if (signing === "auto")
     return can.trade || can.withdraw || can.more
       ? "这把密钥有别的权限，请换一把只有读取权限的"
@@ -111,7 +111,7 @@ export class Keys {
     const service = serviceOf(id);
     const spec = secretOf(id, secret);
     if (!service?.signs || spec === null) return null;
-    const net = this.#door.for(id, service.reach);
+    const net = this.#door.for(id, service.origins);
     return { spec, signs: service.signs, net };
   }
   /** Who signs with it. One the engine knows nothing of signs nothing by itself. */
@@ -132,9 +132,9 @@ export class Keys {
     return signs.format.readSigner(question, proof, at);
   }
   /** Asks it. Raises Refused when the key may do too much or too little. */
-  async #ask({ spec, signs, net }: At, k: Key, proof: unknown): Promise<Owned> {
+  async #ask({ spec, signs, net }: At, k: Key, proof: unknown): Promise<KeyInfo> {
     // #signedBy held it to exactly that question.
-    const found = await signs.whatItMay(proof as SignedQuery, net);
+    const found = await signs.readKeyInfo(proof as SignedQuery, net);
     const why = unfit(spec, found, exchangeName(k.data.service));
     if (why) throw new Refused(why);
     return found;

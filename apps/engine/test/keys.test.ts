@@ -147,7 +147,7 @@ play("a strategy gets the keys it declared and no others", async (s) => {
     "这个策略不需要交易密钥",
   );
   await s.done(s.approve(reads));
-  await s.run('ctx.okx.readAccount({ path: "/api/v5/account/config" })[0].uid');
+  await s.run('(await ctx.okx.readAccount({ path: "/api/v5/account/config" }))[0].uid');
   await s.logged(`'${ACCOUNT}'`);
   await s.press("buy", { size: 1 });
   await s.logged("proposeOrder is not a function");
@@ -165,10 +165,10 @@ play("a strategy gets the keys it declared and no others", async (s) => {
   await s.logged("它的 manifest 没有写要用");
   // One that only trades has a read-only key too, but it is the platform's.
   await s.done(s.approve(await s.submit(trader())));
-  await s.run('ctx.okx.readAccount({ path: "/api/v5/account/config" })[0].uid');
+  await s.run('(await ctx.okx.readAccount({ path: "/api/v5/account/config" }))[0].uid');
   await s.logged("readAccount is not a function");
   await s.run(
-    'ctx.okx.readMarket({ path: "/api/v5/market/index-tickers", query: { instId: "BTC-USD" } }).length',
+    '(await ctx.okx.readMarket({ path: "/api/v5/market/index-tickers", query: { instId: "BTC-USD" } })).length',
   );
   await s.logged("1");
   // One that needs none gets none.

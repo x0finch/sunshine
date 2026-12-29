@@ -23,22 +23,19 @@ const expiryOf = (day: string): number =>
   Date.UTC(2000 + Number(day.slice(0, 2)), Number(day.slice(2, 4)) - 1, Number(day.slice(4)), 8);
 const named = (day: string): string => `${Number(day.slice(2, 4))} 月 ${Number(day.slice(4))} 日`;
 
-export const reducer: Reducer<State> = (state, action, ctx) => {
+export const reducer: Reducer<State> = async (state, action, ctx) => {
   if (action.type !== "look") return;
   const left = (day: string): number => (expiryOf(day) - ctx.now.getTime()) / DAY;
-  const [index] = ctx.okx.readMarket({
+  const tickers = await ctx.okx.readMarket({
     path: "/api/v5/market/index-tickers",
     query: { instId: "BTC-USD" },
-  }) as {
-    idxPx: string;
-  }[];
-  const options = ctx.okx.readMarket({
+  });
+  const [index] = tickers as { idxPx: string }[];
+  const summary = await ctx.okx.readMarket({
     path: "/api/v5/public/opt-summary",
     query: { instFamily: "BTC-USD" },
-  }) as {
-    instId: string;
-    markVol: string;
-  }[];
+  });
+  const options = summary as { instId: string; markVol: string }[];
   const spot = Number(index!.idxPx);
   // By expiry, then by strike.
   const vols = new Map<string, Map<number, number>>();

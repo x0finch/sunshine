@@ -13,24 +13,18 @@ function contextOf(given: Json, did: unknown[][]): Json {
   const permitted: Json = {};
   for (const [service, name] of given.tools as [string, string][]) {
     if (!Object.hasOwn(permitted, service)) permitted[service] = {};
-    permitted[service][name] = (input: unknown): unknown => ask("use", [service, name], input);
-  }
-  if (given.trades !== null) {
-    const at = permitted[given.trades];
-    Object.assign(at, {
-      opens: given.opens,
-      withdraw: (id: string): void => does("withdraw", String(id)),
-      pauseOpens(reason: string): void {
-        at.opens = false;
-        does("pause", String(reason));
-      },
-    });
+    // The answer is there when `ask` comes back; a strategy awaits it all the same, as it would anything
+    // that goes outside.
+    // oxlint-disable-next-line typescript/require-await
+    permitted[service][name] = async (input: unknown): Promise<unknown> =>
+      ask("use", [service, name], input);
   }
   return {
     now: new Date(given.now),
     ...permitted,
     notify: (what: unknown, more: unknown = ""): void => does("notify", String(what), String(more)),
-    history: (field: string, since: Date): { at: Date; value: number }[] =>
+    // oxlint-disable-next-line typescript/require-await
+    history: async (field: string, since: Date): Promise<{ at: Date; value: number }[]> =>
       (ask("history", String(field), since.toISOString()) as [string, number][]).map(
         ([at, value]) => ({ at: new Date(at), value }),
       ),

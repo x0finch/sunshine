@@ -3,11 +3,10 @@
 import { expect, test } from "bun:test";
 import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/services/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { Config } from "../src/config.ts";
+import { SERVICES } from "@sunshine/services/tools";
 import { Door } from "../src/door.ts";
-import { SERVICES } from "@sunshine/services/run";
 import { TRADE } from "./okx.ts";
-import { INSTRUMENT, play, Stage, temporary } from "./stage.ts";
+import { INSTRUMENT, play, Stage, trader } from "./stage.ts";
 
 type Json = Record<string, any>;
 const bodyOf = (o: Json): Json => JSON.parse(o.shown.request.body) as Json;
@@ -182,18 +181,49 @@ play("a close never exceeds the position at the exchange", async (s) => {
   expect(s.okx.positions.get(INSTRUMENT)).toBe(0);
 });
 
-for (const [mode, end, note] of [
-  ["refuse", "unfilled", "余额不足"],
-  ["no_fill", "unfilled", "没有人成交"],
-  ["expired", "resign", "50102"],
+for (const [mode, end, note, heard] of [
+  ["refuse", "unfilled", "余额不足", "rejected"],
+  ["no_fill", "unfilled", "没有人成交", "unfilled"],
+  ["expired", "resign", "50102", null],
 ] as const)
   play(`the exchange says no: ${mode}`, async (s) => {
     await s.trading();
     s.okx.mode = mode;
-    expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+    const o = await s.buy();
+    expect(await s.sign(o)).toMatchObject({ ok: true });
     expect((await s.order(end)).note).toContain(note);
     expect(s.okx.sent).toHaveLength(1);
+    // Its strategy hears which of the two it was; one to sign again has not ended.
+    if (heard !== null) await s.until(() => s.trader.report.ended.length);
+    expect(s.trader.report.ended).toEqual(heard === null ? [] : [[o.id, heard]]);
   });
+
+play("a strategy hears how its order ended, in figures and not in words", async (s) => {
+  const code = `
+does.order_ended = (state, { order }) => void state.ended.push(order);
+`;
+  await s.trading(trader({ code }));
+  const filled = await s.buy();
+  expect(await s.sign(filled)).toMatchObject({ ok: true });
+  await s.until(() => s.trader.report.ended.length === 1);
+  s.okx.mode = "refuse";
+  const refused = await s.buy();
+  expect(await s.sign(refused)).toMatchObject({ ok: true });
+  await s.until(() => s.trader.report.ended.length === 2);
+  const never = await s.buy();
+  expect(await s.ask("reject_order", never.id)).toMatchObject({ ok: true });
+  await s.until(() => s.trader.report.ended.length === 3);
+  expect(s.trader.report.ended).toEqual([
+    { id: filled.id, kind: "open", result: "filled", size: "1", price: "0.05" },
+    {
+      id: refused.id,
+      kind: "open",
+      result: "rejected",
+      reason: expect.stringContaining("余额不足"),
+    },
+    { id: never.id, kind: "open", result: "void" },
+  ]);
+});
 
 play("a proposal goes when its ground does", async (s) => {
   await s.trading();
@@ -236,24 +266,21 @@ play("an account that may not trade options proposes nothing", async (s) => {
   expect(s.front.ids("order")).toEqual([]);
 });
 
-test("live an order goes to the real exchange and not to demo trading", async () => {
+test("an order goes to the exchange itself as it was signed, and nowhere else", async () => {
   const seen: [url: string, init: BunFetchRequestInit][] = [];
   const http = async (url: string, init: BunFetchRequestInit = {}): Promise<Response> => {
     seen.push([url, init]);
     return Response.json({ code: "0", data: [] });
   };
-  const given = { data: temporary(), url: "", token: "", owner: [], rpId: "", origin: "" };
-  const config = new Config({ ...given, demo: false });
   const at = new Date();
   const stop = new AbortController().signal;
   const door = new Door(
-    config,
     http,
     () => at,
     stop,
     () => Promise.resolve([]),
   );
-  const way = door.for("okx", SERVICES.okx.reach);
+  const way = door.for("okx", SERVICES.okx.origins);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
   const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());
@@ -325,7 +352,7 @@ play("an answer of OKX that cannot be read proposes nothing and hurts no strateg
 });
 
 const wanted = (kind: string, order: Json): string =>
-  `ctx.okx.proposeOrder(${JSON.stringify({ kind, order, why: "测试", minutes: 10 })})`;
+  `await ctx.okx.proposeOrder(${JSON.stringify({ kind, order, why: "测试", minutes: 10 })})`;
 const SWAP = { instrument: "BTC-USDT-SWAP", size: "2", price: "100000" };
 
 play("a swap is opened and closed, and closing only reduces", async (s) => {

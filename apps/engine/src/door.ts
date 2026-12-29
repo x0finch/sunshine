@@ -2,8 +2,7 @@
 // take. What is asked there, only the service knows.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
-import type { Asking, Net, Reach } from "@sunshine/services/run";
-import type { Config } from "./config.ts";
+import type { Asking, Net, Origins } from "@sunshine/services/tools";
 import { nameOf, NoAnswer, Refused } from "./util.ts";
 
 export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
@@ -105,14 +104,12 @@ async function ask(
 }
 
 export class Door {
-  readonly #config: Config;
   readonly #http: Http;
   readonly #now: () => Date;
   readonly #stop: AbortSignal;
   readonly #resolve: Resolve;
 
-  constructor(config: Config, http: Http, now: () => Date, stop: AbortSignal, resolve: Resolve) {
-    this.#config = config;
+  constructor(http: Http, now: () => Date, stop: AbortSignal, resolve: Resolve) {
     this.#http = http;
     this.#now = now;
     this.#stop = stop;
@@ -120,19 +117,19 @@ export class Door {
   }
 
   /** The way out of one service, to where it may go and nowhere else. */
-  for(service: string, reach: Reach): Net {
+  for(service: string, origins: Origins): Net {
     return {
       now: this.#now,
       fetch: async (url, asked = {}) => {
         const { method = "GET", headers = {}, body } = asked;
         const { origin } = new URL(url);
-        const way = reach === "public" ? await this.#outside(url) : this.#own(service, reach, url);
+        const way = origins === "public" ? await this.#outside(url) : own(service, origins, url);
         // Each that sends something has a connection of its own: on a used one that the other side
         // just closed, a client may send again by itself.
         const sends = method === "POST";
         const typed: Asking["headers"] = sends ? { "content-type": "application/json" } : {};
         return ask(this.#http, this.#stop, {
-          of: reach === "public" ? new URL(origin).host : service,
+          of: origins === "public" ? new URL(origin).host : service,
           url: way.url,
           headers: { ...typed, ...headers, ...way.headers },
           how: { ...way.how, ...(sends ? { method, body, keepalive: false } : {}) },
@@ -141,21 +138,10 @@ export class Door {
     };
   }
 
-  /** A service of its own hosts; a rehearsal has a stand-in for them. */
-  #own(service: string, { origins, demoHeaders }: Exclude<Reach, "public">, url: string): Way {
-    const { origin } = new URL(url);
-    if (!origins.includes(origin)) throw new Refused(`${origin} is not ${service}`);
-    const at = this.#config.standIns[service] ?? origin;
-    const headers = this.#config.demo ? demoHeaders : {};
-    return { url: at + url.slice(origin.length), headers };
-  }
-
   /** Any public address, and nothing of the engine's own network behind its name. */
   async #outside(url: string): Promise<Way> {
     const { host, hostname, origin } = new URL(url);
     const rest = url.slice(origin.length);
-    const standIn = this.#config.standIns[host];
-    if (standIn !== undefined) return { url: standIn + rest };
     let found: string[];
     try {
       found = await this.#resolve(hostname);
@@ -173,6 +159,12 @@ export class Door {
       how: { tls: { serverName: hostname }, keepalive: false },
     };
   }
+}
+/** A service of its own hosts. */
+function own(service: string, origins: readonly string[], url: string): Way {
+  const { origin } = new URL(url);
+  if (!origins.includes(origin)) throw new Refused(`${origin} is not ${service}`);
+  return { url };
 }
 interface Way {
   url: string;

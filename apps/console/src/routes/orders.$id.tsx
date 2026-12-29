@@ -129,7 +129,6 @@ function Order() {
           <Chip dim>
             {exchangeName(shown.service)}，{shown.account}
           </Chip>
-          {shown.demo && <Chip warn>模拟盘</Chip>}
         </Chips>
         {now && (
           <p role="status" className="px-5 pt-5 text-[0.9375rem] text-info">

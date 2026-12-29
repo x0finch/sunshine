@@ -17,23 +17,25 @@ declare module "sunshine" {
     state: S & Readonly<Owned>,
     action: Action,
     ctx: Context,
-  ) => void | Promise<void>;
+  ) => Promise<void>;
 
+  /** The tools the owner approved, and these four: a strategy knows the services it uses and nothing
+   * else of the platform. */
   export interface Context extends Granted {
     readonly now: Date;
     /** A Telegram message to the owner; `what` is read right after the strategy's name. */
     notify(what: string, more?: string): void;
     /** Of a field with history: true, the oldest first. */
-    history(field: string, since: Date): { at: Date; value: number }[];
+    history(field: string, since: Date): Promise<{ at: Date; value: number }[]>;
     log(text: string): void;
   }
 
-  /** What a line "okx.…" of the manifest approves. Every call waits for its answer, so none needs an
-   * await, and throws when it did not work. */
+  /** What the lines "okx.…" of the manifest approve, a tool each. A call throws when it did not work
+   * or was refused, as an order that opens while the owner paused opening. */
   export interface OkxTools {
     /** The data of OKX's answer. */
-    readMarket(what: OkxQuery): unknown[];
-    readAccount(what: OkxQuery): unknown[];
+    readMarket(what: OkxQuery): Promise<unknown[]>;
+    readAccount(what: OkxQuery): Promise<unknown[]>;
     /** Asks the owner for one order. */
     proposeOrder(what: {
       kind: "open" | "close";
@@ -42,23 +44,15 @@ declare module "sunshine" {
       why: string;
       /** How long there is to sign it: 30 when left out. */
       minutes?: number;
-    }): { orderId: string };
+    }): Promise<{ orderId: string }>;
     /** Goes on with an order of this strategy's own, and has how it ended told once more if it has
-     * ended. One that was proposed is followed until the strategy starts anew. */
-    followOrder(what: { orderId: string }): void;
+     * ended. One that was proposed is followed until the strategy starts anew: at the action start,
+     * call this for the order it still waits for. */
+    followOrder(what: { orderId: string }): Promise<void>;
   }
   export interface OkxQuery {
     path: `/api/v5/${string}`;
     query?: Record<string, string | number>;
-  }
-  /** Beside the tools of a service that takes orders. */
-  export interface Trading {
-    /** False while opening is paused. */
-    readonly opens: boolean;
-    /** Takes back what is not signed yet. */
-    withdraw(orderId: string): void;
-    /** Stops this strategy from opening until the owner lets it go on. */
-    pauseOpens(reason: string): void;
   }
   export interface OkxOrder {
     instrument: string;
@@ -72,18 +66,20 @@ declare module "sunshine" {
    * code. */
   export type WebTool<Free extends string = never> = (
     ...given: [Free] extends [never] ? [] : [given: Partial<Record<Free, string | number>>]
-  ) => unknown;
+  ) => Promise<unknown>;
 
-  /** Comes with order_ended. */
-  export interface EndedOrder {
-    id: string;
-    kind: "open" | "close";
-    /** Filled in part counts as filled. */
-    result: "filled" | "unfilled" | "rejected" | "void";
-    order: OkxOrder;
-    /** What was filled, in words. */
-    fill: string;
-  }
+  /** Comes with order_ended: how the order ended. */
+  export type EndedOrder = { id: string; kind: "open" | "close" } &
+    /** In part counts too: `size` is what was filled, `price` what it came to on average. */
+    (
+      | { result: "filled"; size: string; price: string }
+      /** It was at the exchange and nobody took it. */
+      | { result: "unfilled" }
+      /** The exchange did not take it. */
+      | { result: "rejected"; reason: string }
+      /** It never got there: the owner rejected it, or it was not signed in time. */
+      | { result: "void" }
+    );
   /** Comes with an action that is for an agent. */
   export interface Told {
     from: string;

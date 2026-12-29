@@ -106,12 +106,12 @@ play(
     expect([ok, text]).toEqual([false, "策略还没有接上这张单，没有发送，请过一会儿再签"]);
     expect(await s.ask("reject_order", o.id)).toMatchObject(DONE);
     await s.order("rejected");
-    const once = [[o.id, "rejected"]];
+    const once = [[o.id, "void"]];
     await s.until(() => s.trader.report.ended.length);
     expect(s.trader.report).toMatchObject({ asked: null, ended: once });
     await s.put(trader());
     expect(s.trader.report.ended).toEqual(once);
-    await s.run(`ctx.okx.followOrder({ orderId: "${o.id}" })`);
+    await s.run(`await ctx.okx.followOrder({ orderId: "${o.id}" })`);
     await s.until(() => s.trader.report.ended.length > 1);
     expect(s.trader.report.ended).toEqual([...once, ...once]);
     expect(s.okx.sent).toEqual([]);
@@ -192,6 +192,6 @@ play(
 
 play("a strategy follows its own orders and no other", async (s) => {
   await s.trading();
-  await s.run(`ctx.okx.followOrder({ orderId: "1" })`);
+  await s.run(`await ctx.okx.followOrder({ orderId: "1" })`);
   await s.logged("这个策略没有订单 1");
 });

@@ -18,7 +18,8 @@ The platform gives permissions, sends actions and stores the state. All else is 
 ### manifest.json: what it may do, and what the engine does for it
 
 ${USE_GUIDE}
-why is for the owner, who sees it beside the permission. Declare no more than you use.
+why is for the owner, who sees it beside the permission. Declare no more than you use, and every tool
+you call: none comes with another, so one that proposes orders names okx.followOrder as well.
 
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry
   label, unit            what the owner reads; a unit that is a coin is written "BTC"
@@ -42,7 +43,7 @@ engine too; order_ended {order}, with okx.proposeOrder; and set {changed}, after
 ### strategy.ts: a reducer
 
 It exports
-  reducer(state, action, ctx)  the one function the engine calls, one action at a time; may be async
+  reducer(state, action, ctx)  the one async function the engine calls, one action at a time
   initial                      the state at first, without the owner's fields
   migrate(old)                 optional: makes the new state of the old one's when a version replaces another.
                                Without it the state goes on as it is, and fields it lacks come from initial
@@ -63,7 +64,7 @@ against both with "strict", and do not submit either.
 
 ${types}
 ctx.okx.readMarket and readAccount({path, query}) give the data of OKX's answer; ctx.web.name() gives the
-site's answer. Each call waits for its answer by itself and throws when it did not work. Check what came before you use it. What is not in the manifest is
+site's answer. Every tool gives a promise: await it, one step to a line. It throws when it did not work. Check what came before you use it. What is not in the manifest is
 refused. An answer has 4 MB at most, and a strategy reads 300 times a minute at most.
 
 ctx.okx.proposeOrder({kind, order, why, minutes}) asks for one order, kind "open" or "close", of one option,
@@ -83,6 +84,10 @@ rarely, in 400 characters at most, and leave time to answer.
 Keep the orderId that it gives in the state, with the state you are in, and do not propose it again. On
 start, when you still wait for that order, call ctx.okx.followOrder({orderId}): the engine has forgotten that you do.
 Until you did, the order can be neither signed nor looked up. If it ended meanwhile, order_ended comes at once. Compare order.id with the one you wait for.
+order.result is "filled" with size and price as OKX filled it, "unfilled", "rejected" with OKX's reason, or
+"void" when it was never sent: not signed in time, turned down by the owner, or taken back by the platform.
+All you know of the platform is the tools you named. While the owner has paused opening, an open is refused
+and that call counts for nothing; one that wants to stop by itself keeps that in its own state.
 When the owner takes you off while an order is on its way, you still hear start and order_ended, but
 nothing else, and can propose nothing; then you are ended.
 
