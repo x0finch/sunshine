@@ -169,7 +169,12 @@ export class Person {
     await this.page.locator("[data-slot=toast][data-type=success]").first().waitFor();
     // Asked in a strategy's sheet, the sheet stays for what is done next: it is put away here.
     const stays = await this.dialog().locator(".sheet-leaf").count();
-    if (stays) await this.page.keyboard.press("Escape");
+    if (stays) {
+      // Once it is answered: its page gives way to the list it was chosen from.
+      await this.dialog().getByRole("button", { name: yes, exact: true }).waitFor({ state: "detached" });
+      await this.arrived();
+      await this.page.keyboard.press("Escape");
+    }
     await this.gone();
   }
   async setUp(s: Stack): Promise<void> {
