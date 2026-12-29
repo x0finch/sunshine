@@ -1,6 +1,6 @@
 import { cn } from "@sunshine/kit/utils";
 import { amount, decimalsOf } from "@sunshine/shared/funds";
-import { titleOfOrder } from "@sunshine/services/sign";
+import { titleOfOrder } from "@sunshine/capabilities/sign";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";

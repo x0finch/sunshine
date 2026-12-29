@@ -7,7 +7,7 @@ const id = z.uuid();
 const name = z.string().min(1).max(80);
 const label = z.string().trim().min(1).max(40);
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
-/** The key chosen for each secret a strategy needs, by the service's own name of it. */
+/** The key chosen for each secret a strategy needs, by the capability's own name of it. */
 const Keys = z.record(name, id);
 export type Keys = z.infer<typeof Keys>;
 const base = { id, expires_at: z.iso.datetime({ precision: 3 }) };
@@ -41,9 +41,9 @@ const Signed = z.discriminatedUnion("kind", [
     target: id,
     /** Empty when the owner gave none: the engine then finds one. */
     name: z.string().trim().max(40),
-    /** Which of the service's keys it is, by the name the service gave it. */
+    /** Which of the capability's keys it is, by the name the capability gave it. */
     secret: name,
-    service: name,
+    capability: name,
     signed_at: z.iso.datetime({ precision: 3 }),
   }),
   /** Uses a trade key for one question, so the exchange does not stop it for lying unused. */
@@ -150,8 +150,8 @@ export type Envelope = z.infer<typeof Envelope>;
 export const keyBinding = (k: {
   target: string;
   secret: string;
-  service: string;
-}): Promise<Bytes> => hashOf({ key: k.target, secret: k.secret, service: k.service });
+  capability: string;
+}): Promise<Bytes> => hashOf({ key: k.target, secret: k.secret, capability: k.capability });
 export const challengeOf = (request: OwnerRequest): Promise<Bytes> => hashOf(request);
 export const challengeText = async (request: OwnerRequest): Promise<string> =>
   toBase64Url(await challengeOf(request));

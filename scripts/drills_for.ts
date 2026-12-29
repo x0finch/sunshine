@@ -52,7 +52,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/api\/src\/push\.ts$/, ["pushed"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", ...MACHINES]],
   [/^apps\/engine\/src\/(orders|door)\.ts$/, [...ORDERS, ...KEYS]],
-  [/^packages\/services\/src\/okx\//, [...ORDERS, ...KEYS]],
+  [/^packages\/capabilities\/src\/okx\//, [...ORDERS, ...KEYS]],
   [/^apps\/engine\/src\/keys\.ts$/, [...KEYS, ...ORDERS]],
   [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
   [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, [...STRATEGIES, ...ORDERS]],

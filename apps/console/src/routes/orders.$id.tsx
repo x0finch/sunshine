@@ -1,7 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
-import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/services/sign";
+import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/capabilities/sign";
 import { label } from "@sunshine/shared/machine";
-import { priceOf } from "@sunshine/services/sign";
+import { priceOf } from "@sunshine/capabilities/sign";
 import type { OrderRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -127,7 +127,7 @@ function Order() {
           </Chip>
           <Chip dim>v{o.version.split("@")[1]}</Chip>
           <Chip dim>
-            {exchangeName(shown.service)}，{shown.account}
+            {exchangeName(shown.capability)}，{shown.account}
           </Chip>
         </Chips>
         {now && (

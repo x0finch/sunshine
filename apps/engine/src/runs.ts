@@ -13,7 +13,7 @@ import { granted } from "@sunshine/shared/use";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import type { Box, Said, StartBox } from "./box.ts";
-import type { Services } from "./services.ts";
+import type { Capabilities } from "./capabilities.ts";
 import { nextTime, timersOf, firstTimes } from "./clock.ts";
 import type { Config } from "./config.ts";
 import type { Keys } from "./keys.ts";
@@ -88,7 +88,7 @@ export class Runs {
   readonly #orders: Orders;
   readonly #notices: Notices;
   readonly #keys: Keys;
-  readonly #services: Services;
+  readonly #capabilities: Capabilities;
   readonly #startBox: StartBox;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
@@ -104,7 +104,7 @@ export class Runs {
     orders: Orders,
     notices: Notices,
     keys: Keys,
-    services: Services,
+    capabilities: Capabilities,
     start: StartBox,
   ) {
     this.#store = store;
@@ -113,7 +113,7 @@ export class Runs {
     this.#orders = orders;
     this.#notices = notices;
     this.#keys = keys;
-    this.#services = services;
+    this.#capabilities = capabilities;
     this.#startBox = start;
   }
 
@@ -520,7 +520,7 @@ export class Runs {
           this.#counted(id);
           const { keys } = this.#the(id).data;
           const caller = { keys, orders };
-          return await this.#services.use(manifest.use, given[0], given[1], caller);
+          return await this.#capabilities.use(manifest.use, given[0], given[1], caller);
         }
         if (what === "history") {
           const [field, since] = given;

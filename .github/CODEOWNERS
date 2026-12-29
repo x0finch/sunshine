@@ -14,4 +14,4 @@
 /apps/api/migrations/            @x0finch
 /contracts/                      @x0finch
 /packages/shared/                @x0finch
-/packages/services/              @x0finch
+/packages/capabilities/              @x0finch

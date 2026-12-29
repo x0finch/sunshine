@@ -33,7 +33,7 @@ const TYPES = { option: "OPTION", future: "FUTURES", swap: "SWAP", spot: "SPOT" 
 const SPOT_MODE = "1";
 const FUTURES_MODE = "2";
 const MULTI_CURRENCY = "3";
-// "The service did not finish": the order may or may not exist.
+// "The capability did not finish": the order may or may not exist.
 const NOT_FINISHED = ["50001", "50004", "50005", "50013", "50026"];
 const EXPIRED = "50102";
 const NO_SUCH_ORDER = "51603";

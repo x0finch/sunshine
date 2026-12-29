@@ -2,7 +2,7 @@
 import { expect } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { SIGNERS } from "@sunshine/services/sign";
+import { SIGNERS } from "@sunshine/capabilities/sign";
 import { ACCOUNT, READ, TRADE, typed } from "./okx.ts";
 import { INSTRUMENT, play, trader, type Stage } from "./stage.ts";
 
@@ -274,7 +274,7 @@ play("a key typed on another site is refused", async (s) => {
   const more = {
     name: "x",
     secret: "read",
-    service: "okx",
+    capability: "okx",
     signed_at: "2026-01-01T00:00:00.000Z",
   };
   const r = s.request("add_key", crypto.randomUUID(), more);

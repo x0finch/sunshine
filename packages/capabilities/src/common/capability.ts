@@ -1,4 +1,4 @@
-// What a service is, whichever it is, and how a tool of it is written: once, what it is beside how it
+// What a capability is, whichever it is, and how a tool of it is written: once, what it is beside how it
 // is done. Nothing here is ever handed a secret; a tool asks for a signature.
 import { z } from "zod";
 import type { OrderRequest, Query, SecretSpec, SignedQuery, Signer } from "./signer.ts";
@@ -9,7 +9,7 @@ type By<S extends Secrets, Signing> = {
   [N in keyof S]: S[N]["signing"] extends Signing ? N : never;
 }[keyof S];
 
-/** The way out. A service reaches its `origins` and nothing else, whatever it asks for. */
+/** The way out. A capability reaches its `origins` and nothing else, whatever it asks for. */
 export interface Net {
   now(): Date;
   /** The answer, parsed. Raises NoAnswer when nothing readable came back. */
@@ -42,7 +42,7 @@ export interface Engine<S extends Secrets> extends Net {
 /** And while one of its orders goes on. */
 export type EngineForOrder<S extends Secrets> = Omit<Engine<S>, "orders">;
 
-/** What a service says of an order it asks for. */
+/** What a capability says of an order it asks for. */
 export interface OrderWanted {
   kind: "open" | "close";
   /** As the strategy wrote it. */
@@ -58,13 +58,13 @@ export interface OrderWanted {
   /** How long a signature on it is valid. */
   signatureSeconds: number;
 }
-/** What a service's `onOrder` hears on an order's way. */
+/** What a capability's `onOrder` hears on an order's way. */
 export type Message =
   /** The owner signed: `signed` is what came from their phone, and nobody looked at it yet. */
   | { type: "signed"; signed: unknown }
   /** It was sent, or may have been: time to ask what became of it. */
   | { type: "look" };
-/** How an order ends, as far as a service can say. That the owner rejected it or let it expire, the
+/** How an order ends, as far as a capability can say. That the owner rejected it or let it expire, the
  * engine says. */
 export type Ended =
   | { result: "filled"; size: string; price: string }
@@ -103,7 +103,6 @@ export interface Tool<
   S extends Secrets = Secrets,
   I extends z.ZodType = z.ZodType,
   O extends z.ZodType = z.ZodType,
-  A extends Annotations = Annotations,
 > {
   /** What approving it lets the strategy do, in the owner's words. */
   title: string;
@@ -111,20 +110,13 @@ export interface Tool<
   description: string;
   inputSchema: I;
   outputSchema: O;
-  annotations: A;
-  /** Which of the service's secrets it takes, the platform's own use of them included. It is lent the
+  annotations: Annotations;
+  /** Which of the capability's secrets it takes, the platform's own use of them included. It is lent the
    * signatures of these and of no other. */
   secrets: readonly (keyof S & string)[];
   /** How it is done. The engine alone calls it. */
   call(input: z.output<I>, on: Engine<S>): Given<z.input<O>>;
 }
-/** Writes the tools of a service that has these secrets: no other name compiles in one. */
-export const toolsFor =
-  <S extends Secrets>(_secrets: S) =>
-  <I extends z.ZodType, O extends z.ZodType, const A extends Annotations>(
-    tool: Tool<S, I, O, A>,
-  ): Tool<S, I, O, A> =>
-    tool;
 
 /** What the place a key is for says of it. */
 export interface KeyInfo {
@@ -137,7 +129,7 @@ export interface KeyInfo {
   /** Days without use after which it is stopped there; null when it never is. */
   idleDays: number | null;
 }
-/** What a service that takes secrets says of them. A key is checked, wherever it is kept, by one
+/** What a capability that takes secrets says of them. A key is checked, wherever it is kept, by one
  * question signed with it. */
 export interface Signs {
   /** These compute and nothing more. */
@@ -149,8 +141,8 @@ export interface Signs {
 
 /** A tool, whichever: what it takes and gives is held to its schemas, so `call` has no types here. */
 export type AnyTool = Omit<Tool, "call"> & { call(input: never, on: never): unknown };
-/** A service, whichever: all the engine, the pages and the back end know of one. */
-export interface AnyService {
+/** A capability, whichever: all the engine, the pages and the back end know of one. */
+export interface AnyCapability {
   title: string;
   origins: Origins;
   secrets: Secrets;
@@ -158,10 +150,39 @@ export interface AnyService {
   signs: Signs | null;
   tools: Record<string, AnyTool>;
 }
-/** What one is written against. */
-export interface Service<S extends Secrets> extends AnyService {
+type Schemas = Record<string, z.ZodType>;
+/** A capability as it is written: all of it in one place, and held together by the compiler. A tool takes
+ * only a secret named above it, is called with what its own `inputSchema` reads and gives what its
+ * `outputSchema` takes; one that takes secrets says how it signs, and one that takes none cannot. */
+export function capability<
+  const S extends Secrets,
+  I extends Schemas,
+  O extends Record<keyof I, z.ZodType>,
+>(
+  it: {
+    title: string;
+    origins: Origins;
+    secrets: S;
+    // The schemas are read first, each by itself, so that `call` below is checked against them.
+    tools: { [K in keyof I]: { inputSchema: I[K] } } & {
+      [K in keyof O]: { outputSchema: O[K] };
+    } & {
+      [K in keyof I]: Tool<S, I[K], O[K]>;
+    };
+  } & ([keyof S] extends [never] ? { signs?: never } : { signs: Signs }),
+): Capability<S, { [K in keyof I]: Tool<S, I[K], O[K]> }> {
+  const { title, origins, secrets, tools } = it;
+  const signs = (it.signs ?? null) as Capability<S>["signs"];
+  return { title, origins, secrets, signs, tools };
+}
+/** One as `capability` gives it. */
+export interface Capability<
+  S extends Secrets = Secrets,
+  T extends Record<string, AnyTool> = Record<string, AnyTool>,
+> extends AnyCapability {
   secrets: S;
   signs: [keyof S] extends [never] ? null : Signs;
+  tools: T;
 }
 
 const Words = z

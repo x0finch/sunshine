@@ -1,4 +1,4 @@
-// An exchange is an entry added: one with keys of other names and number is put among the services, and
+// An exchange is an entry added: one with keys of other names and number is put among the capabilities, and
 // the engine runs it as it is. In a process of its own, for the lists are read as they load.
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";

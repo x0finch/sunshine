@@ -1,4 +1,4 @@
-import { exchangeName, secretOf, secretWord } from "@sunshine/services/sign";
+import { exchangeName, secretOf, secretWord } from "@sunshine/capabilities/sign";
 import { keysOf, reads, keyedBy, type Manifest } from "@sunshine/shared/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
@@ -39,7 +39,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
   const library = read ?? { keys: [] };
   const client = useQueryClient();
   const [adding, setAdding] = useState<string | null>(null);
-  const service = keyedBy(p.manifest) ?? "";
+  const capability = keyedBy(p.manifest) ?? "";
   const secrets = keysOf(p.manifest);
   const [first, ...others] = secrets;
   const usable = (secret: string, account?: string, keys = library.keys) =>
@@ -47,7 +47,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
       (k) =>
         k.state === "usable" &&
         k.secret === secret &&
-        k.service === service &&
+        k.capability === capability &&
         (account === undefined || k.account === account),
     );
   const picked = secrets.map((secret) => p.value[secret]).find((id) => id !== undefined);
@@ -72,7 +72,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
     if (secret) pick(secret, id, keys);
   };
   const field = (secret: string) => {
-    const word = `${secretWord(service, secret)}密钥`;
+    const word = `${secretWord(capability, secret)}密钥`;
     const list = usable(secret, secret === first ? undefined : account);
     return (
       <div
@@ -81,7 +81,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
       >
         <span className="flex shrink-0 items-baseline gap-2">
           <span>{word}</span>
-          {secretOf(service, secret)?.signing === "auto" && !reads(p.manifest) && (
+          {secretOf(capability, secret)?.signing === "auto" && !reads(p.manifest) && (
             <span className="text-[0.8125rem] text-dim">引擎查询用</span>
           )}
         </span>
@@ -111,7 +111,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
     <div className="pt-3 pr-4 pl-5 [.sheet_&]:p-0">
       {(chosen || (!read && picked)) && (
         <p className="pt-1 text-[0.8125rem] text-dim">
-          {exchangeName(service)} {chosen && accountOf(chosen)}
+          {exchangeName(capability)} {chosen && accountOf(chosen)}
         </p>
       )}
       {secrets.map(field)}
@@ -119,7 +119,7 @@ export function KeyPicker(p: { manifest: Manifest; value: Keys; set: (k: Keys) =
         {read && adding && (
           <AddKey
             library={read}
-            wanted={{ service, secret: adding }}
+            wanted={{ capability, secret: adding }}
             onClose={() => setAdding(null)}
             onAdded={added}
           />

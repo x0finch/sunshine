@@ -2,7 +2,7 @@
 // A passkey kept in iCloud Keychain or Google Password Manager gives the same secret on each of
 // the person's devices, so a new phone opens the key and the server that stores it never can.
 import { fromBase64Url, toBase64Url, utf8 } from "@sunshine/shared/bytes";
-import type { ExchangeKey } from "@sunshine/services/sign";
+import type { ExchangeKey } from "@sunshine/capabilities/sign";
 import { REQUEST_SECONDS, type Assertion, type Locked } from "@sunshine/shared/requests";
 import { stretch } from "@sunshine/shared/seal";
 import { ApiError } from "@/api";

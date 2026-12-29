@@ -19,7 +19,7 @@ declare module "sunshine" {
     ctx: Context,
   ) => Promise<void>;
 
-  /** The tools the owner approved, and these four: a strategy knows the services it uses and nothing
+  /** The tools the owner approved, and these four: a strategy knows the capabilities it uses and nothing
    * else of the platform. */
   export interface Context extends Granted {
     readonly now: Date;

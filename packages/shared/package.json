@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sunshine/services": "workspace:*",
+    "@sunshine/capabilities": "workspace:*",
     "canonicalize": "catalog:",
     "zod": "catalog:"
   },

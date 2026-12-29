@@ -2,7 +2,7 @@ import { Input } from "@/parts/controls";
 import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { exchangeName, secretWord } from "@sunshine/services/sign";
+import { exchangeName, secretWord } from "@sunshine/capabilities/sign";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -69,7 +69,7 @@ function Keys() {
         {plus}
       </Loading>
     );
-  const accounts = Map.groupBy(data.keys, (k) => `account:${k.service}:${k.account}`);
+  const accounts = Map.groupBy(data.keys, (k) => `account:${k.capability}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
     if (!name.trim()) return void toast.error("先写名字");
@@ -94,7 +94,7 @@ function Keys() {
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${exchangeName(first!.service)} ${accountOf(first!)}`;
+        const title = `${exchangeName(first!.capability)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label
@@ -138,7 +138,7 @@ function Keys() {
                   title={nameOf(k)}
                   under={
                     <Parts>
-                      <span>{secretWord(k.service, k.secret)}</span>
+                      <span>{secretWord(k.capability, k.secret)}</span>
                       {k.state !== "usable" && (
                         <span className={k.state === "dead" ? "text-destructive" : ""}>
                           {label("exchange_key", k.state)}
@@ -206,7 +206,7 @@ function Keys() {
           <div className="-mx-5 -mt-4">
             <Facts
               list={[
-                ["用途", useOf(shown.service, shown.secret)],
+                ["用途", useOf(shown.capability, shown.secret)],
                 ["账户", shown.account],
                 [
                   "状态",
@@ -216,7 +216,7 @@ function Keys() {
                   ? [
                       [
                         "提醒",
-                        `太久没用，${exchangeName(shown.service)} 快要停用它，点“用一次”就能继续用`,
+                        `太久没用，${exchangeName(shown.capability)} 快要停用它，点“用一次”就能继续用`,
                       ] as [string, string],
                     ]
                   : []),

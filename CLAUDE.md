@@ -105,7 +105,7 @@ The plan and what is still open are in issue #108.
 
 By the owner's decision, in the repository and in every sample shown to him:
 
-- What a service offers a strategy (`okx`, `web`, the next one) is named in camelCase:
+- What a capability offers a strategy (`okx`, `web`, the next one) is named in camelCase:
   `ctx.okx.readMarket`, never `read_market`.
 - One step to a line, each with a name. What an `await` gives goes into an explaining variable first
   and is used on the next line: never an `await` inside an object, an argument, a condition or a
@@ -123,18 +123,18 @@ apps/console/    the console: TanStack Start built to static files, no server fu
   src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts is the path of an order, listeners.ts who hears of what
-    services.ts  how a strategy's call reaches a tool of a service, and what that is lent
-    door.ts      the only way out, for each service to its own addresses
+    capabilities.ts  how a strategy's call reaches a tool of a capability, and what that is lent
+    door.ts      the only way out, for each capability to its own addresses
     confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
 packages/shared/ what the TypeScript apps share: machines, requests, packages, records
-packages/services/ what strategies use, a folder each: all of OKX is in src/okx, the outside addresses in src/web
+packages/capabilities/ what strategies use, a folder each: all of OKX is in src/okx, the outside addresses in src/web
   src/okx/       sign.ts     its keys, reading a request out and signing it; the signing page loads this alone
                  format.ts   how it writes requests and answers
                  tools.ts    its tools, each written once: what it takes and gives, which key, and how it is done
-  src/           sign.ts and tools.ts list the services; common/ is what all of them are made of
+  src/           sign.ts and tools.ts list the capabilities; common/ is what all of them are made of
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```
@@ -156,10 +156,10 @@ are submitted and approved like any other.
 - Low coupling, high cohesion, high reuse, by the owner's decision; every design is held against it
   before it is written and again when it is done.
   - Each part knows only what the one next to it offers, never who is behind it: the engine knows
-    services, strategies and orders, and names no exchange and no strategy; an order knows neither.
+    capabilities, strategies and orders, and names no exchange and no strategy; an order knows neither.
   - What belongs together stands in one place, and nobody does another's work for it: a strategy follows
-    its own orders, a service says how an order goes at its exchange, the order holds it to being sent once.
-  - What is the same for all is written once and used by all. A second exchange, service or strategy
+    its own orders, a capability says how an order goes at its exchange, the order holds it to being sent once.
+  - What is the same for all is written once and used by all. A second exchange, capability or strategy
     is an entry added, never a branch in what is there.
 - The platform holds no strategy logic. Anything of its own that can be tested without
   starting the engine must be.
@@ -170,14 +170,17 @@ are submitted and approved like any other.
   restates an internal function or a mock's own wiring.
 - A strategy is independent: it keeps its own memory and state and decides by itself. What it
   holds and earns is shown as its own report; what a close may trade comes from the exchange.
-- A strategy is a plug-in that uses services (OKX, the web), and all services have the same shape.
-  Each is one folder in `packages/services/src`, all of it, by the owner's decision: `tools.ts` has its tools,
-  each written once, in the words of MCP: `title`, `description`, `inputSchema`, `outputSchema`, `annotations`,
+- A strategy is a plug-in that uses capabilities (OKX, the web), and all capabilities have the same shape.
+  Each is one folder in `packages/capabilities/src`, all of it, by the owner's decision: `tools.ts` is one `capability({…})`,
+  its secrets above and its tools beneath, each written once as a plain object, in the words of MCP: `title`, `description`, `inputSchema`, `outputSchema`, `annotations`,
   and with them the secrets it takes and `call`, how it is done. A new one is its folder and a line in each
   list its files are for (`tools.ts`, and `sign.ts` when it takes a secret). A manifest's `use` approves tools
   one to a line, each with its why, and none comes with another; the engine calls all alike.
-  A service knows nothing of the engine, only what it is lent, and says itself where it goes (`origins`).
-- A strategy knows the services it named and nothing else of the platform: beside their tools it has the
+  A capability knows nothing of the engine, only what it is lent, and says itself where it goes (`origins`).
+  The compiler holds one together: a tool names only a secret written above it, is called with what its
+  `inputSchema` reads and gives what its `outputSchema` takes, and the engine signs for it only with a
+  secret whose `signing` is `auto`.
+- A strategy knows the capabilities it named and nothing else of the platform: beside their tools it has the
   time, its own history, a note to the owner and its log. Whether opening is paused, and taking an order
   back, are the owner's and the engine's.
 - An exchange names its own secrets, as many as it has, beside how it signs. What the platform goes by is
@@ -185,14 +188,14 @@ are submitted and approved like any other.
   each time. The names stand in no other part of the platform, and a test runs the engine with an exchange that
   has three. What a key may do the engine judges, the same for all: one that signs by itself may only read,
   and none may withdraw.
-- No service sees a key. It asks for a signature (`on.sign("read", query)`) and gets a signed request; what
+- No capability sees a key. It asks for a signature (`on.sign("read", query)`) and gets a signed request; what
   the owner signs is an order, which names its secret (`create({ secret: "trade", … })`) and is sent with
-  that key alone. How it is signed the service's own
+  that key alone. How it is signed the capability's own
   exchange says (`signs`), which only computes.
-- The engine lends a service its orders (`create`, `on`), and the service hands back one function, `onOrder`.
+- The engine lends a capability its orders (`create`, `on`), and the capability hands back one function, `onOrder`.
   It is woken by a message, `signed` or `look`, does one step and says what follows (`send`,
-  `again`, `end`), so how an order goes is read in one place, in the service's file. `orders.ts` knows no
-  service and keeps what must hold for all: stored before it is sent, sent once for a signature, when to
+  `again`, `end`), so how an order goes is read in one place, in the capability's file. `orders.ts` knows no
+  capability and keeps what must hold for all: stored before it is sent, sent once for a signature, when to
   look again, what a restart does. That function is in memory alone. After a restart a strategy follows its
   order again by what it kept in its own state, at the action `start`, and the order goes on from the
   state it is in. Nobody follows it in the strategy's place: one that is taken off while an order may be at
@@ -201,11 +204,11 @@ are submitted and approved like any other.
   does something about it (the pages, the owner's messages, a strategy) stands in `listeners.ts`, all of it, so
   what moves a state names none of them. Listeners write in the same transaction, and one that fails
   undoes only its own. Not on the bus: what is asked before something is done, as whether an order may
-  be sent, and what needs an answer, as a call of a service.
-- The page that signs finds who reads and signs a request in `SIGNERS`, by the service's name.
+  be sent, and what needs an answer, as a call of a capability.
+- The page that signs finds who reads and signs a request in `SIGNERS`, by the capability's name.
 - An exchange's folder alone knows how that exchange writes things and talks to it. The signing page loads
   `sign.ts` and nothing of its other files or of another library, since it opens the trade key there; a test
-  holds it to that. The platform imports the two lists and never a service's folder. `format.ts` says what a
+  holds it to that. The platform imports the two lists and never a capability's folder. `format.ts` says what a
   request or an answer means; `onOrder` in `tools.ts` says what follows. What is written for each product, and how it reads, is kept in tests. How each answer of
   OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
   read wrongly is added there with its fix.

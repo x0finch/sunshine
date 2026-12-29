@@ -1,4 +1,4 @@
-import { secretOf, secretWord } from "@sunshine/services/sign";
+import { secretOf, secretWord } from "@sunshine/capabilities/sign";
 import type { StrategyRecord, Transition } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
 
@@ -78,9 +78,9 @@ export const story = (t: Transition, owner: boolean): [string, string] => {
 
 const SIGNED_BY = { manual: "你下单时签名用", auto: "引擎查询用" } as const;
 /** What a key is for, by who signs with it. */
-export const useOf = (service: string, secret: string): string => {
-  const { signing } = secretOf(service, secret) ?? { signing: "manual" as const };
-  return `${secretWord(service, secret)}，${SIGNED_BY[signing]}`;
+export const useOf = (capability: string, secret: string): string => {
+  const { signing } = secretOf(capability, secret) ?? { signing: "manual" as const };
+  return `${secretWord(capability, secret)}，${SIGNED_BY[signing]}`;
 };
 
 const ORDER_NOW: Record<string, string> = {

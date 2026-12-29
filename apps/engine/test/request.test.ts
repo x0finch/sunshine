@@ -1,7 +1,7 @@
 // What the phone does with a request: it reads out what it signs, and signs only what it understood.
 import { expect, test as it } from "bun:test";
 import { dirname, relative } from "node:path";
-import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/services/sign";
+import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/capabilities/sign";
 import { scene } from "./made.ts";
 
 scene()();
@@ -20,10 +20,10 @@ const request = (change: object = {}, more: Partial<OrderRequest> = {}): OrderRe
 });
 
 it("reads an order out of the request that is signed", () => {
-  expect(titleOfOrder({ service: "okx", request: request() })).toBe(
+  expect(titleOfOrder({ capability: "okx", request: request() })).toBe(
     "卖出 BTC 看涨期权，行权价 100,000，2027 年 9 月 24 日到期，50 张",
   );
-  const five = titleOfOrder({ service: "okx", request: request({ sz: "5" }) });
+  const five = titleOfOrder({ capability: "okx", request: request({ sz: "5" }) });
   expect(five).toContain("，5 张");
 });
 
@@ -47,11 +47,11 @@ for (const [what, changed] of [
 ] as [string, OrderRequest][])
   it(`does not understand, so does not sign: ${what}`, () => {
     expect(okx.summarizeOrder(changed)).toBeNull();
-    expect(titleOfOrder({ service: "okx", request: changed })).toBe("看不懂的订单");
+    expect(titleOfOrder({ capability: "okx", request: changed })).toBe("看不懂的订单");
   });
 
 it("an exchange it does not know is not understood either", () => {
-  expect(titleOfOrder({ service: "constructor", request: request() })).toBe("看不懂的订单");
+  expect(titleOfOrder({ capability: "constructor", request: request() })).toBe("看不懂的订单");
 });
 
 const key = { key: "k", secret: "s", passphrase: "p" };
@@ -86,7 +86,7 @@ it("a signed question is that question only", async () => {
 // The page that loads this opens the trade key.
 it("what the phone loads leads to nothing of the engine's and to no library", async () => {
   const load = new Bun.Transpiler({ loader: "ts" });
-  const start = Bun.resolveSync("@sunshine/services/sign", import.meta.dir);
+  const start = Bun.resolveSync("@sunshine/capabilities/sign", import.meta.dir);
   const seen = new Set([start]);
   for (const file of seen)
     for (const { path } of load.scanImports(await Bun.file(file).text())) {

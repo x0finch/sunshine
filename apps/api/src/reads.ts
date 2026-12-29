@@ -285,7 +285,7 @@ export const logs = async (env: Env, strategy: string): Promise<LogLine[]> =>
 export async function keys(env: Env): Promise<KeysPage> {
   const [found, engine] = await env.DB.batch([
     env.DB.prepare(
-      "SELECT data FROM records WHERE kind = 'key' AND state IN ('checking', 'usable', 'dead') ORDER BY data ->> '$.service', data ->> '$.account', data ->> '$.signing' DESC, data ->> '$.secret', id",
+      "SELECT data FROM records WHERE kind = 'key' AND state IN ('checking', 'usable', 'dead') ORDER BY data ->> '$.capability', data ->> '$.account', data ->> '$.signing' DESC, data ->> '$.secret', id",
     ),
     env.DB.prepare("SELECT data FROM records WHERE kind = 'engine'"),
   ]);

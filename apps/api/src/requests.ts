@@ -1,4 +1,4 @@
-import { secretOf } from "@sunshine/services/sign";
+import { secretOf } from "@sunshine/capabilities/sign";
 import type { RequestState } from "@sunshine/shared/views";
 import { newSecret, secretHash } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
@@ -44,7 +44,7 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
     if (who?.role !== "owner") throw new Refusal(403, "没有管理员的通行密钥验证");
   }
   if (SEALED.has(request.kind) !== (sealed !== null)) throw new Refusal(400, "签名和请求对不上");
-  const kept = request.kind === "add_key" ? secretOf(request.service, request.secret) : null;
+  const kept = request.kind === "add_key" ? secretOf(request.capability, request.secret) : null;
   if (request.kind === "add_key" && kept === null) throw new Refusal(400, "没有这种密钥");
   const keeps = kept?.signing === "manual";
   if (keeps !== (locked !== null)) throw new Refusal(400, "密钥和请求对不上");

@@ -2,16 +2,16 @@
 // real one would be added, and nothing else of the platform is told of it. It is loaded before
 // anything reads those lists (another.test.ts), in a process of its own.
 import { createHmac, randomUUID } from "node:crypto";
-import { signerOf, SIGNERS, urlOf, type Signer } from "@sunshine/services/sign";
+import { signerOf, SIGNERS, urlOf, type Signer } from "@sunshine/capabilities/sign";
 import {
+  capability,
   Orders,
-  SERVICES,
-  toolsFor,
+  CAPABILITIES,
   type EngineForOrder,
   type Message,
   type Order,
-  type Service,
-} from "@sunshine/services/tools";
+  type Tool,
+} from "@sunshine/capabilities/tools";
 
 export const HOST = "https://another.example";
 const HOSTS = { "/": HOST };
@@ -62,7 +62,6 @@ const format = {
 
 const { secrets } = format;
 type Secrets = typeof secrets;
-const tool = toolsFor(secrets);
 
 /** What is asked for, and the key it is asked to be signed with. */
 const wanted = (size: string, on: string) => ({
@@ -92,30 +91,32 @@ async function onOrder(message: Message, order: Order, on: EngineForOrder<Secret
   else order.again();
 }
 
-const proposes = (title: string, secret: "spot" | "swap") =>
-  tool({
-    ...{ title, description: "an order" },
-    ...Orders.propose(Orders.any),
-    annotations: { readOnlyHint: false },
-    secrets: [secret, "read"],
-    async call({ order }, on) {
-      const { size, secret: asked = secret } = order as { size: string; secret?: typeof secret };
-      // What the compiler would not let a service write: a strategy may ask it for another key.
-      const orderId = await on.orders.create({ ...wanted(size, secret), secret: asked });
-      on.orders.on(orderId, onOrder);
-      return { orderId };
-    },
-  });
-const follows = (secret: "spot" | "swap") =>
-  tool({
-    ...{ title: "接着跟自己提过的单", description: "following it" },
-    ...Orders.follow,
-    annotations: { readOnlyHint: true },
-    secrets: [secret, "read"],
-    call: ({ orderId }, on) => on.orders.on(orderId, onOrder),
-  });
+const propose = Orders.propose(Orders.any);
+type Proposes = Tool<Secrets, typeof propose.inputSchema, typeof propose.outputSchema>;
+const proposes = (title: string, secret: "spot" | "swap"): Proposes => ({
+  ...{ title, description: "an order" },
+  ...propose,
+  annotations: { readOnlyHint: false },
+  secrets: [secret, "read"],
+  async call({ order }, on) {
+    const { size, secret: asked = secret } = order as { size: string; secret?: typeof secret };
+    // What the compiler would not let a capability write: a strategy may ask it for another key.
+    const orderId = await on.orders.create({ ...wanted(size, secret), secret: asked });
+    on.orders.on(orderId, onOrder);
+    return { orderId };
+  },
+});
+const { follow } = Orders;
+type Follows = Tool<Secrets, typeof follow.inputSchema, typeof follow.outputSchema>;
+const follows = (secret: "spot" | "swap"): Follows => ({
+  ...{ title: "接着跟自己提过的单", description: "following it" },
+  ...follow,
+  annotations: { readOnlyHint: true },
+  secrets: [secret, "read"],
+  call: ({ orderId }, on) => on.orders.on(orderId, onOrder),
+});
 
-const service = {
+const another = capability({
   title: "另一家",
   origins: [HOST],
   secrets,
@@ -140,8 +141,8 @@ const service = {
     proposeSwap: proposes("能请你签合约订单", "swap"),
     followSwap: follows("swap"),
   },
-} satisfies Service<Secrets>;
+});
 
 Object.assign(SIGNERS, { another: format });
-Object.assign(SERVICES, { another: service });
+Object.assign(CAPABILITIES, { another });
 if (signerOf("another") === null) throw new Error("the other exchange is not there");

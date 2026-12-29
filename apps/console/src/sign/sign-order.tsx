@@ -5,7 +5,7 @@ import {
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
 import { hashOf, hex } from "@sunshine/shared/bytes";
-import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/services/sign";
+import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/capabilities/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import {
@@ -65,7 +65,7 @@ function whyNot(p: OrderPage, submitting: boolean): string {
 }
 
 /** Seconds a signature on it lasts: that much time it must have left. */
-const secondsOf = (service: string): number => signerOf(service)?.signatureSeconds ?? 0;
+const secondsOf = (capability: string): number => signerOf(capability)?.signatureSeconds ?? 0;
 
 /** Signs one order. What it says is read here, out of the very request that is signed. The trade
  * key is opened here, for as long as the signing takes. */
@@ -118,7 +118,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
         Date.parse(order.shown.expires_at) - Date.now() - off >
-        secondsOf(order.shown.service) * 1000;
+        secondsOf(order.shown.capability) * 1000;
       if (open && time) move("SIGNABLE");
       // One handed over meanwhile is no news to who signed it.
       else if (move("NOT_SIGNABLE"))
@@ -150,7 +150,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const t = setInterval(() => {
       tick((n) => n + 1);
       const s = o?.shown;
-      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.service) * 1000)
+      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.capability) * 1000)
         if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
     }, 1000);
     return () => clearInterval(t);
@@ -160,7 +160,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const sign = async () => {
     if (!page || !key || !me) return;
     const { shown } = page.order;
-    const exchange = signerOf(shown.service);
+    const exchange = signerOf(shown.capability);
     if (exchange === null || summary === null || !move("CONFIRM")) return;
     setWhy("");
     const content = await hashOf(shown);
@@ -314,7 +314,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               </>
             )}
             <Line name="账户">
-              {exchangeName(o.shown.service)}，{o.shown.account}
+              {exchangeName(o.shown.capability)}，{o.shown.account}
             </Line>
           </dl>
           <Head>{ESTIMATED}</Head>

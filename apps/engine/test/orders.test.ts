@@ -1,9 +1,9 @@
 // An order from proposal to the exchange's last word. The first nine are the protections of the model
 // checked in TLA+: take one away and money is lost.
 import { expect, test } from "bun:test";
-import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/services/sign";
+import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/capabilities/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { SERVICES } from "@sunshine/services/tools";
+import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { Door } from "../src/door.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, trader } from "./stage.ts";
@@ -280,7 +280,7 @@ test("an order goes to the exchange itself as it was signed, and nowhere else", 
     stop,
     () => Promise.resolve([]),
   );
-  const way = door.for("okx", SERVICES.okx.origins);
+  const way = door.for("okx", CAPABILITIES.okx.origins);
   const url = "https://www.okx.com/api/v5/trade/order";
   const order = { method: "POST", url, body: "{}" } as const;
   const signed = await SIGNERS.okx.signOrder(order, TRADE, at.toISOString());

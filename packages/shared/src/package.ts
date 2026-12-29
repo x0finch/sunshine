@@ -1,6 +1,6 @@
 // What an agent submits: a strategy, as three small files. The same rules run where
 // a package is submitted and in the engine, which takes nobody's word for it.
-import { SECONDS_IN } from "@sunshine/services/tools";
+import { SECONDS_IN } from "@sunshine/capabilities/tools";
 import { z } from "zod";
 import { granted, Use, useProblems } from "./use.ts";
 import { few, field, inRange, key, Param, PLATFORM_COMMANDS, slug, text } from "./fields.ts";
@@ -90,11 +90,11 @@ export function writtenIn(source: unknown): { readable: boolean; manifest: Manif
 export const manifestIn = (source: unknown): Manifest => writtenIn(source).manifest;
 
 const personalTools = (m: Manifest) => granted(m.use).filter((g) => g.tool.secrets.length);
-/** The one service it has that takes the owner's keys, or null. */
-export const keyedBy = (m: Manifest): string | null => personalTools(m)[0]?.service ?? null;
+/** The one capability it has that takes the owner's keys, or null. */
+export const keyedBy = (m: Manifest): string | null => personalTools(m)[0]?.capability ?? null;
 /** What it stores may hold what the owner has, so nothing it writes itself may go out. */
 export const personal = (m: Manifest): boolean => personalTools(m).length > 0;
-/** The keys the owner picks for it, by the service's own names: those its tools take, first the ones
+/** The keys the owner picks for it, by the capability's own names: those its tools take, first the ones
  * the owner signs with. */
 export const keysOf = (m: Manifest): string[] => {
   const all = personalTools(m);

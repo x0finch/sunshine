@@ -5,7 +5,7 @@
 // What holds here whatever happens: nothing is sent that the owner did not sign exactly; a signed
 // request is sent once; no answer is never taken for a no. How much to risk is between the strategy and
 // the owner: the platform works out no figure for it.
-import type { Ended, OrderWanted } from "@sunshine/services/tools";
+import type { Ended, OrderWanted } from "@sunshine/capabilities/tools";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
@@ -44,11 +44,11 @@ const LONGEST_LOOK = 30;
 type Stored = Thing<"order">;
 type SignOrder = Extract<OwnerRequest, { kind: "sign_order" }>;
 
-/** What a service asked for, with whose it is and which of the strategy's keys the owner is to sign it
- * with, by the service's own name for it. Nothing here looks into it. */
+/** What a capability asked for, with whose it is and which of the strategy's keys the owner is to sign it
+ * with, by the capability's own name for it. Nothing here looks into it. */
 export interface Wanted extends Omit<OrderWanted, "content"> {
   secret: string;
-  content: OrderWanted["content"] & Pick<ShownOrder, "service">;
+  content: OrderWanted["content"] & Pick<ShownOrder, "capability">;
 }
 /** What an order hears on its way. */
 export type OrderMessage =
@@ -74,7 +74,7 @@ export interface OrderStep {
 /** `keys`: those the strategy had when it proposed the order. When it was sent and this says nothing
  * more, the exchange took it; when this raises after that, nobody knows whether it did. */
 export type OnMessage = (message: OrderMessage, order: OrderStep, keys: Chosen) => Promise<void>;
-/** What a service has of the orders while a strategy calls it. */
+/** What a capability has of the orders while a strategy calls it. */
 export interface OrderTools {
   create(wanted: Wanted): Promise<string>;
   /** In memory alone: after a restart it is given again. */

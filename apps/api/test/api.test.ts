@@ -133,7 +133,7 @@ describe("what the owner asks", () => {
       request("add_key", crypto.randomUUID(), {
         name: "主账户",
         secret,
-        service: "okx",
+        capability: "okx",
         signed_at: new Date().toISOString(),
       });
     const [trade, read] = [add("trade"), add("read")];
@@ -154,7 +154,7 @@ describe("what the owner asks", () => {
         state,
         name: "主账户",
         secret: "trade",
-        service: "okx",
+        capability: "okx",
         account: "1",
       },
     });

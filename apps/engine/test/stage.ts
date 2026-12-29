@@ -8,8 +8,8 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/services/sign";
-import { SERVICES } from "@sunshine/services/tools";
+import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
+import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { keysOf, manifestIn } from "@sunshine/shared/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
@@ -307,7 +307,7 @@ export class Stage {
 
   async set({ dir, pace, ...changes }: Json & { dir: string }): Promise<this> {
     await Promise.all([this.okx.up(), this.front.up()]);
-    for (const origin of SERVICES.okx.origins) this.standIns[origin] = this.okx.url;
+    for (const origin of CAPABILITIES.okx.origins) this.standIns[origin] = this.okx.url;
     this.standIns[SITE] = this.okx.url;
     const { heartbeat, ...config } = changes;
     this.config = new Config({
@@ -336,7 +336,7 @@ export class Stage {
     this.#shift = seconds;
     this.okx.ahead = seconds * 1000;
   }
-  /** What stands in for the outside world here: for an origin of a service, or for a site by its
+  /** What stands in for the outside world here: for an origin of a capability, or for a site by its
    * name. The engine knows of none: it asks for the real address, and this answers it. */
   readonly standIns: Record<string, string> = {};
   /** As `fetch`, with the stand-ins where they are. */
@@ -474,15 +474,15 @@ export class Stage {
     secret: string,
     key: ExchangeKey = secret === "trade" ? TRADE : READ,
     name: string = secret,
-    service = "okx",
+    capability = "okx",
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, secret, service, signed_at: at });
-    const signer = signerOf(service)!;
+    const r = this.request("add_key", id, { name, secret, capability, signed_at: at });
+    const signer = signerOf(capability)!;
     const manual = signer.secrets[secret]!.signing === "manual";
     const value = manual ? await signer.signQuery(signer.buildKeyInfoQuery(), key, at) : key;
-    const bound = await keyBinding({ target: id, secret, service });
+    const bound = await keyBinding({ target: id, secret, capability });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
@@ -492,7 +492,7 @@ export class Stage {
     const at = iso(this.now());
     const r = this.request("use_key", id, { signed_at: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
-    const bound = await keyBinding({ target: id, secret: "trade", service: "okx" });
+    const bound = await keyBinding({ target: id, secret: "trade", capability: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
   }
 
@@ -511,7 +511,7 @@ export class Stage {
     const at = iso(this.now());
     const content = await hashOf(shown);
     const sealed = await this.seal(
-      await signerOf(shown.service)!.signOrder(shown.request, key, at),
+      await signerOf(shown.capability)!.signOrder(shown.request, key, at),
       content,
     );
     const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });

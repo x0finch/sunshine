@@ -14,7 +14,7 @@ import { Seal } from "./seal.ts";
 import { Store } from "./store.ts";
 import type { CommandData } from "./things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { Services } from "./services.ts";
+import { Capabilities } from "./capabilities.ts";
 import { Door, resolve, type Http, type Resolve } from "./door.ts";
 import { listen } from "./listeners.ts";
 import { Versions } from "./versions.ts";
@@ -69,7 +69,7 @@ export class Engine {
       this.orders,
       this.notices,
       this.keys,
-      new Services(door, this.keys),
+      new Capabilities(door, this.keys),
       start,
     );
     this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);

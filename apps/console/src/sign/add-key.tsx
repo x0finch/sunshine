@@ -2,7 +2,7 @@ import { queries } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
-import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/services/sign";
+import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/capabilities/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
 import {
   challengeText,
@@ -23,14 +23,14 @@ import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
 
 const NAMES = Object.entries(SIGNERS).map(([id, { name }]) => [id, name] as const);
 
-const secretsOf = (service: string) => Object.keys(signerOf(service)!.secrets);
+const secretsOf = (capability: string) => Object.keys(signerOf(capability)!.secrets);
 
 /** Puts one exchange key into the library. One the owner signs with leaves this device only locked;
  * one the engine signs with only sealed for the engine. */
 export function AddKey(p: {
   library: KeysPage;
   /** The one that is missing; without it, the first there is. */
-  wanted?: { service: string; secret: string };
+  wanted?: { capability: string; secret: string };
   onClose: () => void;
   /** Called once the library shows it. */
   onAdded?: (id: string) => void;
@@ -54,9 +54,9 @@ export function AddKey(p: {
     return true;
   };
   useLayoutEffect(alone, []);
-  const [service, setService] = useState<string>(p.wanted?.service ?? NAMES[0]![0]);
-  const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(service)[0]!);
-  const exchange = signerOf(service)!;
+  const [capability, setCapability] = useState<string>(p.wanted?.capability ?? NAMES[0]![0]);
+  const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(capability)[0]!);
+  const exchange = signerOf(capability)!;
   const { fields: keyFields, signing } = exchange.secrets[secretName]!;
   if (!library.seal_key)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
@@ -85,7 +85,7 @@ export function AddKey(p: {
         kind: "add_key",
         target: crypto.randomUUID(),
         name: name.trim(),
-        service,
+        capability,
         secret: secretName,
         ...times,
       };
@@ -128,7 +128,7 @@ export function AddKey(p: {
         // The sheet may stay to ask for a name; what was typed must not stay with it.
         setValues({});
         toast.success(
-          `${secretWord(service, secretName)}密钥${name.trim() && `“${name.trim()}”`} 已添加`,
+          `${secretWord(capability, secretName)}密钥${name.trim() && `“${name.trim()}”`} 已添加`,
         );
         await client.invalidateQueries();
         const { target } = envelope.request;
@@ -179,7 +179,7 @@ export function AddKey(p: {
               button: "保存",
               wish: {
                 kind: "rename",
-                target: `account:${unnamed.service}:${unnamed.account}`,
+                target: `account:${unnamed.capability}:${unnamed.account}`,
                 name: chosen,
               },
               done: called.trim() ? `账户“${chosen}” 已起名` : `${chosen} 已保存`,
@@ -188,7 +188,7 @@ export function AddKey(p: {
           }}
         >
           <p className="text-muted-foreground">
-            {exchangeName(unnamed.service)} 只给了编号，尾号 {unnamed.account.slice(-4)}
+            {exchangeName(unnamed.capability)} 只给了编号，尾号 {unnamed.account.slice(-4)}
             。起个名字，以后好认。
           </p>
           <Input
@@ -231,10 +231,10 @@ export function AddKey(p: {
             交易所
             <Pick
               label="交易所"
-              value={service}
+              value={capability}
               items={NAMES}
               set={(to) => {
-                setService(to);
+                setCapability(to);
                 setSecretName(secretsOf(to)[0]!);
               }}
             />
@@ -245,7 +245,7 @@ export function AddKey(p: {
           <Pick
             label="用途"
             value={secretName}
-            items={secretsOf(service).map((name) => [name, useOf(service, name)] as const)}
+            items={secretsOf(capability).map((name) => [name, useOf(capability, name)] as const)}
             set={setSecretName}
           />
         </div>

@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.2.1",
-    "@sunshine/services": "workspace:*",
+    "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
     "decimal.js": "^10.6.0"
   },

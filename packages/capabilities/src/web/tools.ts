@@ -1,19 +1,15 @@
-// Any other site there is, as a service: it takes no secret and the platform knows none of them. Which
+// Any other site there is, as a capability: it takes no secret and the platform knows none of them. Which
 // address, and what stands in it, the owner approved with the strategy's version.
 import { z } from "zod";
 import { address, SECONDS_IN } from "../common/address.ts";
-import { toolsFor, type Service } from "../common/tool.ts";
+import { capability } from "../common/capability.ts";
 
-const secrets = {};
-const tool = toolsFor(secrets);
-
-export const web = {
+export const web = capability({
   title: "外部网站",
   origins: "public",
-  secrets,
-  signs: null,
+  secrets: {},
   tools: {
-    fetch: tool({
+    fetch: {
       title: "读",
       description: `one outside address, https, answering JSON. Its line has also
       as      the name it gets: "as": "dvol" is ctx.web.dvol()
@@ -30,6 +26,6 @@ export const web = {
         const words = new URLSearchParams(Object.entries(given).map(([k, v]) => [k, String(v)]));
         return on.fetch(words.size ? `${url}?${words.toString()}` : url);
       },
-    }),
+    },
   },
-} satisfies Service<typeof secrets>;
+});

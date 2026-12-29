@@ -1,5 +1,5 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
-import type { Ended } from "@sunshine/services/tools";
+import type { Ended } from "@sunshine/capabilities/tools";
 import type { MachineName } from "@sunshine/shared/machine";
 import type { Manifest } from "@sunshine/shared/package";
 import type { ShownOrder } from "@sunshine/shared/records";
@@ -28,7 +28,7 @@ export interface OrderData {
   /** What the owner reads of how it went. */
   note: string;
   fill: string;
-  /** What its service said of how it ended; null while it has not, and for one that never got there. */
+  /** What its capability said of how it ended; null while it has not, and for one that never got there. */
   ended: Ended | null;
   window_ends: string | null;
   /** When it was signed last. */
@@ -73,8 +73,8 @@ export interface VersionData {
 
 export interface KeyData {
   name: string;
-  service: string;
-  /** Which of the service's keys it is. */
+  capability: string;
+  /** Which of the capability's keys it is. */
   secret: string;
   account: string;
   account_name: string;

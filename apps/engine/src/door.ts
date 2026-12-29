@@ -1,8 +1,8 @@
-// The one door to the outside for every service: where each may go, how long and how much it may
-// take. What is asked there, only the service knows.
+// The one door to the outside for every capability: where each may go, how long and how much it may
+// take. What is asked there, only the capability knows.
 import { lookup } from "node:dns/promises";
 import { BlockList, isIPv6 } from "node:net";
-import type { Asking, Net, Origins } from "@sunshine/services/tools";
+import type { Asking, Net, Origins } from "@sunshine/capabilities/tools";
 import { nameOf, NoAnswer, Refused } from "./util.ts";
 
 export type Http = (url: string, init?: BunFetchRequestInit) => Promise<Response>;
@@ -116,20 +116,20 @@ export class Door {
     this.#resolve = resolve;
   }
 
-  /** The way out of one service, to where it may go and nowhere else. */
-  for(service: string, origins: Origins): Net {
+  /** The way out of one capability, to where it may go and nowhere else. */
+  for(capability: string, origins: Origins): Net {
     return {
       now: this.#now,
       fetch: async (url, asked = {}) => {
         const { method = "GET", headers = {}, body } = asked;
         const { origin } = new URL(url);
-        const way = origins === "public" ? await this.#outside(url) : own(service, origins, url);
+        const way = origins === "public" ? await this.#outside(url) : own(capability, origins, url);
         // Each that sends something has a connection of its own: on a used one that the other side
         // just closed, a client may send again by itself.
         const sends = method === "POST";
         const typed: Asking["headers"] = sends ? { "content-type": "application/json" } : {};
         return ask(this.#http, this.#stop, {
-          of: origins === "public" ? new URL(origin).host : service,
+          of: origins === "public" ? new URL(origin).host : capability,
           url: way.url,
           headers: { ...typed, ...headers, ...way.headers },
           how: { ...way.how, ...(sends ? { method, body, keepalive: false } : {}) },
@@ -160,10 +160,10 @@ export class Door {
     };
   }
 }
-/** A service of its own hosts. */
-function own(service: string, origins: readonly string[], url: string): Way {
+/** A capability of its own hosts. */
+function own(capability: string, origins: readonly string[], url: string): Way {
   const { origin } = new URL(url);
-  if (!origins.includes(origin)) throw new Refused(`${origin} is not ${service}`);
+  if (!origins.includes(origin)) throw new Refused(`${origin} is not ${capability}`);
   return { url };
 }
 interface Way {

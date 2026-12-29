@@ -1,9 +1,9 @@
-// What another.test.ts runs, with the exchange of exchange.ts among the services.
+// What another.test.ts runs, with the exchange of exchange.ts among the capabilities.
 import { HOST } from "./exchange.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
-import type { ExchangeKey } from "@sunshine/services/sign";
+import type { ExchangeKey } from "@sunshine/capabilities/sign";
 import { expect } from "bun:test";
 import type { Stage } from "../stage.ts";
 

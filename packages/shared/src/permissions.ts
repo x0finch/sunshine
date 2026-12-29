@@ -45,8 +45,8 @@ const fields = (of: Record<string, Param>): string =>
         .map(([name, p]) => `${name}: ${typeOf(p)}`)
         .join("; ")} }`;
 
-/** What a service is on `ctx`, in the words of sunshine.d.ts. */
-function typeOfService(id: string, all: Granted[]): string {
+/** What a capability is on `ctx`, in the words of sunshine.d.ts. */
+function typeOfCapability(id: string, all: Granted[]): string {
   const type = id[0]!.toUpperCase() + id.slice(1);
   const outside = all.flatMap(({ line, path }) => {
     if (!("free" in line)) return [];
@@ -63,8 +63,8 @@ export function typesOf(m: Manifest): string {
   const owned = Object.fromEntries(
     Object.entries(m.state).flatMap(([name, f]) => (f.edit ? [[name, f as Param]] : [])),
   );
-  const byService = Map.groupBy(granted(m.use), (g) => g.service);
-  const permitted = [...byService].map(([id, all]) => `${id}: ${typeOfService(id, all)};`);
+  const byCapability = Map.groupBy(granted(m.use), (g) => g.capability);
+  const permitted = [...byCapability].map(([id, all]) => `${id}: ${typeOfCapability(id, all)};`);
   const actions = [
     "start: {};",
     ...Object.entries(m.actions).map(([name, a]) =>

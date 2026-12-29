@@ -1,5 +1,5 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "@sunshine/services/sign";
+import type { OrderRequest } from "@sunshine/capabilities/sign";
 import type { Manifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
@@ -7,7 +7,7 @@ import type { Keys } from "./requests.ts";
  * nothing here but the request: the phone reads it out of that itself (summaryOf). */
 export interface ShownOrder {
   id: string;
-  service: string;
+  capability: string;
   /** The key it is to be signed with. */
   key: string;
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
@@ -87,8 +87,8 @@ export interface KeyRecord {
   id: string;
   state: string;
   name: string;
-  service: string;
-  /** Which of the service's keys it is, and who signs with it: the engine by itself or the owner. */
+  capability: string;
+  /** Which of the capability's keys it is, and who signs with it: the engine by itself or the owner. */
   secret: string;
   signing: "auto" | "manual";
   /** The account's own number at the exchange, and what the administrator calls it. */

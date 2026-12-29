@@ -1,18 +1,18 @@
-// How a strategy's call reaches a tool of a service. The engine calls them all
+// How a strategy's call reaches a tool of a capability. The engine calls them all
 // alike and names none: what each may reach, sign and order it is lent here, and only for a tool that
 // says it takes that secret.
-import type { Query, SignedOrderRequest } from "@sunshine/services/sign";
+import type { Query, SignedOrderRequest } from "@sunshine/capabilities/sign";
 import {
   fillOf,
   MOMENT,
   SECONDS_IN,
-  serviceOf,
-  type AnyService,
+  capabilityOf,
+  type AnyCapability,
   type Ended,
   type Net,
   type OnOrder,
   type Secrets,
-} from "@sunshine/services/tools";
+} from "@sunshine/capabilities/tools";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { granted, type Granted, type Use } from "@sunshine/shared/use";
 import type { Door } from "./door.ts";
@@ -28,7 +28,7 @@ export interface Caller {
 const object = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-export class Services {
+export class Capabilities {
   readonly #door: Door;
   readonly #keys: Keys;
   constructor(door: Door, keys: Keys) {
@@ -42,14 +42,14 @@ export class Services {
     const found = granted(use).find((g) => JSON.stringify(g.path) === said);
     if (found === undefined) throw new Refused(`它的 manifest 没有写要用 ${said}`);
     const { tool, path } = found;
-    const service: AnyService = serviceOf(found.service)!;
-    const net = this.#door.for(found.service, service.origins);
+    const capability: AnyCapability = capabilityOf(found.capability)!;
+    const net = this.#door.for(found.capability, capability.origins);
     const read = tool.inputSchema.safeParse(whole(found, given, net.now()));
     if (!read.success)
       throw new Refused(
         `ctx.${path.join(".")}: ${read.error.issues.map((i) => i.message).join("; ")}`,
       );
-    const on = this.#lend(found, service, net, caller);
+    const on = this.#lend(found, capability, net, caller);
     // Which one it is shows only now, so its types are let go of here and nowhere else: what it takes
     // was just held to its own schema.
     const answer = await tool.call(read.data as never, on as never);
@@ -58,8 +58,8 @@ export class Services {
 
   /** What a tool may do with the secrets it names, which is all it gets of them: those the engine signs
    * with it signs with, and with those the owner signs with it may only ask for an order. */
-  #lend(found: Granted, { signs }: AnyService, net: Net, { keys, orders }: Caller): object {
-    const { service, auto, manual } = found;
+  #lend(found: Granted, { signs }: AnyCapability, net: Net, { keys, orders }: Caller): object {
+    const { capability, auto, manual } = found;
     const signer = (keyOf: (secret: string) => string | null) => (secret: string, query: Query) => {
       if (!auto.includes(secret)) throw new Refused(`the engine does not sign with ${secret}`);
       return this.#keys.sign(keyOf(secret), query);
@@ -67,7 +67,7 @@ export class Services {
     const create = (wanted: Wanted): Promise<string> => {
       if (!manual.includes(wanted.secret))
         throw new Refused(`the owner signs no order with ${wanted.secret}`);
-      return orders.create({ ...wanted, content: { ...wanted.content, service } });
+      return orders.create({ ...wanted, content: { ...wanted.content, capability } });
     };
     const on = (id: string, onOrder: OnOrder<Secrets>): void => {
       if (!manual.length) throw new Refused("this tool follows no order");

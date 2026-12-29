@@ -1,13 +1,11 @@
 // What a strategy may read and where the engine goes for it.
 import { expect, test } from "bun:test";
 import {
-  SERVICES,
-  toolsFor,
+  capability,
+  CAPABILITIES,
   type Engine,
   type EngineForOrder,
-  type Secrets,
-  type Service,
-} from "@sunshine/services/tools";
+} from "@sunshine/capabilities/tools";
 import { granted, Use } from "@sunshine/shared/use";
 import { isPublic, MAX_ANSWER } from "../src/door.ts";
 import { MOST_READS } from "../src/runs.ts";
@@ -36,7 +34,7 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
   expect(await looked(s, okx("readMarket"), ticker)).toBe('got "98765"');
   expect(await looked(s, okx("readMarket"), held)).toContain("readAccount is not a function");
   expect(await looked(s, okx("readMarket"), `Object.keys(ctx.okx)`)).toBe('got ["readMarket"]');
-  // It knows the services it uses and nothing else of the platform.
+  // It knows the capabilities it uses and nothing else of the platform.
   expect(await looked(s, okx("readMarket"), `Object.keys(ctx).sort()`)).toBe(
     'got ["history","log","notify","now","okx"]',
   );
@@ -65,7 +63,7 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
 });
 
 test("a manifest is granted the tools it names, one to a line, and none comes with another", () => {
-  for (const { secrets, signs } of Object.values(SERVICES))
+  for (const { secrets, signs } of Object.values(CAPABILITIES))
     expect(signs === null).toBe(Object.keys(secrets).length === 0);
   const all = Use.parse([...okx("readMarket", "readAccount", "proposeOrder"), ...web()]);
   expect(granted(all).map((g) => g.path.join("."))).toEqual([
@@ -74,27 +72,54 @@ test("a manifest is granted the tools it names, one to a line, and none comes wi
 });
 
 // Held by the compiler: `vp check` fails where one of these would compile.
-test("a service that is not whole does not compile, and none can be handed a key", () => {
-  const { okx } = SERVICES;
+test("a capability that is not whole does not compile, and none can be handed a key", () => {
+  const { okx } = CAPABILITIES;
   type Okx = typeof okx.secrets;
-  const whole = <S extends Secrets>(_: Service<S>): void => {};
-  whole<Okx>(okx);
-  // @ts-expect-error it takes the owner's keys and does not say how it signs
-  whole<Okx>({ ...okx, signs: null });
-  // @ts-expect-error it does not say what a key of it may do
-  whole<Okx>({ ...okx, signs: { format: okx.signs.format } });
-  // @ts-expect-error it does not say where it goes
-  whole<Okx>({ title: okx.title, secrets: okx.secrets, signs: okx.signs, tools: okx.tools });
-  const tool = toolsFor(okx.secrets);
+  const { title, origins, secrets, signs } = okx;
   const { proposeOrder, readMarket } = okx.tools;
-  // @ts-expect-error it has no key of that name
-  tool({ ...readMarket, secrets: ["spot"] });
-  // @ts-expect-error what it is called with is its own schema's
-  tool({ ...readMarket, call: (query: { path: number }) => [query] });
-  // @ts-expect-error it gives back what its schema says
-  tool({ ...proposeOrder, call: () => ({ orderId: 1 }) });
-  // @ts-expect-error it says whether it changes anything
-  tool({ ...readMarket, annotations: {} });
+  capability({ title, origins, secrets, signs, tools: { readMarket } });
+  // @ts-expect-error it takes the owner's keys and does not say how it signs
+  capability({ title, origins, secrets, tools: { readMarket } });
+  // @ts-expect-error it does not say where it goes
+  capability({ title, secrets, signs, tools: { readMarket } });
+  capability({
+    ...{ title, origins, secrets },
+    // @ts-expect-error it does not say what a key of it may do
+    signs: { format: signs.format },
+    tools: { readMarket },
+  });
+  capability({
+    ...{ title, origins },
+    secrets: {},
+    // @ts-expect-error one without a secret has nothing to sign with
+    signs,
+    tools: {},
+  });
+  capability({
+    ...{ title, origins, secrets, signs },
+    tools: {
+      unknownSecret: {
+        ...readMarket,
+        // @ts-expect-error it has no key of that name
+        secrets: ["spot"],
+      },
+      otherInput: {
+        ...readMarket,
+        // @ts-expect-error what it is called with is its own schema's
+        call: (query: { path: number }) => [query],
+      },
+      otherOutput: {
+        ...proposeOrder,
+        // @ts-expect-error it gives back what its schema says
+        call: () => ({ orderId: 1 }),
+      },
+      silent: {
+        ...readMarket,
+        // @ts-expect-error it says whether it changes anything
+        annotations: {},
+      },
+    },
+  });
   const touch = (_: unknown): void => {};
   const uses = (on: Engine<Okx>, order: EngineForOrder<Okx>, site: Engine<{}>): void => {
     // @ts-expect-error the trade key signs nothing by itself

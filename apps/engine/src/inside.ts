@@ -11,13 +11,13 @@ function contextOf(given: Json, did: unknown[][]): Json {
   const does = (what: string, ...args: unknown[]): void =>
     void did.push(JSON.parse(JSON.stringify([what, ...args], figures)));
   const permitted: Json = {};
-  for (const [service, name] of given.tools as [string, string][]) {
-    if (!Object.hasOwn(permitted, service)) permitted[service] = {};
+  for (const [capability, name] of given.tools as [string, string][]) {
+    if (!Object.hasOwn(permitted, capability)) permitted[capability] = {};
     // The answer is there when `ask` comes back; a strategy awaits it all the same, as it would anything
     // that goes outside.
     // oxlint-disable-next-line typescript/require-await
-    permitted[service][name] = async (input: unknown): Promise<unknown> =>
-      ask("use", [service, name], input);
+    permitted[capability][name] = async (input: unknown): Promise<unknown> =>
+      ask("use", [capability, name], input);
   }
   return {
     now: new Date(given.now),

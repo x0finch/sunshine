@@ -1,4 +1,4 @@
-// OKX as a service: its tools, each written once, and how an order of it goes. `format` is how OKX
+// OKX as a capability: its tools, each written once, and how an order of it goes. `format` is how OKX
 // writes things and how its answers read. Nothing here sees a key: `on.sign` signs what is read, the
 // owner signs orders. The pages and the back end read what the tools are and call none.
 import { z } from "zod";
@@ -8,15 +8,14 @@ import { plain } from "../common/number.ts";
 import type { OrderRequest, Query, SignedQuery } from "../common/signer.ts";
 import { linesOf, titleOf } from "../common/summary.ts";
 import {
+  capability,
   Orders,
   Read,
-  toolsFor,
   type EngineForOrder,
   type Message,
   type Net,
   type Order,
-  type Service,
-} from "../common/tool.ts";
+} from "../common/capability.ts";
 import { urlOf } from "../common/urls.ts";
 import { format } from "./format.ts";
 import { okx as signer } from "./sign.ts";
@@ -24,12 +23,11 @@ import { okx as signer } from "./sign.ts";
 const { secrets, publicPaths, privatePaths } = signer;
 type Secrets = typeof secrets;
 type On = EngineForOrder<Secrets>;
-const tool = toolsFor(secrets);
 const log = logger("engine.okx");
 
 const Rows = z.array(z.unknown());
 
-export const okx = {
+export const okx = capability({
   title: format.name,
   origins: Object.values(format.hosts),
   secrets,
@@ -49,7 +47,7 @@ export const okx = {
     },
   },
   tools: {
-    readMarket: tool({
+    readMarket: {
       title: "读 OKX 行情",
       description: `OKX's public data: any path under ${publicPaths.join(" or ")}`,
       ...{ inputSchema: Read, outputSchema: Rows },
@@ -60,9 +58,9 @@ export const okx = {
         const answer = await ask(query, on);
         return format.parseRead(answer);
       },
-    }),
+    },
 
-    readAccount: tool({
+    readAccount: {
       title: "能看到你在 OKX 的账户",
       description: `the owner's account, read only: ${privatePaths.join(", ")}`,
       ...{ inputSchema: Read, outputSchema: Rows },
@@ -73,9 +71,9 @@ export const okx = {
         const answer = await ask(query, on);
         return format.parseRead(answer);
       },
-    }),
+    },
 
-    proposeOrder: tool({
+    proposeOrder: {
       title: "能请你签订单",
       description:
         "proposing orders. Name okx.followOrder too: after a restart nothing else follows them",
@@ -100,9 +98,9 @@ export const okx = {
         on.orders.on(orderId, onOrder);
         return { orderId };
       },
-    }),
+    },
 
-    followOrder: tool({
+    followOrder: {
       title: "接着跟自己提过的单",
       description:
         "ctx.okx.followOrder({orderId}) at the action start, for an order you still wait for: after a restart nobody knows any more what becomes of it",
@@ -110,9 +108,9 @@ export const okx = {
       annotations: { readOnlyHint: true },
       secrets: ["trade", "read"],
       call: ({ orderId }, on) => on.orders.on(orderId, onOrder),
-    }),
+    },
   },
-} satisfies Service<Secrets>;
+});
 
 /** How an order goes, all of it. Each message runs this once; nothing in here waits for the next. */
 async function onOrder(message: Message, order: Order, on: On): Promise<void> {

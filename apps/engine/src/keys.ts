@@ -1,9 +1,9 @@
 // The key library, the only place that opens one. What the engine keeps is stored as the phone sealed it
 // and opened only to sign a question; what the phone keeps never comes here: it proves it with one
-// signed question. Which keys a service takes and who signs with each, the service says; what a key may
+// signed question. Which keys a capability takes and who signs with each, the capability says; what a key may
 // and may not be able to do is judged here, the same for all. Nobody else is ever handed a key.
 import { createHash } from "node:crypto";
-import { serviceOf, type KeyInfo, type Net, type Signs } from "@sunshine/services/tools";
+import { capabilityOf, type KeyInfo, type Net, type Signs } from "@sunshine/capabilities/tools";
 import {
   exchangeName,
   secretOf,
@@ -12,7 +12,7 @@ import {
   type Query,
   type SecretSpec,
   type SignedQuery,
-} from "@sunshine/services/sign";
+} from "@sunshine/capabilities/sign";
 import { keyedBy, keysOf, type Manifest } from "@sunshine/shared/package";
 import {
   keyBinding,
@@ -69,9 +69,9 @@ export class Keys {
   }
 
   report(k: Key): void {
-    const { name, service, secret, account, account_name, main, label, reason } = k.data;
+    const { name, capability, secret, account, account_name, main, label, reason } = k.data;
     const signing = this.signing(k);
-    const shown = { name, service, secret, signing, account, account_name, main, label, reason };
+    const shown = { name, capability, secret, signing, account, account_name, main, label, reason };
     const use = this.#store.get("key_use", k.id)?.state ?? null;
     this.#store.report("key", { id: k.id, state: k.state, ...shown, use });
   }
@@ -84,7 +84,7 @@ export class Keys {
     let k = store.get("exchange_key", r.target);
     if (k !== null && k.state !== "checking") return k.state === "usable" ? "" : k.data.reason;
     k ??= store.create("exchange_key", r.target, {
-      ...{ name: r.name, service: r.service, secret: r.secret },
+      ...{ name: r.name, capability: r.capability, secret: r.secret },
       ...{ account: "", account_name: "", main: false, label: "", reason: "", sealed: null },
     });
     let why = k.data.name ? this.#taken(k.data.name, k.id) : "";
@@ -107,16 +107,16 @@ export class Keys {
   }
 
   #at(k: Key): At | null {
-    const { service: id, secret } = k.data;
-    const service = serviceOf(id);
+    const { capability: id, secret } = k.data;
+    const capability = capabilityOf(id);
     const spec = secretOf(id, secret);
-    if (!service?.signs || spec === null) return null;
-    const net = this.#door.for(id, service.origins);
-    return { spec, signs: service.signs, net };
+    if (!capability?.signs || spec === null) return null;
+    const net = this.#door.for(id, capability.origins);
+    return { spec, signs: capability.signs, net };
   }
   /** Who signs with it. One the engine knows nothing of signs nothing by itself. */
   signing(k: Key): "auto" | "manual" {
-    return secretOf(k.data.service, k.data.secret)?.signing ?? "manual";
+    return secretOf(k.data.capability, k.data.secret)?.signing ?? "manual";
   }
 
   /** The question of what a key may do, signed with it now. */
@@ -135,7 +135,7 @@ export class Keys {
   async #ask({ spec, signs, net }: At, k: Key, proof: unknown): Promise<KeyInfo> {
     // #signedBy held it to exactly that question.
     const found = await signs.readKeyInfo(proof as SignedQuery, net);
-    const why = unfit(spec, found, exchangeName(k.data.service));
+    const why = unfit(spec, found, exchangeName(k.data.capability));
     if (why) throw new Refused(why);
     return found;
   }
@@ -149,7 +149,7 @@ export class Keys {
 
   /** What there is to store of it. Raises Refused with why it may not come in. */
   async check(k: Key, r: AddKey, sealed: Sealed | null): Promise<Partial<KeyData>> {
-    const { secret, service } = k.data;
+    const { secret, capability } = k.data;
     const at = this.#at(k);
     if (at === null) throw new Refused("引擎不认识这个交易所");
     const own = at.spec.signing === "auto";
@@ -176,7 +176,7 @@ export class Keys {
     return {
       name: k.data.name || this.#name(label, k),
       account,
-      account_name: this.#accountName(service, account),
+      account_name: this.#accountName(capability, account),
       ...{ main, label, mark },
       sealed: own ? sealed : null,
       // What the engine keeps it uses itself, so it never lies unused.
@@ -186,7 +186,7 @@ export class Keys {
 
   /** Bound to this key's own entry, so a sealed key cannot be moved to another purpose. */
   #binding(k: Key) {
-    return keyBinding({ target: k.id, secret: k.data.secret, service: k.data.service });
+    return keyBinding({ target: k.id, secret: k.data.secret, capability: k.data.capability });
   }
 
   /** For a key the owner did not name: the exchange's own name, or its sort and a number. */
@@ -200,11 +200,11 @@ export class Keys {
 
   /** What sort of key it is, in a word. */
   word(k: Key): string {
-    return secretWord(k.data.service, k.data.secret);
+    return secretWord(k.data.capability, k.data.secret);
   }
 
-  #accountName(service: string, account: string): string {
-    return this.#of(service, account)[0]?.data.account_name ?? "";
+  #accountName(capability: string, account: string): string {
+    return this.#of(capability, account)[0]?.data.account_name ?? "";
   }
 
   /** What was being checked was signed for a moment that has passed. */
@@ -220,7 +220,7 @@ export class Keys {
   async sign(id: string | null, query: Query): Promise<SignedQuery> {
     const k = id === null ? null : this.#store.get("exchange_key", id);
     if (k === null) throw new Refused(NO_KEY);
-    const signs = serviceOf(k.data.service)?.signs;
+    const signs = capabilityOf(k.data.capability)?.signs;
     const key = await this.#open(k);
     if (!signs || !key) throw new Refused(NO_KEY);
     return signs.format.signQuery(query, key, iso(this.#store.now()));
@@ -248,7 +248,7 @@ export class Keys {
   another(id: string | null, besides: Set<string>): string | null {
     const k = id === null ? null : this.#store.get("exchange_key", id);
     if (k === null) return null;
-    const found = this.#of(k.data.service, k.data.account).find(
+    const found = this.#of(k.data.capability, k.data.account).find(
       (o) => o.state === "usable" && o.data.secret === k.data.secret && !besides.has(o.id),
     );
     return found?.id ?? null;
@@ -264,19 +264,19 @@ export class Keys {
   problem(m: Manifest, chosen: Chosen): string {
     const accounts = new Set<string>();
     const wanted = keysOf(m);
-    const service = keyedBy(m) ?? "";
+    const capability = keyedBy(m) ?? "";
     for (const [secret, id] of Object.entries(chosen)) {
       const k = this.#store.get("exchange_key", id);
       if (!wanted.includes(secret)) return `这个策略不需要${k ? this.word(k) : "这把"}密钥`;
     }
     for (const secret of wanted) {
-      const word = secretWord(service, secret);
+      const word = secretWord(capability, secret);
       const id = chosen[secret];
       if (id === undefined) return `要选一把${word}密钥`;
       const k = this.#store.get("exchange_key", id);
       if (k === null || k.state !== "usable" || k.data.secret !== secret)
         return `${word}密钥不能用，换一把`;
-      if (k.data.service !== service) return `${word}密钥不是这个交易所的`;
+      if (k.data.capability !== capability) return `${word}密钥不是这个交易所的`;
       accounts.add(k.data.account);
     }
     return accounts.size > 1 ? "选的密钥要来自同一个账户" : "";
@@ -302,18 +302,18 @@ export class Keys {
     return "";
   }
 
-  #of(service: string, account: string): Key[] {
+  #of(capability: string, account: string): Key[] {
     return this.#store
       .all("exchange_key", "usable", "dead")
-      .filter((k) => k.data.service === service && k.data.account === account);
+      .filter((k) => k.data.capability === capability && k.data.account === account);
   }
   #meant(target: string): Key[] {
     if (!target.startsWith("account:")) {
       const one = this.#store.get("exchange_key", target);
       return one ? [one] : [];
     }
-    const [, service = "", ...number] = target.split(":");
-    return this.#of(service, number.join(":"));
+    const [, capability = "", ...number] = target.split(":");
+    return this.#of(capability, number.join(":"));
   }
 
   /** A key, or every key of an account: all of them or none. */
@@ -406,7 +406,7 @@ export class Keys {
       }
   }
 }
-/** Whether it is a key as the service's form has it typed. */
+/** Whether it is a key as the capability's form has it typed. */
 function typed(key: unknown, { fields }: SecretSpec): boolean {
   if (typeof key !== "object" || key === null) return false;
   return (
