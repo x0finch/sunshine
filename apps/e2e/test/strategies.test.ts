@@ -141,6 +141,7 @@ it("with the wrong finger nothing changes", async () => {
   // Back from the question, the list is there again in the same sheet.
   await d.owner.press("返回");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "恢复开仓" }).waitFor();
+  await d.owner.arrived();
   await d.owner.away();
   await d.owner.sees("暂停中");
   await d.owner.finger(true);

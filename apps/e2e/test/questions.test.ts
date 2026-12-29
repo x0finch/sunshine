@@ -22,8 +22,9 @@ it("the question before a command goes through every state it has", async () => 
   };
   await ask();
   seen.add("asking");
-  await d.owner.press("取消");
-  await dialog().waitFor({ state: "hidden" });
+  // Back from it, the list it was chosen from is there again.
+  await d.owner.press("返回");
+  await dialog().getByRole("button", { name: "暂停开仓" }).waitFor();
   seen.add("canceled");
 
   await ask();
@@ -47,7 +48,7 @@ it("the question before a command goes through every state it has", async () => 
   seen.add("undelivered");
   d.s.tamper = undefined;
   await d.owner.press("知道了");
-  await dialog().waitFor({ state: "hidden" });
+  await d.owner.away();
 
   // The engine had it all the same: only the browser was told otherwise.
   await d.owner.chosen("恢复开仓", "确定");
@@ -58,7 +59,7 @@ it("the question before a command goes through every state it has", async () => 
   say("waiting");
   await dialog().getByRole("button", { name: "确定" }).click();
   await d.owner.press("不等了");
-  await dialog().waitFor({ state: "hidden" });
+  await d.owner.away();
   seen.add("left");
   d.s.tamper = undefined;
   await d.owner.sees("已执行“暂停开仓”");
@@ -95,7 +96,7 @@ it("an answer that never came is said, after the question was left, in words tha
     say("waiting");
     await dialog().getByRole("button", { name: "确定" }).click();
     await d.owner.press("不等了");
-    await dialog().waitFor({ state: "hidden" });
+    await d.owner.away();
     say("expired");
     await d.owner.sees("先别再点，等它恢复后看一下结果");
     expect(await contrast()).toBeGreaterThan(4.5);

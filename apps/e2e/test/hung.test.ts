@@ -27,8 +27,11 @@ it("a page that hangs is taken down, and opened again only by hand", async () =>
   expect(await d.owner.page.locator("iframe").count()).toBe(0);
   // Everything else is there, its button too.
   await d.owner.press("更多");
-  await d.owner.page.getByRole("menuitem", { name: "平仓", exact: true }).waitFor();
-  await d.owner.page.keyboard.press("Escape");
+  await d.owner.page
+    .getByRole("dialog")
+    .getByRole("button", { name: "平仓", exact: true })
+    .waitFor();
+  await d.owner.away();
   await d.owner.page.reload();
   await d.owner.sees("这个页面上次卡住了");
   expect(await d.owner.page.locator("iframe").count()).toBe(0);

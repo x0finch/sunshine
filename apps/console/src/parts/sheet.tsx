@@ -155,7 +155,9 @@ export function useSheet(p: {
       enableBeforeUnload: false,
       blockerFn: ({ action }) => {
         if (action !== "BACK" && action !== "GO") return false;
-        if (up.current) up.current();
+        // Turned away, the browser is first put where it was: what goes up a page changes the
+        // address, and would change that of the page before were it done at once.
+        if (up.current) addEventListener("popstate", () => up.current?.(), { once: true });
         else sheet.send("PUT_AWAY", { mayClose });
         return true;
       },

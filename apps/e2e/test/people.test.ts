@@ -91,10 +91,11 @@ it("a viewer sees the same and can do nothing", async () => {
     .catch(() => {});
   expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.press("更多");
-  await viewer.page.getByRole("menuitem").first().waitFor();
-  expect(await viewer.page.getByRole("menuitem").allTextContents()).toEqual(["参数", "历史版本"]);
+  const lines = viewer.page.getByRole("dialog").getByRole("button");
+  await lines.first().waitFor();
+  expect(await lines.allTextContents()).toEqual(["参数", "历史版本"]);
   // What is set can be read there and not changed.
-  await viewer.page.getByRole("menuitem", { name: "参数" }).click();
+  await lines.filter({ hasText: "参数" }).click();
   await viewer.page.getByRole("dialog").getByText("一次最多花").waitFor();
   expect(await viewer.page.getByRole("dialog").getByRole("combobox").count()).toBe(0);
   await viewer.page.keyboard.press("Escape");

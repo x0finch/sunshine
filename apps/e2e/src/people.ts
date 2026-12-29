@@ -112,7 +112,11 @@ export class Person {
     // A strategy's is a sheet, whose every line is a button; the others grow out of their button.
     const line = this.dialog().getByRole("button", { name: item, exact: true });
     await this.page.locator("[role^=menuitem]").filter({ hasText: item }).or(line).click();
+    await this.arrived();
   }
+  /** A page of a sheet that comes in from the side has come: nothing is measured or pressed on its way. */
+  arrived = () =>
+    this.page.locator('.sheet-leaf:not([data-move="still"])').waitFor({ state: "detached" });
   /** Puts away the sheet that is open. */
   async away(): Promise<void> {
     await this.page.keyboard.press("Escape");
@@ -164,7 +168,8 @@ export class Person {
     await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
     await this.page.locator("[data-slot=toast][data-type=success]").first().waitFor();
     // Asked in a strategy's sheet, the sheet stays for what is done next: it is put away here.
-    if (await this.dialog().isVisible()) await this.page.keyboard.press("Escape");
+    const stays = await this.dialog().locator(".sheet-leaf").count();
+    if (stays) await this.page.keyboard.press("Escape");
     await this.gone();
   }
   async setUp(s: Stack): Promise<void> {

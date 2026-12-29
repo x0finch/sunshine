@@ -64,7 +64,8 @@ it("a sheet grows to what comes into it, and shrinks to what is left, without a 
   // Why it failed comes under the question, and goes when it is asked again.
   await d.owner.go("/strategies/call-buyer");
   await d.owner.finger(false);
-  await d.owner.menu("暂停开仓");
+  // What the strategy's own page asks for is asked in the platform's question, over the page.
+  await d.owner.own().getByRole("button", { name: "全部平仓" }).click();
   await dialog().getByRole("button", { name: "确定" }).click();
   await d.owner.sees("什么都没改");
   await page.waitForTimeout(800);
