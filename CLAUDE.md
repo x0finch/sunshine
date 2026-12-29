@@ -1,24 +1,20 @@
 # Sunshine
 
-A light trading platform in TypeScript. Agents submit strategies as packages; the owner signs every
-trade on his phone and the engine sends it.
+A trading platform in TypeScript: agents submit strategies as packages, the owner signs every trade
+on his phone, the engine sends it.
 
 ## Design
 
-Hold every change against these four, before it is written and again when it is done.
+Hold every change against these five, before it is written and again when it is done.
 
-- **Low coupling.** Coupling is how much one module depends on another. A module depends on another's
-  interface, never on its internals. Keep dependencies few and one-way, with no cycles and no shared
-  mutable state. Check: one module can be changed, tested or replaced without touching the others.
-- **High cohesion.** Cohesion is how closely the things inside one module belong together. A module has
-  one responsibility and one reason to change, and what changes together lives together. Check: what
-  it does is said in one sentence without "and".
-- **High reuse.** Every piece of knowledge has one authoritative place. A shared component knows
-  nothing of its callers. Behaviour is extended by adding, not by editing what works. Before building,
-  use what the platform or a mature library already has.
-- **Robustness.** A robust system still works correctly on invalid input and under stress. Validate
-  input at every boundary. Fail loudly and early, never silently. Contain a failure in the part where
-  it happened. After a crash or a timeout, come back to a known state without doing anything twice.
+- **Low coupling.** Depend on interfaces, never internals. Dependencies are few, one-way and acyclic.
+  No shared mutable state.
+- **High cohesion.** One module, one responsibility. What changes together lives together.
+- **High reuse.** Each piece of knowledge has one place. Extend by adding, not editing. Use what
+  exists before building.
+- **Robustness.** Validate at every boundary. Never fail silently. Contain a failure where it
+  happened. Recover to a known state without doing anything twice.
+- **Explicit state.** No implicit state machines.
 
 ## Hard rules
 
@@ -30,12 +26,11 @@ Hold every change against these four, before it is written and again when it is 
 6. Follow the docs of the installed version, not memory.
 7. Never skip, delete or loosen a test.
 8. Stop and ask when unsure. List every assumption in the pull request.
+9. Never edit this file without the owner's permission.
 
 ## Working
 
 - Chinese to the maintainer, one thing per sentence. The repository is English.
-- Names are camelCase.
-- Code explains itself. One step to a line, and each result goes into a variable named for what it
-  is before it is used. Never an `await` inside an argument, an object, a condition or a chain.
+- Names are camelCase. Use explaining variables: one step to a line, no `await` inside an expression.
 - `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
-- This file never exceeds 50 lines. To add a line, remove one.
+- This file never exceeds 50 lines.
