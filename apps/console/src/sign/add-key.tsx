@@ -4,13 +4,7 @@ import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
 import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/capabilities/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
-import {
-  challengeText,
-  keyBinding,
-  type Envelope,
-  type OwnerRequest,
-} from "@sunshine/shared/requests";
-import { seal } from "@sunshine/shared/seal";
+import { type Envelope } from "@sunshine/shared/requests";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -19,8 +13,10 @@ import { ApiError, clockAhead, send, useMe } from "@/api";
 import { useRunning } from "@/machine";
 import { Do, Sheet } from "@/parts/sheet";
 import { useOf } from "@/words";
-import { alone } from "./alone";
-import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
+import { alone } from "@sunshine/signing/alone";
+import { addKey } from "@sunshine/signing/envelopes";
+import { NoPrf, NotSeen } from "@sunshine/signing/vault";
+import { whyUnsigned } from "./why";
 
 const NAMES = Object.entries(SIGNERS).map(([id, { name }]) => [id, name] as const);
 
@@ -59,7 +55,7 @@ export function AddKey(p: {
   const [capability, setCapability] = useState<string>(p.wanted?.capability ?? NAMES[0]![0]);
   const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(capability)[0]!);
   const exchange = signerOf(capability)!;
-  const { fields: keyFields, signing } = exchange.secrets[secretName]!;
+  const { fields: keyFields } = exchange.secrets[secretName]!;
   if (!library.sealKey)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
@@ -81,35 +77,9 @@ export function AddKey(p: {
     setWrong({});
     let envelope: Envelope;
     try {
-      const times = timed(await clockAhead());
-      const request: Extract<OwnerRequest, { kind: "addKey" }> = {
-        id: crypto.randomUUID(),
-        kind: "addKey",
-        target: crypto.randomUUID(),
-        name: name.trim(),
-        capability,
-        secret: secretName,
-        ...times,
-      };
-      const { assertion, secret } = await touch(await challengeText(request), me.rpId);
-      // Of a key it does not keep the engine learns from one signed question, never from the key.
-      try {
-        const told =
-          signing === "manual"
-            ? await exchange.signQuery(exchange.buildKeyInfoQuery(), key, request.signedAt)
-            : key;
-        envelope = {
-          request,
-          assertion,
-          sealed: await seal(library.sealKey, told, await keyBinding(request)),
-          locked:
-            signing === "manual"
-              ? await lock(request.target, key, secret, assertion.credentialId)
-              : null,
-        };
-      } finally {
-        wipe(secret);
-      }
+      const ahead = await clockAhead();
+      const given = { name: name.trim(), capability, secret: secretName, key };
+      envelope = await addKey(given, { rpId: me.rpId, engine: library.sealKey, ahead });
     } catch (e) {
       move("SIGN_FAILED");
       const [title, description] =

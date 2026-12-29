@@ -125,7 +125,7 @@ By the owner's decision, in the repository and in every sample shown to him:
 ```
 apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
 apps/console/    the console: TanStack Start built to static files, no server functions
-  src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
+  src/sign/      the three sheets a trade key is typed and used on; they draw, and never hold a key open
 apps/engine/     the engine, on Bun
   src/           app.ts puts it together; orders.ts is the path of an order, listeners.ts who hears of what
     capabilities.ts  how a strategy's call reaches a tool of a capability, and what that is lent
@@ -141,6 +141,7 @@ packages/capabilities/ what strategies use, a folder each: all of OKX is in src/
                  tools.ts    its tools, each written once: what it takes and gives, which key, and how it is done
   src/           sign.ts and tools.ts list the capabilities; common/ is what all of them are made of
 packages/strategy/ what a strategy is: its package and manifest, what its `use` approves, the types it is written against
+packages/signing/ all that opens or locks a trade key, from the fingerprint to the sealed envelope; it never leaves the phone unlocked
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```

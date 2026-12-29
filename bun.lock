@@ -42,6 +42,7 @@
         "@sunshine/kit": "workspace:*",
         "@sunshine/page": "workspace:*",
         "@sunshine/shared": "workspace:*",
+        "@sunshine/signing": "workspace:*",
         "@sunshine/strategy": "workspace:*",
         "@tailwindcss/vite": "^4.3.5",
         "@tanstack/react-query": "^5.108.9",
@@ -160,6 +161,18 @@
         "@types/node": "catalog:",
         "typescript": "catalog:",
         "vite-plus": "^1.9.0",
+      },
+    },
+    "packages/signing": {
+      "name": "@sunshine/signing",
+      "version": "0.0.0",
+      "dependencies": {
+        "@simplewebauthn/browser": "^14.0.0",
+        "@sunshine/capabilities": "workspace:*",
+        "@sunshine/shared": "workspace:*",
+      },
+      "devDependencies": {
+        "typescript": "catalog:",
       },
     },
     "packages/strategy": {
@@ -595,6 +608,8 @@
     "@sunshine/page": ["@sunshine/page@workspace:apps/page"],
 
     "@sunshine/shared": ["@sunshine/shared@workspace:packages/shared"],
+
+    "@sunshine/signing": ["@sunshine/signing@workspace:packages/signing"],
 
     "@sunshine/strategy": ["@sunshine/strategy@workspace:packages/strategy"],
 

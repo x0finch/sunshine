@@ -1,20 +1,15 @@
 import type { KeyRecord } from "@sunshine/shared/records";
 import { initial, label, step } from "@sunshine/shared/machine";
-import {
-  challengeText,
-  keyBinding,
-  type Envelope,
-  type OwnerRequest,
-} from "@sunshine/shared/requests";
-import { seal } from "@sunshine/shared/seal";
+import { type Envelope } from "@sunshine/shared/requests";
 import { exchangeName, secretWord, signerOf } from "@sunshine/capabilities/sign";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, send, useMe } from "@/api";
 import { Do, Sheet } from "@/parts/sheet";
-import { alone } from "./alone";
-import { open as unlock, timed, touch, whyUnsigned, wipe } from "./vault";
+import { alone } from "@sunshine/signing/alone";
+import { useKey } from "@sunshine/signing/envelopes";
+import { whyUnsigned } from "./why";
 
 /** Uses a key the owner signs with for one signed question that trades nothing: the exchange stops one that is
  * bound to no IP and lies unused. */
@@ -41,28 +36,8 @@ export function UseKey(p: { of: KeyRecord; engine: string; onClose: () => void }
     let envelope: Envelope;
     try {
       const locked = await lockedKey(of.id);
-      const request: Extract<OwnerRequest, { kind: "useKey" }> = {
-        id: crypto.randomUUID(),
-        kind: "useKey",
-        target: of.id,
-        ...timed(await clockAhead()),
-      };
-      const { assertion, secret } = await touch(
-        await challengeText(request),
-        me.rpId,
-        locked.credential,
-      );
-      const signed = await unlock(of.id, locked, secret)
-        .then((opened) =>
-          exchange.signQuery(exchange.buildKeyInfoQuery(), opened, request.signedAt),
-        )
-        .finally(() => wipe(secret));
-      const bound = await keyBinding({
-        target: of.id,
-        secret: of.secret,
-        capability: of.capability,
-      });
-      envelope = { request, assertion, sealed: await seal(engine, signed, bound), locked: null };
+      const ahead = await clockAhead();
+      envelope = await useKey(of, locked, { rpId: me.rpId, engine, ahead });
     } catch (e) {
       move("SIGN_FAILED");
       const [title, description] = whyUnsigned(e, "密钥没有用上");

@@ -16,7 +16,7 @@ import {
 import { queries } from "@/api";
 import { Running, useStateOf } from "@/machine";
 import { FundsOf } from "./areas";
-import { isAlone } from "@/sign/alone";
+import { isAlone } from "@sunshine/signing/alone";
 import { Button } from "./controls";
 import { Label } from "./frame";
 import { GrayRows } from "./opening";

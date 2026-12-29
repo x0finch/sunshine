@@ -4,7 +4,7 @@ import { drawnLook } from "@sunshine/kit/look";
 import theme from "@sunshine/kit/theme.css?raw";
 import { heard, type FromShell, type ToShell } from "@sunshine/page/words";
 import { Running } from "@/machine";
-import { isAlone, whenAlone } from "@/sign/alone";
+import { isAlone, whenAlone } from "@sunshine/signing/alone";
 
 const AT: string = import.meta.env.VITE_PAGE_ORIGIN ?? "";
 /** Seconds without an answer after which nobody waits longer. */

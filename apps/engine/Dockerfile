@@ -30,6 +30,7 @@ COPY packages/kit/package.json packages/kit/
 COPY packages/shared/package.json packages/shared/
 COPY packages/capabilities/package.json packages/capabilities/
 COPY packages/strategy/package.json packages/strategy/
+COPY packages/signing/package.json packages/signing/
 RUN bun install --frozen-lockfile --production --filter @sunshine/engine
 
 COPY contracts contracts

@@ -1,6 +1,7 @@
 // What the phone does with a request: it reads out what it signs, and signs only what it understood.
 import { expect, test as it } from "bun:test";
-import { dirname, relative } from "node:path";
+import { readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/capabilities/sign";
 import { scene } from "./made.ts";
 
@@ -95,4 +96,22 @@ it("what the phone loads leads to nothing of the engine's and to no library", as
     }
   const names = [...seen].map((f) => relative(dirname(start), f));
   expect(names.sort()).toEqual(["common/summary.ts", "common/urls.ts", "okx/sign.ts", "sign.ts"]);
+});
+
+// Everything that opens or locks a trade key is in this one package.
+it("what opens a trade key takes nothing but the signers, what all share, and the passkey", async () => {
+  const load = new Bun.Transpiler({ loader: "ts" });
+  const folder = join(import.meta.dir, "../../../packages/signing/src");
+  const taken = new Set<string>();
+  for (const name of readdirSync(folder)) {
+    const text = await Bun.file(join(folder, name)).text();
+    for (const { path } of load.scanImports(text)) if (!path.startsWith(".")) taken.add(path);
+  }
+  expect([...taken].sort()).toEqual([
+    "@simplewebauthn/browser",
+    "@sunshine/capabilities/sign",
+    "@sunshine/shared/bytes",
+    "@sunshine/shared/requests",
+    "@sunshine/shared/seal",
+  ]);
 });

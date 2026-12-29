@@ -38,7 +38,8 @@ const NEEDS: [RegExp, string[]][] = [
   ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
   [/^apps\/console\/src\/parts\/push/, ["pushed"]],
-  [/^apps\/page\/|^apps\/console\/src\/sign\/alone/, ["asks", "hung", "pages"]],
+  [/^apps\/page\/|^packages\/signing\/src\/alone/, ["asks", "hung", "pages"]],
+  [/^packages\/signing\//, [...MACHINES, ...ORDERS, ...KEYS]],
   [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
   [
     /^apps\/console\/src\/(moves|places|begin|machine|launch|offline\/)|^apps\/console\/src\/parts\/(opening|away)/,

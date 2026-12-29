@@ -4,17 +4,10 @@ import {
   GlassAccordionItem,
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
-import { hashOf, hex } from "@sunshine/shared/bytes";
 import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/capabilities/sign";
 import { initial, label, step } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
-import {
-  challengeText,
-  REQUEST_SECONDS,
-  type Envelope,
-  type Locked,
-  type OwnerRequest,
-} from "@sunshine/shared/requests";
+import { type Envelope, type Locked } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -23,9 +16,9 @@ import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
-import { seal } from "@sunshine/shared/seal";
-import { alone } from "./alone";
-import { open as unlock, touch, whyUnsigned, wipe } from "./vault";
+import { alone } from "@sunshine/signing/alone";
+import { signOrder } from "@sunshine/signing/envelopes";
+import { whyUnsigned } from "./why";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
 
@@ -169,29 +162,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const exchange = signerOf(shown.capability);
     if (exchange === null || summary === null || !move("CONFIRM")) return;
     setWhy("");
-    const content = await hashOf(shown);
-    // The exchange's 30 seconds start here; the engine's clock and this one were just compared.
-    const at = new Date(Date.now() + ahead);
-    const request: OwnerRequest = {
-      id: crypto.randomUUID(),
-      kind: "signOrder",
-      target: id,
-      hash: hex(content),
-      signedAt: at.toISOString(),
-      expiresAt: new Date(at.getTime() + REQUEST_SECONDS * 1000).toISOString(),
-    };
     let envelope: Envelope;
     try {
-      const { assertion, secret } = await touch(
-        await challengeText(request),
-        me.rpId,
-        key.credential,
-      );
-      const signed = await unlock(shown.key, key, secret)
-        .then((opened) => exchange.signOrder(shown.request, opened, request.signedAt))
-        .finally(() => wipe(secret));
-      const sealed = await seal(page.engine, signed, content);
-      envelope = { request, assertion, sealed, locked: null };
+      const on = { rpId: me.rpId, engine: page.engine, ahead };
+      envelope = await signOrder(id, shown, key, on);
     } catch (e) {
       const again = tapped ? "可以再试一次" : "可以再滑一次";
       const [title, description] = whyUnsigned(e, "订单没有发送", again);
