@@ -232,7 +232,7 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
   // Going back in the browser goes up one page, and from the list out of the sheet.
   await page.evaluate(() => history.back());
   await list.waitFor();
-  expect(page.url()).toContain("tab=menu");
+  await expect.poll(() => page.url()).toContain("tab=menu");
   await page.evaluate(() => history.back());
   await sheet.waitFor({ state: "hidden" });
   expect(page.url()).toContain("/strategies/call-buyer");

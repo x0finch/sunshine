@@ -121,11 +121,6 @@ function Framed(p: Given & { html: string }) {
           </Button>
         </div>
       )}
-      {at === "running" && (
-        <p className="px-5 pt-2 text-[0.8125rem] leading-5 text-dim">
-          以上是策略自己说的，平台没有核对
-        </p>
-      )}
     </section>
   );
 }

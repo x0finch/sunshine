@@ -1,12 +1,7 @@
 <section id="payoff" hidden>
   <h2>到期盈亏</h2>
   <svg id="chart" viewBox="0 0 340 150" role="img" aria-label="到期盈亏图"></svg>
-  <label>
-    <span>到期价</span>
-    <input id="price" type="range" step="500" />
-    <output id="at"></output>
-  </label>
-  <p>到那时 <strong id="result"></strong></p>
+  <p>到期时 BTC 在 <output id="at"></output>：<strong id="result"></strong></p>
 </section>
 
 <h2>持仓</h2>
@@ -52,12 +47,19 @@
     stroke: var(--info);
     stroke-dasharray: 4 3;
   }
+  /* A finger along the chart moves the price; up and down it still scrolls the page. */
+  #chart {
+    touch-action: pan-y;
+    cursor: crosshair;
+  }
 </style>
 
 <script>
   const at = (id) => document.getElementById(id);
   const [W, H] = [340, 150];
   let held = null;
+  /** The prices the chart spans, and the one pointed at. */
+  let [from, to, price] = [0, 0, 0];
 
   function shape(position) {
     const [, , day, strike] = position.instrument.split("-");
@@ -68,14 +70,12 @@
   const made = (price) => (held.coins * Math.max(0, price - held.strike)) / price - held.cost;
 
   function draw() {
-    const [from, to] = [Number(at("price").min), Number(at("price").max)];
     const x = (p) => ((p - from) / (to - from)) * W;
     const top = Math.max(made(to), Number(held.cost)) * 1.15;
     const y = (v) => H / 2 - (v / top) * (H / 2);
     const steps = Array.from({ length: 86 }, (_, i) => from + ((to - from) * i) / 85);
     const area = (keep) =>
       `M0,${y(0)}${steps.map((p) => `L${x(p)},${y(keep(made(p)))}`).join("")}L${W},${y(0)}Z`;
-    const price = Number(at("price").value);
     at("chart").innerHTML = `
       <path class="loss" d="${area((v) => Math.min(v, 0))}" />
       <path class="gain" d="${area((v) => Math.max(v, 0))}" />
@@ -99,9 +99,9 @@
     at("iv").textContent = state.iv === null ? "—" : `${state.iv}%`;
     if (held === null) return;
     if (fresh) {
-      at("price").min = Math.round((held.strike * 0.7) / 500) * 500;
-      at("price").max = Math.round((held.strike * 1.5) / 500) * 500;
-      at("price").value = state.spot;
+      from = Math.round((held.strike * 0.7) / 500) * 500;
+      to = Math.round((held.strike * 1.5) / 500) * 500;
+      price = Math.round(state.spot / 500) * 500;
     }
     const month = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
     const cells = [
@@ -113,5 +113,14 @@
     );
     draw();
   });
-  at("price").addEventListener("input", draw);
+  // The price is the one under the pointer, or the finger.
+  function point(e) {
+    if (held === null) return;
+    const box = at("chart").getBoundingClientRect();
+    const share = Math.min(1, Math.max(0, (e.clientX - box.left) / box.width));
+    price = Math.round((from + (to - from) * share) / 500) * 500;
+    draw();
+  }
+  at("chart").addEventListener("pointermove", point);
+  at("chart").addEventListener("pointerdown", point);
 </script>

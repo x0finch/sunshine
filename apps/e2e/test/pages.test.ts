@@ -17,16 +17,13 @@ it("a chart of its own follows the finger, in the colours of the look chosen", a
   const own = d.owner.own();
   const result = own.locator("#result");
   await expect.poll(() => result.textContent()).toMatch(/^[亏赚] [\d.]+ BTC$/);
-  await d.owner.sees("以上是策略自己说的，平台没有核对");
   await d.shot(d.owner, "phone-own-page");
   const [was, line] = [await result.textContent(), own.locator(".here")];
   const at = await line.getAttribute("x1");
-  const slider = own.getByRole("slider");
-  const box = (await slider.boundingBox())!;
-  await d.owner.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await d.owner.page.mouse.down();
-  await d.owner.page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 5 });
-  await d.owner.page.mouse.up();
+  // Pointed at, the chart says what comes of the price there: nothing beside it is to be moved.
+  const box = (await own.getByRole("img", { name: "到期盈亏图" }).boundingBox())!;
+  await d.owner.page.mouse.move(box.x + box.width - 8, box.y + box.height / 2, { steps: 5 });
+  expect(await own.getByRole("slider").count()).toBe(0);
   expect(await result.textContent()).not.toBe(was);
   expect(await line.getAttribute("x1")).not.toBe(at);
   // The page is as high as what it holds: nothing in it scrolls by itself.
