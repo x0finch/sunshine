@@ -2,7 +2,7 @@
 
 A light trading platform in TypeScript. Strategies extend it as packages an agent submits over MCP; the
 owner signs every trade on his phone and the engine sends it. The plan is in issue #108. Every rule here
-is the owner's decision. What holds for one part only is in that part's own `CLAUDE.md`: read it first.
+is the owner's decision.
 
 ## Hard rules (override everything else)
 
