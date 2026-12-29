@@ -13,7 +13,7 @@ import {
   readPackage,
   varies,
   writtenIn,
-} from "@sunshine/shared/package";
+} from "@sunshine/strategy/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import type { StartBox } from "./box.ts";
 import type { Config } from "./config.ts";

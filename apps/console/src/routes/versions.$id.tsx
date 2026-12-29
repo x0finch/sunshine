@@ -1,7 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
 import { label } from "@sunshine/shared/machine";
-import { manifestIn, PAGE } from "@sunshine/shared/package";
-import { added, permissionsOf, type Permission } from "@sunshine/shared/permissions";
+import { manifestIn, PAGE } from "@sunshine/strategy/package";
+import { added, permissionsOf, type Permission } from "@sunshine/strategy/permissions";
 import type { VersionPage } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";

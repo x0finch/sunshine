@@ -1,7 +1,7 @@
 // A strategy's own page in its frame, and what the platform keeps around it.
 import { drawnLook, watchLook } from "@sunshine/kit/look";
 import { label } from "@sunshine/shared/machine";
-import { buttonsOf, inRange, paramsOf, type Manifest } from "@sunshine/shared/package";
+import { buttonsOf, inRange, paramsOf, type Manifest } from "@sunshine/strategy/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {

@@ -1,9 +1,15 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "@sunshine/capabilities/sign";
 import type { Keys } from "./requests.ts";
 
 /** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
  * nothing here but the request: the phone reads it out of that itself (summaryOf). */
+/** An order as the exchange is to get it, not signed yet: what the owner is shown and signs. */
+export interface OrderRequest {
+  method: "POST";
+  url: string;
+  body: string;
+}
+
 export interface ShownOrder {
   id: string;
   capability: string;

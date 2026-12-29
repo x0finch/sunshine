@@ -1,5 +1,5 @@
 import { exchangeName, secretOf, secretWord } from "@sunshine/capabilities/sign";
-import { keysOf, reads, keyedBy, type Manifest } from "@sunshine/shared/package";
+import { keysOf, reads, keyedBy, type Manifest } from "@sunshine/strategy/package";
 import type { KeyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import { Skeleton } from "@sunshine/kit/skeleton";

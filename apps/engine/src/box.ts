@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CODE } from "@sunshine/shared/package";
+import { CODE } from "@sunshine/strategy/package";
 import type { Config } from "./config.ts";
 import { Failed, Gone, messageOf, Refused, sleep, Stopped } from "./util.ts";
 

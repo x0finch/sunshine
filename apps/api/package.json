@@ -16,6 +16,7 @@
     "@simplewebauthn/server": "^14.2.1",
     "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
+    "@sunshine/strategy": "workspace:*",
     "hono": "^5.0.4",
     "zod": "catalog:"
   },

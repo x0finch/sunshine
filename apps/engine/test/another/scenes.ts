@@ -136,9 +136,9 @@ play("it is asked for the keys of the tools it names, and gets no way to another
 });
 
 test("what an agent is told of it, and the types its code is written against, come from the capability", async () => {
-  const { Manifest } = await import("@sunshine/shared/package");
-  const { typesOf } = await import("@sunshine/shared/permissions");
-  const { USE_GUIDE } = await import("@sunshine/shared/use");
+  const { Manifest } = await import("@sunshine/strategy/package");
+  const { typesOf } = await import("@sunshine/strategy/permissions");
+  const { USE_GUIDE } = await import("@sunshine/strategy/use");
   expect(USE_GUIDE).toContain('"another.proposeSpot" an order');
   const manifest = Manifest.parse(JSON.parse(buyer("proposeSpot", "followSpot")["manifest.json"]));
   const types = typesOf(manifest).replace(/\s+/g, " ");

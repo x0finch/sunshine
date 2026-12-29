@@ -6,8 +6,8 @@ import {
 } from "@modelcontextprotocol/server";
 import { canonical, hex, sha256, utf8 } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
-import { readPackage } from "@sunshine/shared/package";
-import { typesOf } from "@sunshine/shared/permissions";
+import { readPackage } from "@sunshine/strategy/package";
+import { typesOf } from "@sunshine/strategy/permissions";
 import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
 import { z } from "zod";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";

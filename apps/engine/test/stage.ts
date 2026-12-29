@@ -10,7 +10,7 @@ import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
-import { keysOf, manifestIn } from "@sunshine/shared/package";
+import { keysOf, manifestIn } from "@sunshine/strategy/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";

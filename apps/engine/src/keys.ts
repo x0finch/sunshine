@@ -20,7 +20,7 @@ import {
   type SignedQuery,
   type Signer,
 } from "@sunshine/capabilities/sign";
-import { keyedBy, keysOf, type Manifest } from "@sunshine/shared/package";
+import { keyedBy, keysOf, type Manifest } from "@sunshine/strategy/package";
 import {
   keyBinding,
   type Keys as Chosen,

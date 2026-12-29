@@ -3,8 +3,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
-import { MAX_PACKAGE_BYTES } from "@sunshine/shared/package";
-import { MAX_PAGE_BYTES } from "@sunshine/shared/page";
+import { MAX_PACKAGE_BYTES } from "@sunshine/strategy/package";
+import { MAX_PAGE_BYTES } from "@sunshine/strategy/page";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import { SoftPhone } from "../../../packages/shared/test/phone.ts";
 import * as h from "./worker.ts";

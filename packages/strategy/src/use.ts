@@ -9,7 +9,7 @@ import {
   type CapabilityId,
 } from "@sunshine/capabilities/tools";
 import { z } from "zod";
-import { field, text } from "./fields.ts";
+import { field, text } from "@sunshine/shared/fields";
 
 type Name = {
   [S in CapabilityId]: `${S}.${keyof (typeof CAPABILITIES)[S]["tools"] & string}`;

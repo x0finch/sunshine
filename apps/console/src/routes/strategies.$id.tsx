@@ -11,7 +11,7 @@ import {
   trades,
   writtenIn,
   type Manifest,
-} from "@sunshine/shared/package";
+} from "@sunshine/strategy/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
 import type { Keys } from "@sunshine/shared/requests";
 import type { Board, StrategyPage as Data } from "@sunshine/shared/views";

@@ -3,7 +3,7 @@
 // what they should know, a strategy what came of its orders. What a machine does itself is not here,
 // nor what must be asked before something is done, as whether an order may be sent at all.
 import type { Message } from "@sunshine/shared/records";
-import { readPackage } from "@sunshine/shared/package";
+import { readPackage } from "@sunshine/strategy/package";
 import type { Engine } from "./app.ts";
 import { CREATED, type Change } from "./bus.ts";
 import { endOf } from "./orders.ts";

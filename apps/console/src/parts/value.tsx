@@ -2,7 +2,7 @@
 import { RangeSlider } from "@/glass/controls/RangeSlider";
 import { Input, Pick } from "@/parts/controls";
 import { useColour } from "@/parts/glass";
-import type { Param } from "@sunshine/shared/package";
+import type { Param } from "@sunshine/strategy/package";
 import { useState, type ReactNode } from "react";
 
 export type Value = string | number;

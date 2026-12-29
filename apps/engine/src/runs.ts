@@ -8,8 +8,8 @@ import {
   paramsOf,
   trades,
   writtenIn,
-} from "@sunshine/shared/package";
-import { granted } from "@sunshine/shared/use";
+} from "@sunshine/strategy/package";
+import { granted } from "@sunshine/strategy/use";
 import type { Message } from "@sunshine/shared/records";
 import type { Keys as Chosen, OwnerRequest } from "@sunshine/shared/requests";
 import type { Box, Said, StartBox } from "./box.ts";

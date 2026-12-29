@@ -22,7 +22,7 @@ import {
   GlassDialogFooter,
   GlassDialogTitle,
 } from "@/glass/glass-dialog";
-import { inRange, type Param } from "@sunshine/shared/package";
+import { inRange, type Param } from "@sunshine/strategy/package";
 import { Button } from "./controls";
 import { Filled, type Value } from "./value";
 import { useSheet, Why } from "./sheet";

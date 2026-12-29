@@ -1,7 +1,7 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
 import type { Ended } from "@sunshine/capabilities/tools";
 import type { MachineName } from "@sunshine/shared/machine";
-import type { Manifest } from "@sunshine/shared/package";
+import type { Manifest } from "@sunshine/strategy/package";
 import type { ShownOrder } from "@sunshine/shared/records";
 import type { Assertion, Keys, Sealed } from "@sunshine/shared/requests";
 

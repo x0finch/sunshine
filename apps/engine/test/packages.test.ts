@@ -1,8 +1,8 @@
 // The packages an agent reads as examples, run as the owner would run them.
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { readPackage } from "@sunshine/shared/package";
-import { typesOf } from "@sunshine/shared/permissions";
+import { readPackage } from "@sunshine/strategy/package";
+import { typesOf } from "@sunshine/strategy/permissions";
 import { folder, INSTRUMENT, play, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;

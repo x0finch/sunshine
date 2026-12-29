@@ -14,7 +14,7 @@ import {
   type Secrets,
 } from "@sunshine/capabilities/tools";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
-import { granted, type Granted, type Use } from "@sunshine/shared/use";
+import { granted, type Granted, type Use } from "@sunshine/strategy/use";
 import type { Door } from "./door.ts";
 import type { Keys } from "./keys.ts";
 import type { OrderTools, Wanted } from "./orders.ts";

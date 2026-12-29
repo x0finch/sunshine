@@ -1,4 +1,7 @@
+import type { OrderRequest } from "@sunshine/shared/records";
 import type { OrderSummary } from "./summary.ts";
+
+export type { OrderRequest };
 
 /** A key as it was typed: what its `fields` name. */
 export type ExchangeKey = Record<string, string>;
@@ -6,12 +9,6 @@ export type ExchangeKey = Record<string, string>;
 export interface Query {
   path: string;
   query: Record<string, unknown>;
-}
-/** An order as the exchange is to get it, not signed yet. */
-export interface OrderRequest {
-  method: "POST";
-  url: string;
-  body: string;
 }
 /** A request with its signature, wherever this exchange wants that. */
 export interface Signed {

@@ -3,11 +3,20 @@
 import { SECONDS_IN } from "@sunshine/capabilities/tools";
 import { z } from "zod";
 import { granted, Use, useProblems } from "./use.ts";
-import { few, field, inRange, key, Param, PLATFORM_COMMANDS, slug, text } from "./fields.ts";
+import {
+  few,
+  field,
+  inRange,
+  key,
+  Param,
+  PLATFORM_COMMANDS,
+  slug,
+  text,
+} from "@sunshine/shared/fields";
 import { MAX_PAGE_BYTES, webPageProblems } from "./page.ts";
 
 export { SECONDS_IN };
-export { inRange, PLATFORM_COMMANDS, type Param } from "./fields.ts";
+export { inRange, PLATFORM_COMMANDS, type Param } from "@sunshine/shared/fields";
 
 const Field = z
   .strictObject({

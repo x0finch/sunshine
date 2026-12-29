@@ -1,7 +1,7 @@
 // What a package may do, in the owner's words, and what an agent's editor is told of it.
 import { z } from "zod";
 import { granted, type Granted, type Line } from "./use.ts";
-import type { Param } from "./fields.ts";
+import type { Param } from "@sunshine/shared/fields";
 import { kindOf, trades, type Manifest } from "./package.ts";
 
 export interface Permission {

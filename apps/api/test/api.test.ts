@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
-import { looker as watcher } from "../../../packages/shared/test/samples.ts";
+import { looker as watcher } from "../../../packages/strategy/test/samples.ts";
 import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";

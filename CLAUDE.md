@@ -134,12 +134,13 @@ apps/engine/     the engine, on Bun
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
-packages/shared/ what the TypeScript apps share: machines, requests, packages, records
+packages/shared/ what all of them share and depends on none of them: machines, requests, records
 packages/capabilities/ what strategies use, a folder each: all of OKX is in src/okx, the outside addresses in src/web
   src/okx/       sign.ts     its keys, reading a request out and signing it; the signing page loads this alone
                  format.ts   how it writes requests and answers
                  tools.ts    its tools, each written once: what it takes and gives, which key, and how it is done
   src/           sign.ts and tools.ts list the capabilities; common/ is what all of them are made of
+packages/strategy/ what a strategy is: its package and manifest, what its `use` approves, the types it is written against
 packages/kit/    shadcn/ui components and the theme
 contracts/       what all of them must agree on: state machines
 ```

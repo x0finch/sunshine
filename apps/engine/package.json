@@ -12,6 +12,7 @@
     "@simplewebauthn/server": "^14.2.1",
     "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
+    "@sunshine/strategy": "workspace:*",
     "decimal.js": "^10.6.0"
   },
   "devDependencies": {
