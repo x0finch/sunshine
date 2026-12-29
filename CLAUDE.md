@@ -20,10 +20,6 @@ Hold every change against these four, before it is written and again when it is 
   input at every boundary. Fail loudly and early, never silently. Contain a failure in the part where
   it happened. After a crash or a timeout, come back to a known state without doing anything twice.
 
-Sources: coupling and cohesion, Stevens, Myers and Constantine, "Structured Design" (1974); interfaces,
-Parnas (1972); one place, Hunt and Thomas, "The Pragmatic Programmer"; adding not editing, Meyer's
-open-closed principle; robustness, the IEEE 610.12 glossary.
-
 ## Hard rules
 
 1. TypeScript only. Never modify a dependency.
@@ -38,7 +34,8 @@ open-closed principle; robustness, the IEEE 610.12 glossary.
 ## Working
 
 - Chinese to the maintainer, one thing per sentence. The repository is English.
-- Names are camelCase. One step to a line.
+- Names are camelCase.
+- Code explains itself. One step to a line, and each result goes into a variable named for what it
+  is before it is used. Never an `await` inside an argument, an object, a condition or a chain.
 - `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
 - This file never exceeds 50 lines. To add a line, remove one.
-- Branch from `v3`. Never push to `main`. Each commit passes tests, lint and types.
