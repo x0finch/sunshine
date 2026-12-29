@@ -180,6 +180,9 @@ are submitted and approved like any other.
   The compiler holds one together: a tool names only a secret written above it, is called with what its
   `inputSchema` reads and gives what its `outputSchema` takes, and the engine signs for it only with a
   secret whose `signing` is `auto`.
+  What an agent is told of a tool is its `description`, and the types a strategy is written against are
+  written from its schemas (`typesOf`), so the guide and `sunshine.d.ts` name no capability. Whether a tool
+  does more than read (`readOnlyHint`) the page says where the owner approves it.
 - A strategy knows the capabilities it named and nothing else of the platform: beside their tools it has the
   time, its own history, a note to the owner and its log. Whether opening is paused, and taking an order
   back, are the owner's and the engine's.

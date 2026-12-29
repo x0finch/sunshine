@@ -71,7 +71,11 @@ const Permissions = ({ list, more }: { list: Permission[]; more?: boolean }) => 
           {more && "多了："}
           {p.says}
         </span>
-        {[...p.more, ...(p.why ? [`策略说：${p.why}`] : [])].map((line) => (
+        {[
+          ...(p.changes ? ["不只是读"] : []),
+          ...p.more,
+          ...(p.why ? [`策略说：${p.why}`] : []),
+        ].map((line) => (
           <span key={line} className="block text-[0.8125rem] leading-5 wrap-anywhere text-dim">
             {line}
           </span>

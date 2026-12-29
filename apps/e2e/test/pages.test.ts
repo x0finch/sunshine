@@ -84,7 +84,8 @@ it("a version that changes only what is shown says so, and is shown without a re
   await d.owner.go("/versions/call-buyer@2");
   await d.owner.sees("只改了展示，交易代码和权限都没有变");
   await d.owner.sees("能请你签订单");
-  await d.owner.sees("策略说：看期权报价，买入和卖出看涨期权");
+  await d.owner.sees("不只是读");
+  await d.owner.sees("策略说：买入和卖出看涨期权");
   await d.owner.page.getByRole("region", { name: "代码" }).getByText("现在拿着的").waitFor();
   await d.shot(d.owner, "phone-version-display");
   await d.owner.done("批准并切换", "批准");

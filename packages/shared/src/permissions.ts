@@ -6,24 +6,27 @@ import { kindOf, trades, type Manifest } from "./package.ts";
 
 export interface Permission {
   says: string;
+  /** It does more than read: what the tool itself says, by `readOnlyHint`. */
+  changes: boolean;
   /** What it is held to: every parameter of an outside address, and which the code fills in. */
   more: string[];
   /** The strategy's own words for why. */
   why: string;
 }
 
-function wordsFor(line: Line, title: string): Permission {
+function wordsFor(line: Line, { title, annotations }: Granted["tool"]): Permission {
   const { why } = line;
-  if (!("fixed" in line)) return { says: title, more: [], why };
+  const changes = !annotations.readOnlyHint;
+  if (!("fixed" in line)) return { says: title, changes, more: [], why };
   const { url, ...given } = line.fixed;
   const more = Object.entries(given).map(([name, value]) => `${name} 固定为 ${value}`);
   if (line.free.length) more.push(`${line.free.join("、")} 由它自己填`);
-  return { says: `${title} ${url}`, more, why };
+  return { says: `${title} ${url}`, changes, more, why };
 }
 export const permissionsOf = (m: Manifest): Permission[] =>
   m.use.map((line) => {
     const [named] = granted([line]) as [Granted];
-    return wordsFor(line, named.tool.title);
+    return wordsFor(line, named.tool);
   });
 
 const same = (p: Permission): string => JSON.stringify([p.says, p.more]);

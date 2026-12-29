@@ -157,11 +157,13 @@ describe("what a package may do", () => {
       web({ currency: "BTC", from: "{now-30d}" })(v);
     });
     expect(permissionsOf(m)).toEqual([
-      { says: "读 OKX 行情", more: [], why: "看波动率" },
-      { says: "能请你签订单", more: [], why: "买卖期权" },
-      { says: "能看到你在 OKX 的账户", more: [], why: "看持仓" },
+      { says: "读 OKX 行情", changes: false, more: [], why: "看波动率" },
+      // By the tool's own readOnlyHint: the page says of it that it does more than read.
+      { says: "能请你签订单", changes: true, more: [], why: "买卖期权" },
+      { says: "能看到你在 OKX 的账户", changes: false, more: [], why: "看持仓" },
       {
         says: `读 ${SITE}`,
+        changes: false,
         more: ["currency 固定为 BTC", "from 固定为 {now-30d}"],
         why: "判断贵不贵",
       },
