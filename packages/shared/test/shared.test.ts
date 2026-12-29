@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import { amount, daily, decimals, decimalsOf, hourly, hoursOf, together } from "../src/funds.ts";
+import { hashOf, hex } from "../src/bytes.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
+import { keyBinding } from "../src/requests.ts";
 
 describe("a state machine", () => {
   for (const [name, m] of Object.entries(MACHINES)) {
@@ -77,5 +79,13 @@ describe("what a strategy has, day by day", () => {
     expect(told(12.5, 1234.5)).toBe("12.50");
     expect(told(0.00000001, 1.01042)).toBe("0.00000001");
     expect(told(0, 1.01042)).toBe("0");
+  });
+});
+
+describe("what a key is sealed to the engine with", () => {
+  it("is what it was when the keys there are now were sealed", async () => {
+    const now = await keyBinding({ target: "k", secret: "read", capability: "okx" });
+    const then = await hashOf({ key: "k", role: "read", venue: "okx" });
+    expect(hex(now)).toBe(hex(then));
   });
 });

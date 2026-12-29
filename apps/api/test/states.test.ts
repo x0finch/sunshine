@@ -232,7 +232,7 @@ it("a request is never read as refused without the reason", async () => {
 it("what was stored with underscores in its names is read under the names of now", async () => {
   const old = {
     created_at: PAST,
-    shown: { expires_at: PAST, strategy: "均线_卖期权" },
+    shown: { expires_at: PAST, strategy: "均线_卖期权", venue: "okx" },
     kind: "set_params",
   };
   await db()
@@ -255,7 +255,7 @@ it("what was stored with underscores in its names is read under the names of now
   expect(JSON.parse(record!.data)).toEqual({
     createdAt: PAST,
     // A word of somebody's own with an underscore in it stays as it was written.
-    shown: { expiresAt: PAST, strategy: "均线_卖期权" },
+    shown: { expiresAt: PAST, strategy: "均线_卖期权", capability: "okx" },
     kind: "setParams",
   });
   expect(await all("SELECT machine FROM transitions WHERE id = 'older'")).toEqual([

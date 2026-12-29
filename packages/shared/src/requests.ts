@@ -151,7 +151,9 @@ export const keyBinding = (k: {
   target: string;
   secret: string;
   capability: string;
-}): Promise<Bytes> => hashOf({ key: k.target, secret: k.secret, capability: k.capability });
+}): Promise<Bytes> =>
+  // In the words it was first sealed with: a key sealed then is opened with the same.
+  hashOf({ key: k.target, role: k.secret, venue: k.capability });
 export const challengeOf = (request: OwnerRequest): Promise<Bytes> => hashOf(request);
 export const challengeText = async (request: OwnerRequest): Promise<string> =>
   toBase64Url(await challengeOf(request));

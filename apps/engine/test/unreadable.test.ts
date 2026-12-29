@@ -149,11 +149,25 @@ function underscore(s: Stage): void {
   const db = new Database(join(s.config.data, "engine.db"));
   db.run("ALTER TABLE history RENAME COLUMN fromState TO from_state");
   db.run("ALTER TABLE history RENAME COLUMN toState TO to_state");
+  // And with the names things had then: a key said its role and its venue, an order its venue, and a
+  // strategy named a key it had not with null.
+  const then = (machine: string, data: Json): Json => {
+    if (machine === "exchangeKey") {
+      const { secret, capability, ...rest } = data;
+      return { ...rest, role: secret, venue: capability, main: false };
+    }
+    if (machine === "order") {
+      const { capability, ...shown } = data.shown;
+      return { ...data, shown: { ...shown, venue: capability } };
+    }
+    if (machine === "strategyRun") return { ...data, keys: { trade: null, ...data.keys } };
+    return data;
+  };
   const things = db.query("SELECT machine, id, data FROM things").all() as Json[];
   for (const { machine, id, data } of things)
     db.query("UPDATE things SET machine = ?, data = ? WHERE machine = ? AND id = ?").run(
       snake(machine),
-      JSON.stringify(old(JSON.parse(data))),
+      JSON.stringify(old(then(machine, JSON.parse(data)))),
       machine,
       id,
     );
@@ -172,7 +186,14 @@ play("what an engine stored with underscores in its names is read as it is now",
   // The stop holds, the order is there to be signed once it is lifted, and the strategy runs.
   await s.until(() => s.front.record("engine", "").stop === "stopped");
   await s.until(() => s.trader.state === "running");
-  expect((await s.order("waiting")).id).toBeTruthy();
+  const waiting = await s.order("waiting");
+  // No key has to be typed again: both are as they were, and the one the engine keeps still opens.
+  const keys = s.front.ids("key").map((id) => s.front.record("key", id));
+  const said = keys.map((k) => `${k.state} ${k.capability} ${k.secret}`);
+  expect(said.toSorted()).toEqual(["usable okx read", "usable okx trade"]);
+  expect(await s.ask("lift", "engine")).toMatchObject(DONE);
+  await s.sign(waiting);
+  await s.order("filled");
   const db = new Database(join(s.config.data, "engine.db"));
   const machines = db.query("SELECT DISTINCT machine FROM things ORDER BY machine").all() as Json[];
   expect(machines.map((m) => m.machine).filter((m: string) => m.includes("_"))).toEqual([]);

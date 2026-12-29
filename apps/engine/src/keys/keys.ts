@@ -222,6 +222,8 @@ export class Keys {
   restarted(): void {
     for (const k of this.#store.all("exchangeKey", "checking"))
       this.#store.move(k, "REFUSED", {}, { reason: "引擎重启了，请重新添加", sealed: null });
+    // Said again as they are now: the frontend may hold them as an engine before this one said them.
+    for (const k of this.#store.all("exchangeKey", "usable", "dead")) this.report(k);
     for (const k of this.#store.all("exchangeKey", "usable"))
       if (secretOf(k.data.capability, k.data.secret) === null)
         this.#store.move(k, "UNREADABLE", {}, { reason: UNREADABLE });
