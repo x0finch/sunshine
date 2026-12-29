@@ -171,7 +171,9 @@ export class Person {
     const stays = await this.dialog().locator(".sheet-leaf").count();
     if (stays) {
       // Once it is answered: its page gives way to the list it was chosen from.
-      await this.dialog().getByRole("button", { name: yes, exact: true }).waitFor({ state: "detached" });
+      await this.dialog()
+        .getByRole("button", { name: yes, exact: true })
+        .waitFor({ state: "detached" });
       await this.arrived();
       await this.page.keyboard.press("Escape");
     }

@@ -102,28 +102,26 @@ it("a setting changes with one signature on what it was and what it will be, or 
   const close = d.owner.own().getByRole("button", { name: "全部平仓" });
   await close.evaluate((e) => e.setAttribute("data-same", ""));
 
-  // What is set stands in the page's menu, not on the page. Chosen, it is signed there and then:
-  // with the wrong finger nothing changes, and why is said in its place.
+  // What is set stands in the page's menu, not on the page. Chosen, nothing is signed yet: a button
+  // comes beneath that says what changes, and the passkey is asked for when it is pressed.
   await d.owner.menu("参数");
-  await d.owner.finger(false);
   await d.owner.pick("一次最多花", "0.002 BTC");
-  await d.owner.sees("什么都没改");
+  const change = sheet.getByRole("button", { name: "一次最多花 0.001 BTC → 0.002 BTC" });
+  await change.waitFor();
   await d.shot(d.owner, "phone-settings");
-  expect(await shown.textContent()).toBe("0.001 BTC");
+  expect(await params()).toEqual(before);
+  // With the wrong finger nothing changes, and why is said in its place.
+  await d.owner.finger(false);
+  await change.click();
+  await d.owner.sees("什么都没改");
   expect(await params()).toEqual(before);
   await d.owner.finger(true);
 
-  // While the passkey is asked for, what it is and what it will be stand there.
-  await d.owner.page.evaluate(() => {
-    const real = navigator.credentials.get.bind(navigator.credentials);
-    navigator.credentials.get = (given) =>
-      new Promise((done) => setTimeout(() => done(real(given)), 1500));
-  });
-  await d.owner.pick("一次最多花", "0.002 BTC");
-  await sheet.getByText("0.001 BTC → 0.002 BTC").waitFor();
+  await change.click();
   await d.owner.sees("参数已修改");
-  // The sheet stays, with what it is now.
+  // The sheet stays, with what it is now and nothing left to sign.
   await expect.poll(() => shown.textContent()).toBe("0.002 BTC");
+  await change.waitFor({ state: "detached" });
   await d.owner.away();
   expect(await params()).toEqual({ ...before, budget: 0.002 });
   // New figures go into the page that is there; it is not built again under a finger.

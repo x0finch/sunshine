@@ -65,6 +65,14 @@ export function StrategyMenu(p: Given) {
   const { keys, missing } = needed(manifest, useUsable(picked, owner));
   const same = keysOf(manifest).every((secret) => keys[secret] === s?.keys[secret]);
   const busy = isAsking(question);
+  /** What was chosen on the page of parameters and is not signed yet. */
+  const [chosen, choose] = useState<Record<string, Value>>({});
+  const now = (name: string): Value => s?.params[name] ?? paramsOf(manifest)[name]!.default;
+  const changes = params.flatMap(([name, param]) =>
+    Object.hasOwn(chosen, name)
+      ? [`${param.label} ${now(name)}${param.unit} → ${chosen[name]}${param.unit}`]
+      : [],
+  );
 
   const pages: Record<Page, { children: ReactNode; foot?: ReactNode }> = {
     menu: {
@@ -128,27 +136,40 @@ export function StrategyMenu(p: Given) {
               <SettingOf
                 key={name}
                 p={param}
-                was={s.params[name] ?? param.default}
-                // Chosen, it is signed at once, here.
-                change={(value: Value) =>
-                  question.start({
-                    title: param.label,
-                    change: [
-                      `${s.params[name] ?? param.default}${param.unit}`,
-                      `${value}${param.unit}`,
-                    ],
-                    button: "签名确认",
-                    wish: { kind: "setParams", target: s.id, params: { [name]: value } },
-                    done: `${manifest.name} 参数已修改`,
-                    asked: true,
-                  })
-                }
+                was={chosen[name] ?? now(name)}
+                // Chosen, it is only chosen: the button beneath says what changes, and signs it.
+                change={(value: Value) => {
+                  const { [name]: _, ...rest } = chosen;
+                  choose(value === now(name) ? rest : { ...rest, [name]: value });
+                }}
                 readOnly={p.readOnly || busy}
               />
             ))}
           </div>
           <Said q={question} />
         </>
+      ),
+      foot: s && changes.length > 0 && (
+        <Do
+          signs
+          disabled={busy}
+          onClick={() =>
+            question.start({
+              title: "参数",
+              button: "签名确认",
+              wish: { kind: "setParams", target: s.id, params: chosen },
+              done: `${manifest.name} 参数已修改`,
+              then: () => choose({}),
+              asked: true,
+            })
+          }
+        >
+          {busy
+            ? label("confirmDialog", question.state)
+            : changes.length === 1
+              ? changes[0]
+              : `修改 ${changes.length} 项参数`}
+        </Do>
       ),
     },
     keys: {

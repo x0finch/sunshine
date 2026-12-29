@@ -51,7 +51,14 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   const [outer, name] = [await button.boundingBox(), await button.getByText(/很长/).boundingBox()];
   expect(name!.x + name!.width).toBeLessThanOrEqual(outer!.x + outer!.width);
   await button.click();
-  await whole(d.owner.page.getByRole("listbox"));
+  // Once it has grown out of its button and stands.
+  const list = d.owner.page.getByRole("listbox");
+  const right = async () => {
+    const box = (await list.boundingBox())!;
+    return box.x + box.width;
+  };
+  await expect.poll(right).toBeLessThanOrEqual(PHONE.viewport!.width);
+  await whole(list);
   await d.shot(d.owner, "phone-pick-key");
   // Where nothing under the menu scrolls, the sheet would take the press for a pull of its own.
   const content = "[role=dialog] * { overflow-y: visible !important }";
