@@ -371,6 +371,12 @@ export class Store {
     ).map((r) => r.id);
   }
 
+  /** Notes that this one was handed over and is no version, so that it is not asked for again. */
+  passPackage(seq: number, given: unknown): void {
+    const row = [seq, `passed over ${seq}`, "", JSON.stringify(given)];
+    this.#run("INSERT OR IGNORE INTO packages VALUES (?, ?, ?, ?)", ...row);
+  }
+
   lastPackage(): number {
     return this.#row<{ n: number }>("SELECT COALESCE(MAX(seq), 0) AS n FROM packages")!.n;
   }

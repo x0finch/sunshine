@@ -7,7 +7,7 @@ import { Box, type StartBox } from "./box/box.ts";
 import type { Config } from "./config.ts";
 import { Desk } from "./owner/desk.ts";
 import { Keys } from "./keys/keys.ts";
-import { Notices } from "./owner/notify.ts";
+import { Notices } from "./notify.ts";
 import { Orders } from "./orders/orders.ts";
 import { checkOwner } from "./owner/owner.ts";
 import { Runs } from "./runs/runs.ts";
@@ -16,7 +16,7 @@ import { Store } from "./store/store.ts";
 import type { CommandData } from "./store/things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
 import { Capabilities } from "./capabilities/capabilities.ts";
-import { Door, resolve, type Http, type Resolve } from "./capabilities/door.ts";
+import { Door, resolve, type Http, type Resolve } from "./door.ts";
 import { listen } from "./listeners.ts";
 import { Versions } from "./versions/versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -128,12 +128,22 @@ export class Engine {
       return false;
     }
     this.store.uploads("CONFIRMED");
+    // What cannot be taken holds up nothing else: a request may be the emergency stop.
     for (const p of answer.packages) {
-      await this.versions.receive(p);
+      try {
+        await this.versions.receive(p);
+      } catch (e) {
+        log.error("a version could not be taken, and those after it wait", e);
+        break;
+      }
       this.turned();
     }
     for (const r of answer.requests) {
-      await this.desk.take(r as Omit<CommandData, "answer">);
+      try {
+        await this.desk.take(r as Omit<CommandData, "answer">);
+      } catch (e) {
+        log.error("a request could not be taken", e);
+      }
       this.turned();
     }
     return true;

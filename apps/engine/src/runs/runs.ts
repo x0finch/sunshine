@@ -9,7 +9,7 @@ import type { Box, StartBox } from "../box/box.ts";
 import type { Capabilities } from "../capabilities/capabilities.ts";
 import type { Config } from "../config.ts";
 import type { Keys } from "../keys/keys.ts";
-import type { Notices } from "../owner/notify.ts";
+import type { Notices } from "../notify.ts";
 import type { Orders } from "../orders/orders.ts";
 import type { Store } from "../store/store.ts";
 import type { EndedOrder } from "../store/things.ts";

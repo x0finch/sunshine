@@ -4,7 +4,7 @@ import { expect, test } from "bun:test";
 import { priceOf, SIGNERS, summaryOf, titleOf } from "@sunshine/capabilities/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
-import { Door } from "../src/capabilities/door.ts";
+import { Door } from "../src/door.ts";
 import { TRADE } from "./okx.ts";
 import { INSTRUMENT, play, Stage, trader } from "./stage.ts";
 

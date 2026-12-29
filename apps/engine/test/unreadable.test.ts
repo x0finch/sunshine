@@ -178,3 +178,18 @@ play("what an engine stored with underscores in its names is read as it is now",
   expect(machines.map((m) => m.machine).filter((m: string) => m.includes("_"))).toEqual([]);
   db.close();
 });
+
+play(
+  "a version the frontend hands over broken is passed over, and holds nothing else up",
+  async (s) => {
+    await s.trading();
+    const broken = { seq: s.front.packages.length + 1, id: "broken@1" };
+    s.front.packages.push(broken as never);
+    // The stop is a request like any other, and comes with the same answer of the frontend.
+    expect(await s.ask("stop", "engine")).toMatchObject(DONE);
+    // Those after it come.
+    expect(await s.ask("lift", "engine")).toMatchObject(DONE);
+    await s.put(doer());
+    expect(s.trader.state).toBe("running");
+  },
+);

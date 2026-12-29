@@ -1,8 +1,8 @@
 // Messages to the owner. The console sends them to his Telegram; the engine only hands them over,
 // once each, with everything else it tells the console.
 import type { Message, Notice } from "@sunshine/shared/records";
-import type { Store } from "../store/store.ts";
-import { iso } from "../util.ts";
+import type { Store } from "./store/store.ts";
+import { iso } from "./util.ts";
 
 /** What Telegram would make a link of: with a scheme, or a bare name with an ending. */
 const ADDRESS =

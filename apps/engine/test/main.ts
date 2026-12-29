@@ -4,7 +4,7 @@
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { Engine } from "../src/app.ts";
 import { fromEnv } from "../src/config.ts";
-import type { Http } from "../src/capabilities/door.ts";
+import type { Http } from "../src/door.ts";
 import { serve } from "../src/serve.ts";
 
 const standIn = process.env.STAND_IN;

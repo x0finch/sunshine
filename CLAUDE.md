@@ -135,8 +135,11 @@ apps/engine/     the engine, on Bun
     runs/        strategies running: runs.ts is what the others know; life.ts a process, call.ts one call,
                  todos.ts what it is to do, health.ts what the owner hears when it does not work
     box/         a package's process: confine.sh is the kernel's confinement, inside.ts runs in there
-    capabilities/ how a strategy's call reaches a tool, and door.ts, the only way out
-    owner/       what the owner asked (desk.ts), whether it was he (owner.ts), what he is told (notify.ts)
+    capabilities/ how a strategy's call reaches a tool of a capability
+    owner/       what the owner asked (desk.ts), and whether it was he (owner.ts)
+    door.ts      the only way out, for each capability to its own addresses
+    notify.ts    what the owner is told
+                 No folder needs one that needs it: store, then keys and box, orders, versions, capabilities, runs, owner.
   packages/      strategies an agent could have written, for tests and the drills
 apps/page/       the frame a strategy's own page runs in, deployed on a domain of its own
 apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)

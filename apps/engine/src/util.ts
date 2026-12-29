@@ -86,3 +86,7 @@ export class Tasks {
     await Promise.all(this.#running.values());
   }
 }
+
+/** A plain object: neither a list nor null. */
+export const object = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);

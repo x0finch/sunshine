@@ -15,18 +15,16 @@ import {
 } from "@sunshine/capabilities/tools";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
 import { granted, type Granted, type Use } from "@sunshine/strategy/use";
-import type { Door } from "./door.ts";
+import type { Door } from "../door.ts";
 import type { Keys } from "../keys/keys.ts";
 import type { OrderTools, Wanted } from "../orders/orders.ts";
-import { Refused } from "../util.ts";
+import { Refused, object } from "../util.ts";
 
 /** Who calls: the keys it was given and its orders. */
 export interface Caller {
   keys: Chosen;
   orders: OrderTools;
 }
-const object = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 
 export class Capabilities {
   readonly #door: Door;

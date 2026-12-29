@@ -15,13 +15,14 @@ import {
   writtenIn,
 } from "@sunshine/strategy/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
+import { z } from "zod";
 import type { StartBox } from "../box/box.ts";
 import type { Config } from "../config.ts";
 import type { Keys } from "../keys/keys.ts";
 import { OPEN } from "../orders/orders.ts";
 import type { Package, Store } from "../store/store.ts";
 import type { RunData, Thing } from "../store/things.ts";
-import { Failed, Gone, iso, logger, messageOf } from "../util.ts";
+import { Failed, Gone, iso, logger, messageOf, Refused } from "../util.ts";
 
 const log = logger("engine.versions");
 type Version = Thing<"packageVersion">;
@@ -42,6 +43,12 @@ function syntaxFault(files: Record<string, string>): string {
 /** How often a new version's state is worked out again because the strategy went on meanwhile. */
 /** What is kept of a strategy beside its run, each a machine of its own. */
 const ALONGSIDE = ["opensSwitch", "strategyHealth", "strategyFalls", "faultNotice"] as const;
+/** A version as the frontend hands it over. */
+const Received = z.object({
+  ...{ seq: z.number().int().positive(), id: z.string().min(1), package: z.string().min(1) },
+  ...{ n: z.number().int(), hash: z.string(), author: z.string(), base: z.string() },
+  ...{ note: z.string(), createdAt: z.string(), files: z.record(z.string(), z.string()) },
+});
 const TRIES = 5;
 const MOST_BYTES = 200_000;
 type State = RunData["memory"];
@@ -129,8 +136,18 @@ export class Versions {
 
   // Taking a submission.
 
-  async receive(p: Package): Promise<void> {
+  /** Takes a version the frontend hands over. One it cannot read as a version is passed over for
+   * good, so that those after it come; it raises only when it cannot even tell which one it was. */
+  async receive(given: unknown): Promise<void> {
     const store = this.#store;
+    const taken = Received.safeParse(given);
+    if (!taken.success) {
+      const { seq } = Object(given) as { seq?: unknown };
+      if (!Number.isSafeInteger(seq)) throw new Refused("a version came without its number");
+      store.passPackage(seq as number, given);
+      return log.error(`version number ${String(seq)} is no version; passed over`);
+    }
+    const p: Package = taken.data;
     if (hex(await hashOf(p.files)) !== p.hash)
       return log.error(`version ${p.id} does not match its hash; not taken`);
     const read = readPackage(p.files);

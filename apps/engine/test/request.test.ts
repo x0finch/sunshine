@@ -115,3 +115,21 @@ it("what opens a trade key takes nothing but the signers, what all share, and th
     "@sunshine/shared/seal",
   ]);
 });
+
+// Each folder of the engine is a subject; were two to need each other, they would be one.
+it("no folder of the engine needs one that needs it", async () => {
+  const load = new Bun.Transpiler({ loader: "ts" });
+  const src = join(import.meta.dir, "../src");
+  const needs = new Map<string, Set<string>>();
+  for (const file of new Bun.Glob("*/*.ts").scanSync(src)) {
+    const from = dirname(file);
+    const text = await Bun.file(join(src, file)).text();
+    for (const { path } of load.scanImports(text)) {
+      if (!path.startsWith(".")) continue;
+      const to = dirname(relative(src, join(src, from, path)));
+      if (to !== "." && to !== from) needs.set(from, (needs.get(from) ?? new Set()).add(to));
+    }
+  }
+  const both = [...needs].flatMap(([a, to]) => [...to].filter((b) => needs.get(b)?.has(a)));
+  expect(both).toEqual([]);
+});

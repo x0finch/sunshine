@@ -5,7 +5,7 @@ import type { Said } from "../box/box.ts";
 import type { Capabilities } from "../capabilities/capabilities.ts";
 import type { Orders } from "../orders/orders.ts";
 import type { Action } from "../store/things.ts";
-import { iso, NoAnswer, Refused, unless } from "../util.ts";
+import { iso, NoAnswer, Refused, unless, object } from "../util.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
 import type { Todos } from "./todos.ts";
@@ -22,8 +22,6 @@ export const MOST_READS = 300;
 const MOST_POINTS = 10_000;
 export const FAULTY = "它的代码出错了，日志里有详情";
 
-const object = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 
 export type Store = Calls["store"];
