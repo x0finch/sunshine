@@ -262,3 +262,16 @@ it("what was stored with underscores in its names is read under the names of now
     { machine: "exchangeKey" },
   ]);
 });
+
+it("an upload the engine sends broken is left out, and holds up neither the others nor the answer", async () => {
+  const log = { strategy: "s", version: "s@1", at: PAST, level: "info", text: "kept all the same" };
+  const uploads = [
+    { rev: 7001, kind: "metric", data: { strategy: "s", name: "funds", at: PAST } },
+    { rev: 7002, kind: "answer" },
+    { kind: "order", data: { id: "9" } },
+    { rev: 7003, kind: "log", data: log },
+  ];
+  const answer = await sync(w, uploads);
+  expect(Array.isArray(answer.requests)).toBe(true);
+  expect(await all("SELECT text FROM logs WHERE text = 'kept all the same'")).toHaveLength(1);
+});

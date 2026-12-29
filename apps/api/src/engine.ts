@@ -1,4 +1,4 @@
-import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
+import type { SyncAnswer, SyncBody, Upload } from "@sunshine/shared/records";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
 import { initial } from "@sunshine/shared/machine";
@@ -6,6 +6,23 @@ import { BEAT_MS, move, sweep } from "./state.ts";
 import { anyDue, tell } from "./tell.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
+/** What of each kind of upload is stored where nothing may be missing. */
+const NEEDS: Record<string, string[]> = {
+  ...{ order: [], strategy: [], engine: [], key: [], version: ["id"] },
+  ...{ notice: ["id", "topic", "asks", "at"], answer: ["id", "ok", "text"] },
+  transition: ["machine", "id", "seq", "event", "from", "to", "at"],
+  metric: ["strategy", "name", "at", "value"],
+  log: ["strategy", "version", "at", "level", "text"],
+};
+/** Whether an upload can be stored. One that cannot would fail all that came with it, and with them
+ * the answer, which may carry the emergency stop to the engine. */
+function sound(upload: unknown): upload is Upload {
+  const { kind, rev, data } = Object(upload) as { kind?: unknown; rev?: unknown; data?: unknown };
+  const needs = typeof kind === "string" ? NEEDS[kind] : undefined;
+  if (needs === undefined || !Number.isInteger(rev)) return false;
+  if (typeof data !== "object" || data === null) return false;
+  return needs.every((field) => (data as Record<string, unknown>)[field] != null);
+}
 /** No further package goes into an answer that already holds this much; the next call brings it. */
 const PACKAGE_CHARACTERS = 100_000;
 
@@ -29,9 +46,12 @@ export async function sync(
   if (!Array.isArray(body.uploads) || !Number.isInteger(body.after))
     throw new Refusal(400, "not a sync body");
   const db = env.DB;
-  if (body.uploads.length) {
+  const uploads = body.uploads.filter(sound);
+  const left = body.uploads.length - uploads.length;
+  if (left) console.error(`sync: ${left} uploads cannot be stored and are left out`);
+  if (uploads.length) {
     // SQLite takes the list apart, so a large batch costs the Worker little CPU.
-    const list = JSON.stringify(body.uploads);
+    const list = JSON.stringify(uploads);
     const from = "FROM json_each(?1) j WHERE j.value ->> '$.kind'";
     const f = (path: string) => `j.value ->> '$.data.${path}'`;
     await db.batch([
@@ -88,7 +108,7 @@ export async function sync(
         )
         .bind(list),
     ]);
-    for (const u of body.uploads)
+    for (const u of uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
   // D1 counts every row written, and the engine calls every second or two.
