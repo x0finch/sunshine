@@ -42,7 +42,13 @@ jobs:
       # What is deployed must build.
       - run: bun run --filter @sunshine/console build
       # The frame for strategies' own pages, with one in it that tries every way out.
-      - run: bunx playwright install --with-deps chromium
+      # The browser is kept from run to run, and the machine has what it needs: fetched anew with
+      # its packages it took Ubuntu's mirror over a minute and a half at times.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: page-${{ hashFiles('bun.lock') }}
+      - run: bunx playwright install chromium
         working-directory: apps/page
       - run: bun run --filter @sunshine/page test
       - run: bun run --filter @sunshine/api build
