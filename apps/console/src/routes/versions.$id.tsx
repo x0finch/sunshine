@@ -8,7 +8,7 @@ import type { VersionPage } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queries, useOwner } from "@/api";
 import {
   GlassDialog,
@@ -182,6 +182,7 @@ function Newer(p: {
   open: (id: string) => void;
 }) {
   const { state, send } = useEach("newerDraft");
+  const asked = useRef<HTMLSpanElement>(null);
   const id = p.to?.id;
   // It is there from when the page opens, so that it knows what was there then.
   const [first] = useState(id);
@@ -210,10 +211,17 @@ function Newer(p: {
         </Warn>
       )}
       <GlassDialog open={state === "asking"} onOpenChange={(open) => !open && send("LATER")}>
-        {/* It comes by itself, under no finger: the pane itself is what is read first, and neither
-            answer is marked as the one chosen. */}
-        <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!" initialFocus="content">
-          <GlassDialogTitle>有新的一稿，要刷新吗？</GlassDialogTitle>
+        {/* It comes by itself, under no finger, and whatever glass takes the focus then is ringed: a
+            button would look chosen, the pane framed. The question takes it, which is plain words. */}
+        <GlassDialogContent
+          className="w-[min(20rem,calc(100%-2rem))]!"
+          initialFocus={() => asked.current}
+        >
+          <GlassDialogTitle>
+            <span ref={asked} tabIndex={-1} className="outline-none">
+              有新的一稿，要刷新吗？
+            </span>
+          </GlassDialogTitle>
           <GlassDialogDescription>
             {to.author} 提交了{numbered(to)}：{to.note}
           </GlassDialogDescription>
