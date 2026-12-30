@@ -210,7 +210,9 @@ function Newer(p: {
         </Warn>
       )}
       <GlassDialog open={state === "asking"} onOpenChange={(open) => !open && send("LATER")}>
-        <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!">
+        {/* It comes by itself, under no finger: the pane itself is what is read first, and neither
+            answer is marked as the one chosen. */}
+        <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!" initialFocus="content">
           <GlassDialogTitle>有新的一稿，要刷新吗？</GlassDialogTitle>
           <GlassDialogDescription>
             {to.author} 提交了{numbered(to)}：{to.note}
