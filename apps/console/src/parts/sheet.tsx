@@ -53,12 +53,18 @@ export function flows(inner: HTMLElement | null, mark = false) {
   if (!inner) return;
   const sheet = inner.parentElement!;
   let was = 0;
+  /** How high its first page stood. A page under it is no lower: going there and back moves nothing
+   * then, and leading a height costs a phone frames. */
+  let floor = 0;
+  const under = (): boolean => Number(sheet.dataset.depth ?? 0) > 0;
   let going: Animation | undefined;
   const changed = new MutationObserver(() => {
     const from = going ? sheet.offsetHeight : was;
     const at = going?.currentTime ?? null;
     going?.cancel();
+    sheet.style.minHeight = under() && floor ? `${floor}px` : "";
     const to = sheet.offsetHeight;
+    if (!under()) floor = to;
     if (going && to === was) {
       // Something else changed, such as the seconds left: it goes on as it was.
       going.play();
@@ -80,7 +86,9 @@ export function flows(inner: HTMLElement | null, mark = false) {
   changed.observe(mark ? sheet : inner, { childList: true, characterData: true, subtree: true });
   // What is no change of the content, such as the keyboard, is followed at once.
   const sized = new ResizeObserver(() => {
-    if (!going) was = sheet.offsetHeight;
+    if (going) return;
+    was = sheet.offsetHeight;
+    if (!under()) floor = was;
   });
   sized.observe(sheet);
   return () => {
@@ -273,6 +281,7 @@ export function Sheet(p: Sheet) {
         <Drawer.Viewport>
           <Drawer.Popup
             data-glass-host=""
+            data-depth={depth}
             // One with pages stands at half the screen at least, as a sheet of iOS does at its
             // medium height: a page that holds little is not cramped, and the next moves it less.
             className={cn(
