@@ -1,0 +1,101 @@
+// The whole of v3 on this machine for the owner's phone: `bun run --filter @sunshine/e2e phone`.
+//
+// A cloud session can be reached by nobody, so the phone comes in over Tailscale (`tailnet.ts`). It is
+// the stack of the drills under another name: the Worker, the console and the engine as they are
+// deployed, with stand-ins for OKX and Telegram, and no data of the deployed platform. The console is
+// built again whenever its source changes, and a reload on the phone shows it.
+//
+// It runs until it is stopped. What it needs to be told, it reads from files in its directory:
+// `owner-keys.json`, the public key the console shows after the setup, restarts the engine with it.
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Stack, TLS } from "./stack.ts";
+import { POINTER, tailnet, type Running } from "./tailnet.ts";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
+const net = await tailnet("sunshine-dev", (link) =>
+  console.log(`Sign this machine in to your tailnet:\n  ${link}\n`),
+);
+const names = { rp: net.host, console: `https://${net.host}`, pages: `https://${net.host}:8443` };
+const s = new Stack(names);
+s.build();
+await s.start();
+const keys = join(s.dir, "owner-keys.json");
+writeFileSync(keys, "[]");
+s.startEngine();
+// One door for both: the stack tells the console from the strategies' pages by the name asked for.
+// Its certificate is its own; Tailscale's is what the phone sees.
+net.serve(443, `https+insecure://127.0.0.1:${TLS}`);
+net.serve(8443, `https+insecure://127.0.0.1:${TLS}`);
+const running: Running = {
+  dir: s.dir,
+  host: net.host,
+  console: names.console,
+  setupCode: s.setupCode,
+};
+writeFileSync(POINTER, JSON.stringify(running), { mode: 0o600 });
+console.log(`On the phone, with Tailscale on: ${names.console}\nSetup code: ${s.setupCode}`);
+console.log(`After the setup, write the owner's public key to ${keys}\n`);
+
+// The engine takes the owner's keys when it starts.
+let known = "[]";
+watch(s.dir, (_, file) => {
+  if (file !== "owner-keys.json" || !existsSync(keys)) return;
+  const now = readFileSync(keys, "utf8").trim() || "[]";
+  if (now === known) return;
+  try {
+    JSON.parse(now);
+  } catch {
+    return;
+  }
+  known = now;
+  s.ownerKeys = now;
+  void s.kill("engine").then(() => s.startEngine());
+  console.log("the engine starts again with the owner's keys");
+});
+
+// The phone comes in through a relay, where the hundreds of files of a page that is not built do not
+// all arrive: so it is built, again each time, and the phone is reloaded by hand.
+let building = false;
+let again = false;
+function build(): void {
+  if (building) return void (again = true);
+  building = true;
+  const started = Date.now();
+  const env = { ...process.env, VITE_PAGE_ORIGIN: names.pages };
+  execFile("bun", ["run", "build"], { cwd: join(ROOT, "apps/console"), env }, (failed, _, said) => {
+    const took = `${Date.now() - started} ms`;
+    console.log(failed ? `the console did not build:\n${said.slice(-1500)}` : `built in ${took}`);
+    building = false;
+    if (again) {
+      again = false;
+      build();
+    }
+  });
+}
+let due: ReturnType<typeof setTimeout> | undefined;
+for (const dir of ["apps/console/src", "packages", "contracts"])
+  watch(join(ROOT, dir), { recursive: true }, (_, file) => {
+    if (!file || /routeTree\.gen|node_modules|[/\\]dist[/\\]/.test(file)) return;
+    clearTimeout(due);
+    due = setTimeout(build, 300);
+  });
+
+// It is not left standing: a machine on the owner's tailnet that nobody looks at is signed out of
+// it. How long a key lasts there is the tailnet's own setting; this is how long this one is used.
+const HOURS = 3;
+async function stop(): Promise<void> {
+  try {
+    net.leave();
+  } catch (e) {
+    console.log(`not signed out of the tailnet: ${String(e)}`);
+  }
+  await s.stop();
+  process.exit();
+}
+setTimeout(() => void stop(), HOURS * 3_600_000);
+console.log(`It stops by itself in ${HOURS} hours, and signs this machine out of the tailnet.`);
+process.on("SIGINT", () => void stop());
+process.on("SIGTERM", () => void stop());

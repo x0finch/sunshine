@@ -40,16 +40,20 @@ export class SoftPasskey {
       new Uint8Array((await crypto.subtle.exportKey("spki", this.keys.publicKey)) as ArrayBuffer),
     );
   }
-  async register(challenge: string) {
+  /** Its public key as an authenticator hands it over at registration. */
+  async cose(): Promise<Bytes> {
     const raw = new Uint8Array(
       (await crypto.subtle.exportKey("raw", this.keys.publicKey)) as ArrayBuffer,
     );
-    const cose = join(
+    return join(
       u8(0xa5, 1, 2, 3, 0x26, 0x20, 1, 0x21, 0x58, 32),
       raw.slice(1, 33),
       u8(0x22, 0x58, 32),
       raw.slice(33),
     );
+  }
+  async register(challenge: string) {
+    const cose = await this.cose();
     const id = Uint8Array.from(atob(this.id.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
       c.charCodeAt(0),
     );

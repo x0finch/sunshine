@@ -5,11 +5,15 @@
   "type": "module",
   "scripts": {
     "stack": "node src/stack.ts",
+    "phone": "bun src/phone.ts",
+    "seed": "bun src/seed.ts",
     "test": "vp test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
+    "@sunshine/strategy": "workspace:*",
     "playwright": "^1.62.0"
   },
   "devDependencies": {
