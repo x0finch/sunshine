@@ -211,7 +211,8 @@ export class Person {
   }
   async approve(version: string, account?: string): Promise<void> {
     await this.go(`/versions/${version}`);
-    await this.slider(PUT_ON).waitFor();
+    // Until its keys are chosen the slide says which one is missing.
+    await this.page.getByRole("slider").waitFor();
     if (account) {
       await this.pick("交易密钥", account);
     }
