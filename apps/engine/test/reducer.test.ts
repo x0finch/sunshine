@@ -153,6 +153,15 @@ play(
   },
 );
 
+play("the pages hear of a version that only looks different at once", async (s) => {
+  // It does nothing by itself, so nothing else would say which version it is of.
+  const still = { actions: { look: { label: "看" } } };
+  await s.trading(doer(still));
+  const id = await s.put(doer({ ...still, page: "<p>新页面</p>" }));
+  await s.told("试单 已换上第 2 版的展示\n它没有重启");
+  await s.until(() => s.trader.version === id);
+});
+
 play("a version that only looks different is put on without stopping anything", async (s) => {
   await s.trading(doer());
   await s.until(() => report(s).born);

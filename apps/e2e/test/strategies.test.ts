@@ -246,6 +246,11 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
   await page.evaluate(() => history.back());
   await list.waitFor();
   await expect.poll(() => page.url()).toContain("tab=menu");
+  // The way back is there every time, not the first alone, and by its button too.
+  await sheet.getByRole("button", { name: "参数" }).click();
+  await sheet.getByRole("heading", { name: "参数" }).waitFor();
+  await sheet.getByRole("button", { name: "返回" }).click();
+  await list.waitFor();
   await page.evaluate(() => history.back());
   await sheet.waitFor({ state: "hidden" });
   expect(page.url()).toContain("/strategies/call-buyer");

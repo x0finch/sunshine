@@ -16,12 +16,13 @@ import {
   ScrollText,
   SlidersHorizontal,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useDeferredValue, useState, type ReactNode } from "react";
 import { queries } from "@/api";
 import { ago } from "@/words";
 import { isAsking, Said, useQuestion, useQuestionPage, type Ask } from "./confirm";
 import { Label, Parts, Row } from "./frame";
 import { KeyPicker, needed, useUsable } from "./keys";
+import { GrayRows } from "./opening";
 import { Moved } from "./rows";
 import { Act, Acts, Do, Sheet } from "./sheet";
 import { SettingOf, type Value } from "./value";
@@ -50,9 +51,10 @@ export function StrategyMenu(p: Given) {
   const s = data.strategy;
   const question = useQuestion();
   const asked = useQuestionPage(question);
+  // Not while the passkey is asked for. With nothing asked there is nothing to take back.
+  const free = (): boolean => question.ask === null || question.close();
   const close = () => {
-    // Not while the passkey is asked for.
-    if (question.ask === null || question.close()) to();
+    if (free()) to();
   };
   // A question chosen from the list is a page under it; one asked where it was chosen stays there.
   const under = question.ask !== null && !question.ask.asked ? asked : null;
@@ -198,6 +200,19 @@ export function StrategyMenu(p: Given) {
     versions: { children: <Versions data={data} /> },
     logs: { children: <Logs id={id} /> },
   };
+  // A page under the list first comes as gray rows under its name, so that it moves at once: what it
+  // holds takes a moment to make, and follows without holding the move up.
+  const made = useDeferredValue(page);
+  const waits = made !== page && page !== "menu";
+  const leaf = waits
+    ? {
+        children: (
+          <div className="-mx-6">
+            <GrayRows />
+          </div>
+        ),
+      }
+    : pages[page];
   if (under)
     return (
       <Sheet
@@ -214,8 +229,8 @@ export function StrategyMenu(p: Given) {
       onClose={close}
       title={NAMES[page] || manifest.name}
       page={{ name: page, depth: page === "menu" ? 0 : 1 }}
-      back={page === "menu" ? undefined : () => question.close() !== false && to("menu")}
-      {...pages[page]}
+      back={page === "menu" ? undefined : () => free() && to("menu")}
+      {...leaf}
     />
   );
 }
