@@ -19,12 +19,24 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
 const RP = "sunshine.test";
-const TLS = 9443;
+/** Where it answers on this machine, with a certificate of its own. */
+export const TLS = 9443;
 /** Where strategies' own pages run: another domain, as in earnest. */
 export const PAGES = `https://page.strategies.test:${TLS}`;
 const QUIET = { WRANGLER_SEND_METRICS: "false", CLOUDFLARE_CF_FETCH_ENABLED: "false", CI: "1" };
 export const CONSOLE = `https://console.${RP}:${TLS}`;
+/** The names it goes by: those of the drills, or those under which something else reaches it. */
+export interface Names {
+  /** The domain the passkeys belong to. */
+  rp: string;
+  console: string;
+  /** The origin of strategies' own pages, which is never the console's. */
+  pages: string;
+}
+const DRILLS: Names = { rp: RP, console: CONSOLE, pages: PAGES };
 const PORTS = { console: 9787, okx: 9790 };
+/** The Worker itself, as only this machine reaches it. */
+export const WORKER = `http://127.0.0.1:${PORTS.console}`;
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
 /** The keys the stand-in for OKX knows (apps/engine/test/okx.ts). */
 export const KEYS = {
@@ -54,10 +66,18 @@ interface Told {
 }
 
 export class Stack {
+  readonly names: Names;
+  constructor(names: Names = DRILLS) {
+    this.names = names;
+  }
   readonly dir = mkdtempSync(join(tmpdir(), "sunshine-"));
   readonly setupCode = randomBytes(32).toString("hex");
   private readonly engineToken = randomBytes(32).toString("hex");
   private readonly children = new Map<string, ChildProcess>();
+  /** How each of them was started, to start it again. */
+  private readonly again = new Map<string, () => void>();
+  /** When the console or a strategy's page was last asked for. */
+  asked = Date.now();
   private proxy: Server | undefined;
   ownerKeys = "[]";
   /** Chromium takes the certificate made here by its key, and no other. */
@@ -84,6 +104,16 @@ export class Stack {
     child.stdout.pipe(log);
     child.stderr.pipe(log);
     this.children.set(name, child);
+    this.again.set(name, () => this.run(name, command, args, cwd, env));
+  }
+  /** Starts again whatever of it has ended by itself, as it was started; says which. A drill ends
+   * parts of it on purpose and never asks for this. */
+  revive(): string[] {
+    const ended = [...this.children].filter(
+      ([, c]) => c.exitCode !== null || c.signalCode !== null,
+    );
+    for (const [name] of ended) this.again.get(name)!();
+    return ended.map(([name]) => name);
   }
   async kill(name: string, signal: NodeJS.Signals = "SIGKILL"): Promise<void> {
     const child = this.children.get(name);
@@ -99,7 +129,7 @@ export class Stack {
       execFileSync("bun", ["run", "build"], {
         cwd: join(ROOT, "apps", app),
         stdio: "pipe",
-        env: { ...process.env, VITE_PAGE_ORIGIN: PAGES },
+        env: { ...process.env, VITE_PAGE_ORIGIN: this.names.pages },
       });
   }
 
@@ -122,8 +152,8 @@ export class Stack {
       });
     }
     const vars = Object.entries({
-      RP_ID: RP,
-      ORIGIN: CONSOLE,
+      RP_ID: this.names.rp,
+      ORIGIN: this.names.console,
       SETUP_HASH: sha256(this.setupCode),
       ENGINE_HASH: sha256(this.engineToken),
       TELEGRAM_URL: OKX,
@@ -163,8 +193,8 @@ export class Stack {
       CONSOLE_URL: `http://127.0.0.1:${PORTS.console}`,
       ENGINE_TOKEN: this.engineToken,
       OWNER_KEYS: this.ownerKeys,
-      RP_ID: RP,
-      CONSOLE_ORIGIN: CONSOLE,
+      RP_ID: this.names.rp,
+      CONSOLE_ORIGIN: this.names.console,
       TRADING_ENABLED: "true",
       STAND_IN: OKX,
       ...env,
@@ -217,7 +247,8 @@ export class Stack {
     ) as Record<string, string>;
     const page = readFileSync(join(shell, "index.html"));
     this.proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
-      if (req.headers.host === new URL(PAGES).host)
+      this.asked = Date.now();
+      if (req.headers.host === new URL(this.names.pages).host)
         return void res.writeHead(200, { "content-type": "text/html", ...headers }).end(page);
       if (this.consoleDown) return void res.writeHead(503).end();
       const to = request(

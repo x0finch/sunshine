@@ -1,0 +1,17 @@
+{
+  "host": "sunshine-dev.smelt-brill.ts.net",
+  "passkey": {
+    "id": "uzgGpJyKHHZl5XgiLATlCePQIq0",
+    "publicKey": "pQECAyYgASFYIMUXwTMTh6HjxlmGw4u92d_3q4TbghFIeqvQI68PJmqeIlggCFYu-fvMKqUxNTc2Kd7cfM8shP38xCbe2Joa3vfOnBs",
+    "spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAExRfBMxOHoePGWYbDi73Z3_erhNuCEUh6q9Ajrw8map4IVi75-8wqpTE1NzYp3tx8zyyE_fzEJt7Ymhre986cGw"
+  },
+  "trade": {
+    "id": "7876d3ba-1fe3-4835-867d-b1f19ac1f08f",
+    "name": "phone",
+    "locked": {
+      "credential": "uzgGpJyKHHZl5XgiLATlCePQIq0",
+      "iv": "jYJB3RMBcs8M081F",
+      "data": "CLuyQJw9IU0XpkwDzX35bSnMVeAyHFq0qSYUtEJvoVA7Zn7f9sZ8OQ8dLDsSqgEfs-Dax-eqn45bj0b-Msxn0iYrPByjriCIRYRAgn5e3fDJF47B7A"
+    }
+  }
+}
