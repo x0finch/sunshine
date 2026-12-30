@@ -191,6 +191,8 @@ export function Thing(p: {
   more?: ReactNode;
   /** In place of `more`: what is done with it opens elsewhere, such as in a sheet. */
   onMore?: () => void;
+  /** What is said of the whole page: a line across it under the way back, before its title. */
+  above?: ReactNode;
   children: ReactNode;
 }) {
   const head = useRef<HTMLDivElement>(null);
@@ -234,6 +236,7 @@ export function Thing(p: {
           </GlassButton>
         )}
       </Top>
+      {p.above}
       <div ref={head} className="px-5">
         <p className="text-[0.8125rem] text-dim">
           <Tag of={p.of} />

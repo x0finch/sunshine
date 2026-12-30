@@ -199,18 +199,15 @@ function Newer(p: {
   return (
     <>
       {state === "putOff" && (
-        // A line across the page under the way back, as whatever else is said of the whole page.
-        <div className="pt-3">
-          <Warn
-            right={
-              <Button size="sm" onClick={go}>
-                去看
-              </Button>
-            }
-          >
-            有更新：{numbered(to)}
-          </Warn>
-        </div>
+        <Warn
+          right={
+            <Button size="sm" onClick={go}>
+              去看
+            </Button>
+          }
+        >
+          有更新：{numbered(to)}
+        </Warn>
       )}
       <GlassDialog open={state === "asking"} onOpenChange={(open) => !open && send("LATER")}>
         <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!">
@@ -308,6 +305,13 @@ function Shown({ data }: { data: VersionPage }) {
         no={called}
         title={v.note}
         back={back}
+        above={
+          <Newer
+            to={newer}
+            busy={question.ask !== null}
+            open={(id) => void go({ to: "/versions/$id", params: { id }, replace: true })}
+          />
+        }
         more={
           mine && (
             <Item
@@ -320,11 +324,6 @@ function Shown({ data }: { data: VersionPage }) {
           )
         }
       >
-        <Newer
-          to={newer}
-          busy={question.ask !== null}
-          open={(id) => void go({ to: "/versions/$id", params: { id }, replace: true })}
-        />
         <div className="px-5 pt-3.5 text-[0.9375rem] leading-6 wrap-anywhere">
           {submitted ? (
             <p>{changeOf(data)}</p>
