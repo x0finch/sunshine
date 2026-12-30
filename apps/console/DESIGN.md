@@ -30,9 +30,16 @@ column in the middle.
   lower edge, pulled down to close, and going back closes it and stays on the page. Signing, keys, versions and logs come up in it. A page that shows
   one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone. It grows and
   shrinks by itself to what it holds: nothing keeps room in it for what is still to come.
-- **Signing an order** is the library's slide to the end. It is decided at the end of the track, and the
-  passkey is asked for once the finger has left it: a browser gives none before. Apple wants no gesture to be the only way, so a tap on the thumb
-  puts a button in its place. Nothing else is slid.
+- **Signing an order, and putting a version on,** is the library's slide to the end (`SlideToSign`).
+  It is decided at the end of the track, and the passkey is asked for once the finger has left it: a
+  browser gives none before. Apple wants no gesture to be the only way, so a tap on the thumb puts a
+  button in its place. Nothing else is slid.
+- **A draft's page** is looked at as its page would stand, or as its files: two tabs, and a menu for
+  what the preview is drawn from, what the strategy has now or a state its author made up. It says
+  nothing the title says already. An agent hands in drafts (第 n 稿); the one the owner approves is
+  a version (第 n 版), and those handed in before it are forgotten. The owner approves the one he
+  looks at: a newer one never takes its place by itself. He is asked once, never while he signs, and
+  a line across the page stays under the way back, before the title (`newerDraft`). 动态 lists the drafts that wait, each with its author's line.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
   (`State`), and nothing is said at the top. Where the owner can put it right, it is a button that
@@ -45,7 +52,7 @@ column in the middle.
 - **The title of a filtered list** says the filter, and a list of all says each row's state.
 - **A thing's own page** (`Thing`): its number, its title, which moves into the top as one reads
   on, a panel of chips for its state and what it belongs to, the words, facts as name and value,
-  and 动态 for what happened to it.
+  and 动态 for what happened to it, the last first.
 - **Funds**: a chart is its own title and its own tooltip. At rest the figures over it are today's;
   pointed at, they and the title are that day's. Coins are never added up or converted: each has its
   colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines

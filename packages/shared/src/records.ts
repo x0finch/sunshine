@@ -68,7 +68,10 @@ export interface VersionRecord {
   package: string;
   /** What its manifest calls it. */
   name: string;
+  /** Which draft of its package it is: the next number each time one is handed in. */
   n: number;
+  /** Which version it is, counted among those the owner approved; null for a draft he has not. */
+  release: number | null;
   state: string;
   hash: string;
   author: string;
@@ -168,7 +171,10 @@ export type Upload =
   | {
       rev: number;
       kind: "version";
-      data: Pick<VersionRecord, "id" | "state" | "blocked" | "display" | "dropped" | "result">;
+      data: Pick<
+        VersionRecord,
+        "id" | "state" | "release" | "blocked" | "display" | "dropped" | "result"
+      >;
     }
   | { rev: number; kind: "notice"; data: Notice }
   | { rev: number; kind: "key"; data: KeyRecord }
@@ -188,7 +194,7 @@ export interface SyncAnswer {
   requests: { request: unknown; assertion: unknown; sealed: unknown }[];
   packages: (Omit<
     VersionRecord,
-    "name" | "state" | "blocked" | "display" | "dropped" | "result"
+    "name" | "state" | "release" | "blocked" | "display" | "dropped" | "result"
   > & {
     seq: number;
     files: Record<string, string>;

@@ -51,6 +51,8 @@ export interface VersionPage {
   failed: string;
   /** What the owner said when rejecting it. */
   reason: string;
+  /** The drafts of its package that wait or were rejected, itself among them; the oldest first. */
+  drafts: (VersionRecord & { type: string })[];
 }
 
 export interface People {

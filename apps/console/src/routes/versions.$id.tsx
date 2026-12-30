@@ -1,5 +1,6 @@
 import { Mark } from "@sunshine/kit/mark";
 import { label } from "@sunshine/shared/machine";
+import { numbered } from "@sunshine/shared/versions";
 import { manifestIn, PAGE, paramsOf, samplesIn, type Manifest } from "@sunshine/strategy/package";
 import { added, permissionsOf, type Permission } from "@sunshine/strategy/permissions";
 import type { StrategyRecord } from "@sunshine/shared/records";
@@ -7,14 +8,34 @@ import type { VersionPage } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Ban, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queries, useOwner } from "@/api";
+import {
+  GlassDialog,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogFooter,
+  GlassDialogTitle,
+} from "@/glass/glass-dialog";
 import { GlassTabs } from "@/glass/glass-tabs";
 import { Code } from "@/parts/code";
 import { useAsk, useQuestion } from "@/parts/confirm";
-import { Pick } from "@/parts/controls";
+import { Button, Pick } from "@/parts/controls";
 import { KeyPicker, needed, NO_KEYS, useUsable } from "@/parts/keys";
-import { ActPlace, Failed, Item, Label, Loading, SIGNABLE, Thing } from "@/parts/frame";
+import {
+  ActPlace,
+  Failed,
+  Item,
+  Label,
+  Loading,
+  SIGNABLE,
+  Step,
+  Steps,
+  Thing,
+  Warn,
+} from "@/parts/frame";
+import { useEach } from "@/machine";
+import { story } from "@/words";
 import { GrayRows } from "@/parts/opening";
 import { PageFrame, useHistory } from "@/parts/own-page";
 import { Why } from "@/parts/sheet";
@@ -36,7 +57,7 @@ function Version() {
   const v = [...(waiting ?? []), ...(reviewed ?? [])].find((v) => v.id === id);
   if (!v) return <Loading title="版本" back="/orders" />;
   return (
-    <Thing of="code" no={`${v.name} 第 ${v.n} 版`} title={v.note} back="/orders">
+    <Thing of="code" no={`${v.name} ${numbered(v)}`} title={v.note} back="/orders">
       <GrayRows />
     </Thing>
   );
@@ -153,6 +174,71 @@ function Look(p: {
   );
 }
 
+/** What is done about a draft handed in after the one looked at (`newerDraft`). The owner approves
+ * the one he looks at, so nothing changes under him: he is asked once, and a button stays. */
+function Newer(p: {
+  to: VersionPage["version"] | undefined;
+  busy: boolean;
+  open: (id: string) => void;
+}) {
+  const { state, send } = useEach("newerDraft");
+  const asked = useRef<HTMLSpanElement>(null);
+  const id = p.to?.id;
+  // It is there from when the page opens, so that it knows what was there then.
+  const [first] = useState(id);
+  // One that was there when the page opened is no news; while something is signed, nobody is asked.
+  useEffect(() => {
+    if (id === undefined) return;
+    if (id === first) send("FOUND");
+    else if (!p.busy) send("ARRIVED");
+  }, [id, first, p.busy, send]);
+  if (!p.to) return null;
+  const { to } = p;
+  const go = () => {
+    if (send("GO")) p.open(to.id);
+  };
+  return (
+    <>
+      {state === "putOff" && (
+        <Warn
+          right={
+            <Button size="sm" onClick={go}>
+              去看
+            </Button>
+          }
+        >
+          有更新：{numbered(to)}
+        </Warn>
+      )}
+      <GlassDialog open={state === "asking"} onOpenChange={(open) => !open && send("LATER")}>
+        {/* It comes by itself, under no finger, and whatever glass takes the focus then is ringed: a
+            button would look chosen, the pane framed. The question takes it, which is plain words. */}
+        <GlassDialogContent
+          className="w-[min(20rem,calc(100%-2rem))]!"
+          initialFocus={() => asked.current}
+        >
+          <GlassDialogTitle>
+            <span ref={asked} tabIndex={-1} className="outline-none">
+              有新的一稿，要刷新吗？
+            </span>
+          </GlassDialogTitle>
+          <GlassDialogDescription>
+            {to.author} 提交了{numbered(to)}：{to.note}
+          </GlassDialogDescription>
+          <GlassDialogFooter>
+            <Button variant="secondary" size="lg" className="flex-1" onClick={() => send("LATER")}>
+              不刷新
+            </Button>
+            <Button size="lg" className="flex-1" onClick={go}>
+              刷新
+            </Button>
+          </GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
+    </>
+  );
+}
+
 function Shown({ data }: { data: VersionPage }) {
   const board = useQuery(queries.board).data;
   const owner = useOwner();
@@ -179,6 +265,7 @@ function Shown({ data }: { data: VersionPage }) {
   const kept = needed(manifest, useUsable(had, owner));
   const picks = chosen !== null || kept.missing !== "";
   const name = manifest.name;
+  const called = `${name} ${numbered(v)}`;
   const submitted = v.state === "submitted";
   const mine = owner && (submitted || v.state === "retired");
   // Another version of its code takes back what it asked for and nobody signed yet.
@@ -189,13 +276,13 @@ function Shown({ data }: { data: VersionPage }) {
 
   const change = async (kind: "approve" | "rollBack") => {
     const said = {
-      title: `${kind === "approve" ? "批准" : "回退到"} ${name} v${v.n}`,
+      title: `${kind === "approve" ? "批准" : "回退到"} ${called}`,
       button: "",
       wish:
         kind === "approve"
           ? ({ kind, target: v.id, hash: v.hash, keys } as const)
           : ({ kind, target: v.id, hash: v.hash } as const),
-      done: `${name} v${v.n} 已生效`,
+      done: `${called} 已生效`,
       // What runs now is where to look next: the page gives way while the message still stands.
       then: () => void go({ to: "/strategies/$id", params: { id: v.package } }),
     };
@@ -204,8 +291,8 @@ function Shown({ data }: { data: VersionPage }) {
     if (!done) throw new Error("not put on");
   };
   const drop = (kind: "rejectVersion" | "ban") => {
-    const title = `${kind === "ban" ? "禁用" : "拒绝"} ${name} v${v.n}？`;
-    const done = `${name} v${v.n} ${kind === "ban" ? "已禁用" : "已拒绝"}`;
+    const title = `${kind === "ban" ? "禁用" : "拒绝"} ${called}？`;
+    const done = `${called} ${kind === "ban" ? "已禁用" : "已拒绝"}`;
     if (kind === "ban")
       return ask({ title, button: "禁用", danger: true, wish: { kind, target: v.id }, done });
     ask({
@@ -217,15 +304,40 @@ function Shown({ data }: { data: VersionPage }) {
       },
     });
   };
+  // What happened, the last first: the drafts that wait, each with its author's line, and what
+  // became of this one.
+  const handedIn = (v.release === null ? data.drafts : [v]).map((d) => ({
+    key: d.id,
+    at: d.createdAt,
+    step: {
+      ...{ who: d.author, did: "提交了", note: d.note },
+      what: d.state === "rejected" ? `${numbered(d)}，已拒绝` : numbered(d),
+      to: d.id === v.id ? undefined : `/versions/${encodeURIComponent(d.id)}`,
+    },
+  }));
+  const became = data.steps.map((t) => {
+    const [who, what] = story(t, owner);
+    return { key: `step ${t.seq}`, at: t.at, step: { who, what: `${what}${numbered(v)}` } };
+  });
+  const happened = [...handedIn, ...became].sort((a, b) => b.at.localeCompare(a.at));
+  // The last of those handed in after it that still wait.
+  const newer = data.drafts.findLast((d) => d.n > v.n && d.state === "submitted");
   const back = strategy && !submitted ? `/strategies/${strategy.id}` : "/orders";
   const stands = v.blocked || (picks ? missing : "");
   return (
     <>
       <Thing
         of="code"
-        no={`${name} 第 ${v.n} 版`}
+        no={called}
         title={v.note}
         back={back}
+        above={
+          <Newer
+            to={newer}
+            busy={question.ask !== null}
+            open={(id) => void go({ to: "/versions/$id", params: { id }, replace: true })}
+          />
+        }
         more={
           mine && (
             <Item
@@ -233,7 +345,7 @@ function Shown({ data }: { data: VersionPage }) {
               danger
               onSelect={() => drop(submitted ? "rejectVersion" : "ban")}
             >
-              {submitted ? "拒绝这个版本" : "禁用这个版本"}
+              {submitted ? "拒绝这一稿" : "禁用这个版本"}
             </Item>
           )
         }
@@ -268,6 +380,11 @@ function Shown({ data }: { data: VersionPage }) {
         <Look data={data} manifest={manifest} strategy={strategy}>
           <div className="mx-3 pt-1">{pages && <Code files={files} before={before} />}</div>
         </Look>
+        <Steps>
+          {happened.map((h) => (
+            <Step key={h.key} {...h.step} at={h.at} />
+          ))}
+        </Steps>
       </Thing>
       {mine && (
         <ActPlace>
@@ -287,7 +404,7 @@ function Shown({ data }: { data: VersionPage }) {
                 disabled={!!stands}
                 sign={() => change(submitted ? "approve" : "rollBack")}
               >
-                {stands || (submitted ? "滑动批准" : `滑动回退到第 ${v.n} 版`)}
+                {stands || (submitted ? "滑动批准" : `滑动回退到${numbered(v)}`)}
               </SlideToSign>
             </div>
           </div>

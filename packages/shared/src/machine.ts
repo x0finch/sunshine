@@ -8,6 +8,7 @@ import exchangeKey from "../../../contracts/machines/exchangeKey.json" with { ty
 import faultNotice from "../../../contracts/machines/faultNotice.json" with { type: "json" };
 import keySheet from "../../../contracts/machines/keySheet.json" with { type: "json" };
 import keyUse from "../../../contracts/machines/keyUse.json" with { type: "json" };
+import newerDraft from "../../../contracts/machines/newerDraft.json" with { type: "json" };
 import newVersion from "../../../contracts/machines/newVersion.json" with { type: "json" };
 import notice from "../../../contracts/machines/notice.json" with { type: "json" };
 import opensSwitch from "../../../contracts/machines/opensSwitch.json" with { type: "json" };
@@ -48,6 +49,7 @@ export const MACHINES = {
   faultNotice,
   keySheet,
   keyUse,
+  newerDraft,
   newVersion,
   notice,
   opensSwitch,
@@ -81,6 +83,7 @@ export type MachineName =
   | "faultNotice"
   | "keySheet"
   | "keyUse"
+  | "newerDraft"
   | "newVersion"
   | "notice"
   | "opensSwitch"
