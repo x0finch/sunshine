@@ -16,6 +16,7 @@ import { keyBinding, needsPasskey, type OwnerRequest } from "@sunshine/shared/re
 import { seal } from "@sunshine/shared/seal";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import { keptFor } from "./kept.ts";
 import { example } from "./people.ts";
 import { KEYS, WORKER } from "./stack.ts";
 import { POINTER, type Running } from "./tailnet.ts";
@@ -71,9 +72,13 @@ interface Done {
   secret?: string;
 }
 /** Asks as the owner, and waits for what the engine made of it. */
-async function ask(request: OwnerRequest, sealed: unknown = null): Promise<Done> {
+async function ask(
+  request: OwnerRequest,
+  sealed: unknown = null,
+  locked: unknown = null,
+): Promise<Done> {
   const assertion = needsPasskey(request.kind) ? await soft.sign(request) : null;
-  const body = post({ request, assertion, sealed, locked: null });
+  const body = post({ request, assertion, sealed, locked });
   // The engine that just started again with this passkey may not be there yet.
   let done: Done = { state: "waiting", answer: "" };
   for (let tries = 0; tries < 20; tries++) {
@@ -99,27 +104,45 @@ interface Library {
   keys: { id: string; secret: string; state: string; name: string }[];
 }
 const library = async (): Promise<Library> => get<Library>("/api/keys");
-const reading = async () => (await library()).keys.find((k) => k.secret === "read");
+const keyOf = async (secret: string) => (await library()).keys.find((k) => k.secret === secret);
+const reading = () => keyOf("read");
+const okx = signerOf("okx")!;
+/** A key of the stand-in's as it is typed, by the names its fields have. */
+const typedAs = (role: keyof typeof KEYS, secret: string) => {
+  const typed: Record<string, string> = KEYS[role];
+  const { fields } = okx.secrets[secret]!;
+  return Object.fromEntries(fields.map((f) => [f.name, typed[f.label]!]));
+};
+type AddKey = Extract<OwnerRequest, { kind: "addKey" }>;
+const adding = (id: string, name: string, secret: string): AddKey => {
+  const more = { name, capability: "okx", secret, signedAt: new Date().toISOString() };
+  return made("addKey", id, more) as AddKey;
+};
 let sealKey = "";
 for (let i = 0; i < 60 && !sealKey; i++) {
   sealKey = (await library()).sealKey;
   if (!sealKey) await wait(500);
 }
 if (!(await reading())) {
-  const typed: Record<string, string> = KEYS.只读;
-  const { fields } = signerOf("okx")!.secrets.read!;
-  const key = Object.fromEntries(fields.map((f) => [f.name, typed[f.label]!]));
-  const signedAt = new Date().toISOString();
-  const more = { name: "日常查询", capability: "okx", secret: "read", signedAt };
-  const request = made("addKey", crypto.randomUUID(), more) as Extract<
-    OwnerRequest,
-    { kind: "addKey" }
-  >;
-  await ask(request, await seal(sealKey, key, await keyBinding(request)));
+  const request = adding(crypto.randomUUID(), "日常查询", "read");
+  await ask(request, await seal(sealKey, typedAs("只读", "read"), await keyBinding(request)));
   for (let i = 0; i < 60 && (await reading())?.state !== "usable"; i++) await wait(500);
 }
 const read = (await reading())!;
 console.log(`keys: ${read.name} ${read.state}`);
+
+// The trade key the phone locked before: the engine is told of it as the phone tells it, with one
+// question to the exchange signed, and the phone finds what it locked under the same id. Only that
+// passkey opens it; here the key is the stand-in's, which is spelled out for everyone.
+const kept = keptFor(at.host);
+if (kept?.trade && !(await keyOf("trade"))) {
+  const request = adding(kept.trade.id, kept.trade.name, "trade");
+  const key = typedAs("交易", "trade");
+  const told = await okx.signQuery(okx.buildKeyInfoQuery(), key as never, request.signedAt);
+  await ask(request, await seal(sealKey, told, await keyBinding(request)), kept.trade.locked);
+  for (let i = 0; i < 60 && (await keyOf("trade"))?.state !== "usable"; i++) await wait(500);
+}
+const trade = await keyOf("trade");
 
 // The agent, and what it hands in: the examples the engine's own tests run.
 const agent = await ask(made("addAgent", `claude-${soft.id.slice(0, 4)}`));
@@ -155,13 +178,15 @@ for (const [name, note] of Object.entries(NOTES)) {
   const { version, state } = JSON.parse(said) as { version: string; state: string };
   if (state !== "submitted") continue;
   const needs = keysOf(manifestIn(JSON.parse(files["manifest.json"]!)));
-  if (needs.some((secret) => secret !== "read")) {
+  // A trade key is locked by the phone alone: without one that was kept, these wait for the owner.
+  if (needs.includes("trade") && trade?.state !== "usable") {
     console.log(`${version} waits for the owner: it needs a key only the phone can lock`);
     continue;
   }
   const page = await get<{ version: { hash: string } }>(
     `/api/versions/${encodeURIComponent(version)}`,
   );
-  const keys = Object.fromEntries(needs.map((secret) => [secret, read.id]));
+  const has: Record<string, string | undefined> = { read: read.id, trade: trade?.id };
+  const keys = Object.fromEntries(needs.map((secret) => [secret, has[secret]!]));
   await ask(made("approve", version, { hash: page.version.hash, keys }));
 }

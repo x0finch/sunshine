@@ -11,6 +11,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keptFor } from "./kept.ts";
 import { Stack, TLS } from "./stack.ts";
 import { POINTER, tailnet, type Running } from "./tailnet.ts";
 
@@ -21,9 +22,21 @@ const net = await tailnet("sunshine-dev", (link) =>
 const names = { rp: net.host, console: `https://${net.host}`, pages: `https://${net.host}:8443` };
 const s = new Stack(names);
 s.build();
-await s.start();
+// With what was kept of an earlier one the owner is known from the start: he signs in with the
+// passkey his phone has, and sets nothing up.
+const kept = keptFor(net.host);
+const { id, publicKey, spki } = kept?.passkey ?? { id: "", publicKey: "", spki: "" };
+const at = new Date().toISOString();
+const known0 = kept ? JSON.stringify([{ credentialId: id, spki }]) : "[]";
+await s.start(
+  kept
+    ? `INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', '${at}');
+       INSERT INTO passkeys VALUES ('${id}', 'owner', '${publicKey}', '${spki}', '${at}');`
+    : undefined,
+);
 const keys = join(s.dir, "owner-keys.json");
-writeFileSync(keys, "[]");
+writeFileSync(keys, known0);
+s.ownerKeys = known0;
 s.startEngine();
 // One door for both: the stack tells the console from the strategies' pages by the name asked for.
 // Its certificate is its own; Tailscale's is what the phone sees.
@@ -36,11 +49,25 @@ const running: Running = {
   setupCode: s.setupCode,
 };
 writeFileSync(POINTER, JSON.stringify(running), { mode: 0o600 });
-console.log(`On the phone, with Tailscale on: ${names.console}\nSetup code: ${s.setupCode}`);
-console.log(`After the setup, write the owner's public key to ${keys}\n`);
+console.log(`On the phone, with Tailscale on: ${names.console}`);
+if (kept) {
+  // Filled as well, so that there is something to look at when he opens it.
+  const filled = execFile(
+    "bun",
+    ["src/seed.ts"],
+    { cwd: join(ROOT, "apps/e2e") },
+    (failed, said, wrong) =>
+      console.log(failed ? `not filled:\n${wrong.slice(-1500)}` : `filled:\n${said}`),
+  );
+  filled.unref();
+  console.log("The owner is known: he signs in with the passkey his phone has.\n");
+} else {
+  console.log(`Setup code: ${s.setupCode}`);
+  console.log(`After the setup, write the owner's public key to ${keys}\n`);
+}
 
 // The engine takes the owner's keys when it starts.
-let known = "[]";
+let known = known0;
 watch(s.dir, (_, file) => {
   if (file !== "owner-keys.json" || !existsSync(keys)) return;
   const now = readFileSync(keys, "utf8").trim() || "[]";

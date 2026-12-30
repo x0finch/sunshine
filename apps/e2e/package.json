@@ -7,6 +7,7 @@
     "stack": "node src/stack.ts",
     "phone": "bun src/phone.ts",
     "seed": "bun src/seed.ts",
+    "keep": "bun src/keep.ts",
     "test": "vp test",
     "typecheck": "tsc --noEmit"
   },

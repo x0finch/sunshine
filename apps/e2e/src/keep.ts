@@ -1,0 +1,45 @@
+// Keeps what the owner set up on the stack that runs for his phone, so that the next one starts with
+// it: `bun run --filter @sunshine/e2e keep`, once he has set it up there and added a trade key. Commit
+// what it writes.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { KEPT, type Kept } from "./kept.ts";
+import { POINTER, type Running } from "./tailnet.ts";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
+const at = JSON.parse(readFileSync(POINTER, "utf8")) as Running;
+function d1(sql: string): Record<string, string>[] {
+  const wrangler = join(ROOT, "apps/api/node_modules/.bin/wrangler");
+  const kept = ["--local", "--persist-to", join(at.dir, "d1"), "--json", "--command", sql];
+  const out = execFileSync(wrangler, ["d1", "execute", "sunshine", ...kept], {
+    cwd: join(ROOT, "apps/api"),
+    encoding: "utf8",
+    env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
+  });
+  return (JSON.parse(out) as { results: Record<string, string>[] }[])[0]!.results;
+}
+
+// The first passkey is the one the phone made at the setup; any after it is the seed's.
+const [passkey] = d1("SELECT id, publicKey, spki FROM passkeys ORDER BY createdAt LIMIT 1");
+if (!passkey) throw new Error("nobody has set it up yet");
+const [locked] = d1(
+  `SELECT l.id, l.credential, l.iv, l.data, r.data ->> '$.name' name FROM locked_keys l
+     JOIN records r ON r.kind = 'key' AND r.id = l.id WHERE l.credential = '${passkey.id}' LIMIT 1`,
+);
+const kept: Kept = {
+  host: at.host,
+  passkey: { id: passkey.id!, publicKey: passkey.publicKey!, spki: passkey.spki! },
+  trade: locked
+    ? {
+        id: locked.id!,
+        name: locked.name!,
+        locked: { credential: locked.credential!, iv: locked.iv!, data: locked.data! },
+      }
+    : null,
+};
+writeFileSync(KEPT, `${JSON.stringify(kept, null, 2)}\n`);
+console.log(
+  `kept for ${kept.host}: the passkey${kept.trade ? " and the trade key" : ""}, in ${KEPT}`,
+);
