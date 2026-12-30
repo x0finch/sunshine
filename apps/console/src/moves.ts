@@ -1,11 +1,11 @@
-// Going from page to page: `page_move` says how it is drawn, the browser's history where one was.
+// Going from page to page: `pageMove` says how it is drawn, the browser's history where one was.
 import type { AnyRouter, ParsedLocation, RouterHistory } from "@tanstack/react-router";
 import { Running } from "./machine";
 import { isPlace, type Place } from "./places";
 
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-export const moves = new Running("page_move", {
-  scroll_to_top: () => scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" }),
+export const moves = new Running("pageMove", {
+  scrollToTop: () => scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" }),
 });
 
 /** The pages behind this one, by their place in the browser's history. */
@@ -26,14 +26,20 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
   const history: RouterHistory = router.history;
   let here = history.location;
   // A swipe from the edge of the screen: the phone has slid the page away itself.
-  let browser_drew_it = false;
+  let browserDrewIt = false;
   addEventListener(
     "popstate",
     (e: PopStateEvent & { hasUAVisualTransition?: boolean }) =>
-      (browser_drew_it = e.hasUAVisualTransition === true),
+      (browserDrewIt = e.hasUAVisualTransition === true),
     // Before the router, which hears of it too.
     { capture: true },
   );
+  // A page that gives way before it has come in is no fault: the browser drops the move that was
+  // under way and says so by turning its promise down, which nobody waits for.
+  addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => {
+    const { name, message } = Object(e.reason) as { name?: string; message?: string };
+    if (name === "AbortError" && message?.includes("Transition was skipped")) e.preventDefault();
+  });
   const keep = () => {
     trail.set(indexOf(here), here.pathname);
     if (isPlace(here.pathname)) left.set(here.pathname, here.href);
@@ -43,8 +49,8 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
     const [from, to] = [here.pathname, location.pathname];
     here = location;
     keep();
-    const guards = { browser_drew_it };
-    browser_drew_it = false;
+    const guards = { browserDrewIt };
+    browserDrewIt = false;
     if (from === to) return;
     const opened = action.type === "PUSH" || action.type === "FORWARD";
     const wentBack = !opened && !(action.type === "GO" && action.index > 0);

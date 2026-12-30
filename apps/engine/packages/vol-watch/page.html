@@ -1,0 +1,100 @@
+<h2>BTC 平值波动率</h2>
+<p><strong id="iv">—</strong></p>
+<div id="line" style="height: 14rem" hidden></div>
+
+<h2>行情</h2>
+<dl>
+  <div>
+    <dt>BTC 价格</dt>
+    <dd id="spot">—</dd>
+  </div>
+  <div>
+    <dt>取自到期日</dt>
+    <dd id="month">—</dd>
+  </div>
+</dl>
+
+<h2>隐含波动率（%），按到期日和行权价</h2>
+<table id="surface"></table>
+
+<style>
+  #surface td {
+    text-align: center;
+    background: color-mix(in srgb, var(--info) calc(var(--share) * 60%), var(--card));
+  }
+</style>
+
+<script>
+  const at = (id) => document.getElementById(id);
+  const make = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  const colour = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const chart = echarts.init(at("line"));
+  addEventListener("resize", () => chart.resize());
+
+  async function drawLine(limit) {
+    const points = await sunshine.history("iv", 30);
+    // One figure is no line yet.
+    at("line").hidden = points.length < 2;
+    if (points.length < 2) return;
+    chart.resize();
+    chart.setOption({
+      grid: { left: 4, right: 4, top: 12, bottom: 4, containLabel: true },
+      tooltip: { trigger: "axis", renderMode: "richText" },
+      xAxis: { type: "time", axisLabel: { color: colour("--dim"), hideOverlap: true } },
+      yAxis: {
+        scale: true,
+        axisLabel: { color: colour("--dim"), formatter: "{value}%" },
+        splitLine: { lineStyle: { color: colour("--border") } },
+      },
+      series: [
+        {
+          type: "line",
+          name: "平值波动率",
+          showSymbol: false,
+          data: points.map((p) => [p.at, p.value]),
+          lineStyle: { color: colour("--info") },
+          itemStyle: { color: colour("--info") },
+          markLine: {
+            symbol: "none",
+            silent: true,
+            label: {
+              formatter: "超过就提醒",
+              position: "insideEndTop",
+              color: colour("--warning"),
+            },
+            lineStyle: { color: colour("--warning") },
+            data: [{ yAxis: limit }],
+          },
+        },
+      ],
+    });
+  }
+
+  function drawSurface({ strikes, rows }) {
+    const all = rows.flatMap((r) => r.vols).filter((v) => v !== null);
+    const [low, high] = [Math.min(...all), Math.max(...all)];
+    const head = document.createElement("tr");
+    head.append(make("th", ""), ...strikes.map((s) => make("th", `${Math.floor(s / 1000)}k`)));
+    const body = rows.map((r) => {
+      const row = document.createElement("tr");
+      const cells = r.vols.map((v) => {
+        const cell = make("td", v ?? "");
+        cell.style.setProperty("--share", v === null ? 0 : (v - low) / (high - low || 1));
+        return cell;
+      });
+      row.append(make("th", r.expiry), ...cells);
+      return row;
+    });
+    at("surface").replaceChildren(head, ...body);
+  }
+
+  // It comes again whenever the state or the look changes.
+  sunshine.onState((state) => {
+    if (state.iv === null) return;
+    at("iv").textContent = `${state.iv}%`;
+    at("spot").textContent = `$${Math.round(state.spot).toLocaleString("en-US")}`;
+    at("month").textContent = state.month;
+    drawSurface(state);
+    drawLine(state.alertIv);
+  });
+</script>

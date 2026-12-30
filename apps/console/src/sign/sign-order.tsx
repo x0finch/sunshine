@@ -4,39 +4,37 @@ import {
   GlassAccordionItem,
   GlassAccordionTrigger,
 } from "@/glass/glass-accordion";
-import { hashOf, hex } from "@sunshine/shared/bytes";
-import { headOf, isVenue, priceOf, summaryOf, venueName, VENUES } from "@sunshine/venues/request";
-import { initial, label, step } from "@sunshine/shared/machine";
+import { exchangeName, headOf, priceOf, signerOf, summaryOf } from "@sunshine/capabilities/sign";
+import { label } from "@sunshine/shared/machine";
+import { useEach } from "@/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
-import {
-  challengeText,
-  REQUEST_SECONDS,
-  type Envelope,
-  type Locked,
-  type OwnerRequest,
-} from "@sunshine/shared/requests";
+import { type Envelope, type Locked } from "@sunshine/shared/requests";
 import type { OrderPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
 import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
-import { seal } from "@sunshine/shared/seal";
-import { open as unlock, touch, whyUnsigned, wipe } from "./vault";
+import { alone } from "@sunshine/signing/alone";
+import { signOrder } from "@sunshine/signing/envelopes";
+import { whyUnsigned } from "./why";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
 
 /** The slide is at its end before the finger has left it, and a browser asks for a passkey only once
  * it has: https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event */
 const lifted = () =>
-  new Promise<void>((done) => {
+  new Promise<number>((done) => {
     const go = new AbortController();
-    const end = () => (go.abort(), done());
+    const end = (e: Event) => (go.abort(), done((e as PointerEvent).clientX));
     for (const e of ["pointerup", "pointercancel"])
       addEventListener(e, end, { capture: true, signal: go.signal });
   });
+/** How much of the way the finger must have gone when it leaves. The slide itself takes less for
+ * enough, and a flick from half the way: what signs a trade takes the whole way and nothing else. */
+const WHOLE = 0.98;
 
 /** How long it says that the order was handed over, before it closes. */
 const SAID = 1000;
@@ -63,15 +61,19 @@ function whyNot(p: OrderPage, submitting: boolean): string {
   return "";
 }
 
+/** The states in which the order is shown and waits for the owner. */
+const SHOWN = ["ready", "held"];
+
 /** Seconds a signature on it lasts: that much time it must have left. */
-const secondsOf = (venue: string): number => (isVenue(venue) ? VENUES[venue].signatureSeconds : 0);
+const secondsOf = (capability: string): number => signerOf(capability)?.signatureSeconds ?? 0;
 
 /** Signs one order. What it says is read here, out of the very request that is signed. The trade
  * key is opened here, for as long as the signing takes. */
 export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) {
   const me = useMe();
   const client = useQueryClient();
-  const [state, setState] = useState(() => initial("signing_page"));
+  const { state, send: move, now } = useEach("signingPage");
+  useLayoutEffect(alone, []);
   const [page, setPage] = useState<{ order: OrderRecord; engine: string } | null>(null);
   const [key, setKey] = useState<Locked | null>(null);
   const [why, setWhy] = useState("");
@@ -87,17 +89,8 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   /** A button instead of the slide, for who tapped it. */
   const [tapped, setTapped] = useState(false);
   /** The finger on the slide, where it came down, and when it leaves. */
-  const pressed = useRef<{ x: number; until: Promise<void> } | null>(null);
-  const now = useRef(state);
+  const pressed = useRef<{ x: number; way: number; until: Promise<number> } | null>(null);
   const [, tick] = useState(0);
-
-  const move = useCallback((event: string) => {
-    const next = step("signing_page", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -105,34 +98,38 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       setAhead(off);
       const r = await readOrder(id);
       const { order } = r;
-      setBlocked(whyNot(r, now.current === "submitting"));
-      if (now.current === "submitting") return;
+      const held = whyNot(r, now() === "submitting");
+      setBlocked(held);
+      if (now() === "submitting") return;
       // The order being read stays as it is: only whether it can still be signed is news.
       setPage((p) => ({
-        order: now.current === "ready" && p ? p.order : order,
-        engine: r.seal_key,
+        order: SHOWN.includes(now()) && p ? p.order : order,
+        engine: r.sealKey,
       }));
       const open = ["waiting", "resign"].includes(order.state);
       if (open) setKey(await lockedKey(order.shown.key));
       const time =
-        Date.parse(order.shown.expires_at) - Date.now() - off > secondsOf(order.shown.venue) * 1000;
+        Date.parse(order.shown.expiresAt) - Date.now() - off >
+        secondsOf(order.shown.capability) * 1000;
       if (open && time) move("SIGNABLE");
       // One handed over meanwhile is no news to who signed it.
       else if (move("NOT_SIGNABLE"))
         setWhy(open ? TOO_LATE : `这张单${label("order", order.state)}，不能再签名`);
+      move(held ? "HELD" : "FREED");
     } catch (e) {
       setBlocked(e instanceof ApiError ? e.message : "读不出来，正在重试");
       move("LOAD_FAILED");
+      move("HELD");
     }
-  }, [id, move]);
+  }, [id, move, now]);
   useEffect(() => {
     // It sets state only once the server has answered.
     // oxlint-disable-next-line react/set-state-in-effect
     void load();
-    const reads = ["loading", "ready", "submitting"];
-    const t = setInterval(() => reads.includes(now.current) && void load(), 3000);
+    const reads = ["loading", ...SHOWN, "submitting"];
+    const t = setInterval(() => reads.includes(now()) && void load(), 3000);
     return () => clearInterval(t);
-  }, [load]);
+  }, [load, now]);
   const o = page?.order;
   const close = useRef(onClose);
   useEffect(() => {
@@ -147,7 +144,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
     const t = setInterval(() => {
       tick((n) => n + 1);
       const s = o?.shown;
-      if (s && Date.parse(s.expires_at) - Date.now() - ahead <= secondsOf(s.venue) * 1000)
+      if (s && Date.parse(s.expiresAt) - Date.now() - ahead <= secondsOf(s.capability) * 1000)
         if (move("NOT_SIGNABLE")) setWhy(TOO_LATE);
     }, 1000);
     return () => clearInterval(t);
@@ -157,37 +154,20 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const sign = async () => {
     if (!page || !key || !me) return;
     const { shown } = page.order;
-    if (!isVenue(shown.venue) || summary === null || !move("CONFIRM")) return;
+    const exchange = signerOf(shown.capability);
+    if (exchange === null || summary === null || !move("CONFIRM")) return;
     setWhy("");
-    const venue = VENUES[shown.venue];
-    const content = await hashOf(shown);
-    // The venue's 30 seconds start here; the engine's clock and this one were just compared.
-    const at = new Date(Date.now() + ahead);
-    const request: OwnerRequest = {
-      id: crypto.randomUUID(),
-      kind: "sign_order",
-      target: id,
-      hash: hex(content),
-      signed_at: at.toISOString(),
-      expires_at: new Date(at.getTime() + REQUEST_SECONDS * 1000).toISOString(),
-    };
     let envelope: Envelope;
     try {
-      const { assertion, secret } = await touch(
-        await challengeText(request),
-        me.rp_id,
-        key.credential,
-      );
-      const signed = await unlock(shown.key, key, secret)
-        .then((opened) => venue.signOrder(shown.request, opened, request.signed_at))
-        .finally(() => wipe(secret));
-      const sealed = await seal(page.engine, signed, content);
-      envelope = { request, assertion, sealed, locked: null };
+      const on = { rpId: me.rpId, engine: page.engine, ahead };
+      envelope = await signOrder(id, shown, key, on);
     } catch (e) {
       const again = tapped ? "可以再试一次" : "可以再滑一次";
       const [title, description] = whyUnsigned(e, "订单没有发送", again);
       toast.error(title, { description });
       move("SIGN_FAILED");
+      // Whether something stands in its way by now is read again.
+      await load();
       return;
     }
     move("SIGNED");
@@ -212,7 +192,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   const body =
     o && summary ? Object.entries(JSON.parse(o.shown.request.body) as Record<string, unknown>) : [];
   const unread = o !== undefined && summary === null;
-  const may = state === "ready" && blocked === "" && !unread;
+  const may = state === "ready" && !unread;
   const doing = {
     signing: "等你验证",
     submitting: "引擎正在核对",
@@ -230,7 +210,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
         <span className="min-w-11 text-right text-[0.8125rem] text-muted-foreground tabular-nums">
           {o &&
             state !== "closed" &&
-            left(new Date(Date.parse(o.shown.expires_at) - ahead).toISOString())}
+            left(new Date(Date.parse(o.shown.expiresAt) - ahead).toISOString())}
         </span>
       }
       foot={
@@ -254,7 +234,10 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               // Slid over, it is never the start of pulling down the sheet.
               data-base-ui-swipe-ignore=""
               onPointerDownCapture={(e) => {
-                pressed.current = { x: e.clientX, until: lifted() };
+                const thumb = e.currentTarget.querySelector("[data-glass-slide=thumb]");
+                const track = thumb?.parentElement;
+                const way = thumb && track ? track.clientWidth - thumb.clientWidth : 0;
+                pressed.current = { x: e.clientX, way, until: lifted() };
               }}
               onClick={(e) => {
                 const moved = Math.abs(e.clientX - (pressed.current?.x ?? -99));
@@ -270,10 +253,16 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
                 fillClassName="bg-primary text-primary-foreground"
                 className="w-full"
                 onConfirm={async () => {
-                  await pressed.current?.until;
+                  const finger = pressed.current;
+                  pressed.current = null;
+                  // Without a finger it was the keyboard, which has no way to go.
+                  if (finger) {
+                    const leftAt = await finger.until;
+                    if (leftAt - finger.x < finger.way * WHOLE) throw new Error("stopped short");
+                  }
                   await sign();
                   // The thumb goes back, to be slid again.
-                  if (now.current !== "done") throw new Error("not handed over");
+                  if (now() !== "done") throw new Error("not handed over");
                 }}
               >
                 {state === "loading" ? "正在读取" : "滑动签名并发送"}
@@ -311,8 +300,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
               </>
             )}
             <Line name="账户">
-              {venueName(o.shown.venue)}，{o.shown.account}
-              {o.shown.demo && <span className="text-warning">，模拟盘</span>}
+              {exchangeName(o.shown.capability)}，{o.shown.account}
             </Line>
           </dl>
           <Head>{ESTIMATED}</Head>

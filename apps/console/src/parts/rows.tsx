@@ -1,6 +1,6 @@
 import { cn } from "@sunshine/kit/utils";
 import { amount, decimalsOf } from "@sunshine/shared/funds";
-import { titleOfOrder } from "@sunshine/venues/request";
+import { titleOfOrder } from "@sunshine/capabilities/sign";
 import { label } from "@sunshine/shared/machine";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
@@ -27,7 +27,7 @@ export function OrderRow(p: { order: OrderRecord; name?: string; signed: boolean
           <span>{p.signed ? "已签名" : label("order", o.state)}</span>
         </Parts>
       }
-      end={open ? <Tick f={() => left(o.shown.expires_at)} /> : ago(o.created_at)}
+      end={open ? <Tick f={() => left(o.shown.expiresAt)} /> : ago(o.createdAt)}
     />
   );
 }
@@ -56,9 +56,9 @@ export const VersionRow = ({ v }: { v: Board["versions"][number] }) => (
       <Parts>
         <span>v{v.n}</span>
         <Long>{v.name}</Long>
-        <span>{label("package_version", v.state)}</span>
+        <span>{label("packageVersion", v.state)}</span>
       </Parts>
     }
-    end={ago(v.created_at)}
+    end={ago(v.createdAt)}
   />
 );

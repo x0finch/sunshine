@@ -2,7 +2,7 @@ import { Input } from "@/parts/controls";
 import { GlassButton } from "@/glass/glass-button";
 import { label } from "@sunshine/shared/machine";
 import type { KeyRecord } from "@sunshine/shared/records";
-import { venueName } from "@sunshine/venues/request";
+import { exchangeName, secretWord } from "@sunshine/capabilities/sign";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { Eye, FingerprintPattern, Pencil, Plus, Trash2 } from "lucide-react";
@@ -29,11 +29,11 @@ import {
   Row,
   Sub,
 } from "@/parts/frame";
-import { ROLE, USE_OF, type Role } from "@/words";
+import { useOf } from "@/words";
 
 export const Route = createFileRoute("/keys")({
   validateSearch: z.object({
-    add: z.enum(["read", "trade"]).optional().catch(undefined),
+    add: z.boolean().optional().catch(undefined),
     use: z.string().optional().catch(undefined),
   }),
   component: Keys,
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/keys")({
 function Keys() {
   const { add, use } = Route.useSearch();
   const go = Route.useNavigate();
-  const adding = (add: Role | undefined) => void go({ search: { add }, replace: true });
+  const adding = (add: boolean | undefined) => void go({ search: { add }, replace: true });
   const using = (use: string | undefined) => void go({ search: { use }, replace: true });
   const owner = useOwner();
   const { data } = useQuery({ ...queries.keys, enabled: owner });
@@ -56,7 +56,7 @@ function Keys() {
       <GlassButton
         aria-label="添加密钥"
         disabled={!data}
-        onClick={() => adding("read")}
+        onClick={() => adding(true)}
         className={beside}
       >
         <Plus />
@@ -69,7 +69,7 @@ function Keys() {
         {plus}
       </Loading>
     );
-  const accounts = Map.groupBy(data.keys, (k) => `account:${k.venue}:${k.account}`);
+  const accounts = Map.groupBy(data.keys, (k) => `account:${k.capability}:${k.account}`);
   const rename = () => {
     const { target, name } = naming!;
     if (!name.trim()) return void toast.error("先写名字");
@@ -83,16 +83,18 @@ function Keys() {
     });
   };
   const usersOf = (k: KeyRecord) =>
-    strategies.filter((s) => s.keys[k.role] === k.id).map((s) => s.name);
+    strategies.filter((s) => Object.values(s.keys).includes(k.id)).map((s) => s.name);
   const nameOf = (k: KeyRecord) => k.name || "新密钥";
   const shown = data.keys.find((k) => k.id === open);
-  const used = data.keys.find((k) => k.id === use && k.role === "trade" && k.state === "usable");
+  const used = data.keys.find(
+    (k) => k.id === use && k.signing === "manual" && k.state === "usable",
+  );
   const idle = (k: KeyRecord) => k.state === "usable" && k.use === "idle";
   return (
     <Sub title="密钥" back="/settings">
       {[...accounts].map(([id, keys]) => {
         const [first] = keys;
-        const title = `${venueName(first!.venue)} ${accountOf(first!)}`;
+        const title = `${exchangeName(first!.capability)} ${accountOf(first!)}`;
         return (
           <section key={id}>
             <Label
@@ -101,7 +103,7 @@ function Keys() {
                   <More label={`管理 ${title}`} small>
                     <Item
                       icon={Pencil}
-                      onSelect={() => setNaming({ target: id, name: first!.account_name })}
+                      onSelect={() => setNaming({ target: id, name: first!.accountName })}
                     >
                       重命名
                     </Item>
@@ -113,7 +115,7 @@ function Keys() {
                           title: `删除 ${title} 的 ${keys.length} 把密钥？`,
                           button: "全部删除",
                           danger: true,
-                          wish: { kind: "remove_key", target: id },
+                          wish: { kind: "removeKey", target: id },
                           done: `${title} 的密钥已删除`,
                         })
                       }
@@ -132,17 +134,17 @@ function Keys() {
                 <Row
                   key={k.id}
                   onClick={() => setOpen(k.id)}
-                  face={<Emblem icon={k.role === "trade" ? FingerprintPattern : Eye} />}
+                  face={<Emblem icon={k.signing === "manual" ? FingerprintPattern : Eye} />}
                   title={nameOf(k)}
                   under={
                     <Parts>
-                      <span>{ROLE[k.role]}</span>
+                      <span>{secretWord(k.capability, k.secret)}</span>
                       {k.state !== "usable" && (
                         <span className={k.state === "dead" ? "text-destructive" : ""}>
-                          {label("exchange_key", k.state)}
+                          {label("exchangeKey", k.state)}
                         </span>
                       )}
-                      {idle(k) && <span className="text-warning">{label("key_use", "idle")}</span>}
+                      {idle(k) && <span className="text-warning">{label("keyUse", "idle")}</span>}
                       <span>{users ? `${users} 个策略在用` : "没有策略在用"}</span>
                     </Parts>
                   }
@@ -191,7 +193,7 @@ function Keys() {
                     title: `删除“${nameOf(shown)}”？`,
                     button: "删除",
                     danger: true,
-                    wish: { kind: "remove_key", target: shown.id },
+                    wish: { kind: "removeKey", target: shown.id },
                     done: `密钥“${nameOf(shown)}” 已删除`,
                   });
                 }}
@@ -204,17 +206,17 @@ function Keys() {
           <div className="-mx-5 -mt-4">
             <Facts
               list={[
-                ["用途", USE_OF[shown.role]],
+                ["用途", useOf(shown.capability, shown.secret)],
                 ["账户", shown.account],
                 [
                   "状态",
-                  `${label("exchange_key", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
+                  `${label("exchangeKey", shown.state)}${shown.reason ? `，${shown.reason}` : ""}`,
                 ],
                 ...(idle(shown)
                   ? [
                       [
                         "提醒",
-                        `太久没用，${venueName(shown.venue)} 快要停用它，点“用一次”就能继续用`,
+                        `太久没用，${exchangeName(shown.capability)} 快要停用它，点“用一次”就能继续用`,
                       ] as [string, string],
                     ]
                   : []),
@@ -227,8 +229,8 @@ function Keys() {
       {!data.keys.length && <Empty>还没有密钥</Empty>}
       {plus}
       <Sheets>
-        {add && <AddKey library={data} role={add} onClose={() => adding(undefined)} />}
-        {used && <UseKey of={used} engine={data.seal_key} onClose={() => using(undefined)} />}
+        {add && <AddKey library={data} onClose={() => adding(undefined)} />}
+        {used && <UseKey of={used} engine={data.sealKey} onClose={() => using(undefined)} />}
       </Sheets>
       <Sheet
         open={naming !== null}
@@ -249,7 +251,7 @@ function Keys() {
             maxLength={40}
             aria-label="名字"
             value={naming?.name ?? ""}
-            onChange={(e) => naming && setNaming({ ...naming, name: e.target.value })}
+            onValueChange={(name) => naming && setNaming({ ...naming, name })}
           />
         </form>
       </Sheet>

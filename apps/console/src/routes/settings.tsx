@@ -2,10 +2,21 @@ import { applyLook, LOOKS, savedLook, type Look } from "@sunshine/kit/look";
 import { Switch } from "@/glass/controls/Switch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { BellRing, ChevronRight, Info, KeyRound, LogOut, Palette, Users } from "lucide-react";
+import {
+  BellRing,
+  ChevronRight,
+  Info,
+  KeyRound,
+  LogOut,
+  Palette,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { useState } from "react";
 import { post, queries, useOwner } from "@/api";
 import { About } from "@/parts/about";
+import { CheckSandbox } from "@/parts/check-sandbox";
+import { Sheets } from "@/parts/sheet";
 import { Pick } from "@/parts/controls";
 import { Emblem, Item, Page, Row } from "@/parts/frame";
 import { useColour } from "@/parts/glass";
@@ -24,6 +35,7 @@ function Settings() {
   const client = useQueryClient();
   const go = useNavigate();
   const [about, setAbout] = useState(false);
+  const [checks, setChecks] = useState(false);
   const [look, setLook] = useState<Look>(savedLook);
   const push = usePush(owner);
   const colour = useColour("primary");
@@ -111,7 +123,17 @@ function Settings() {
           )}
         </>
       )}
+      {owner && (
+        <Row
+          onClick={() => setChecks(true)}
+          face={<Emblem icon={ShieldCheck} />}
+          title="检查策略网页的沙盒"
+          under="每台新手机试一次"
+          right={next}
+        />
+      )}
       <Row onClick={() => setAbout(true)} face={<Emblem icon={Info} />} title="关于" right={next} />
+      <Sheets>{checks && <CheckSandbox onClose={() => setChecks(false)} />}</Sheets>
       <About open={about} onClose={() => setAbout(false)} />
     </Page>
   );

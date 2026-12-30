@@ -8,14 +8,17 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
-import { VENUES, type VenueKey } from "@sunshine/venues/request";
+import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
+import { CAPABILITIES } from "@sunshine/capabilities/tools";
+import { keysOf, manifestIn } from "@sunshine/strategy/package";
 import type { SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import { Engine } from "../src/app.ts";
 import { Config, PACE } from "../src/config.ts";
-import type { Package } from "../src/store.ts";
+import type { Package } from "../src/store/store.ts";
 import { iso } from "../src/util.ts";
+import type { Http, Resolve } from "../src/door.ts";
 import { scene as counted } from "./made.ts";
 import { expiries, Okx, READ, TRADE } from "./okx.ts";
 
@@ -24,79 +27,157 @@ export const RP = "sunshine.test";
 export const ORIGIN = "https://console.sunshine.test";
 type Json = Record<string, any>;
 export type Files = Record<string, string>;
-const OKX = VENUES.okx;
+const OKX = SIGNERS.okx;
+/** A site outside, and an address the internet could have for it. */
+const SITE = "example.com";
+const SITE_AT = "93.184.215.14";
 
-/** A trader that does what its commands say, so a test decides when it proposes. */
+/** A trader that does what its buttons say, so a test decides when it proposes. */
 const TRADER = `
 import { inspect } from "node:util";
-export class Strategy {
-  start(ctx) { ctx.memory.starts = (ctx.memory.starts ?? 0) + 1; }
-  tick(ctx) {
-    ctx.report({ starts: ctx.memory.starts, ended: ctx.memory.ended ?? [] });
-    ctx.metric("funds", 0.02 + (ctx.memory.made ?? 0));
-  }
-  order(ctx, order) {
-    (ctx.memory.ended ??= []).push([order.id, order.state]);
-    if (order.state === "filled") ctx.move(order.kind === "open" ? "bought" : "sold");
-    this.tick(ctx);
-  }
-  async command(ctx, name, value) {
-    const order = { instrument: INSTRUMENT, side: "buy", size: value || "1", price: "0.05" };
-    if (name === "buy") ctx.propose("open", order, "测试", 10);
-    else if (name === "sell") ctx.propose("close", { ...order, side: "sell" }, "测试", 10);
-    else if (name === "exit") process.exit(3);
-    else if (name === "hang") for (;;);
-    else if (name === "raise") {
-      ctx.memory.never = true;
-      throw new Error("坏了");
-    } else if (name === "earn") {
-      ctx.memory.made = Number(value);
-      this.tick(ctx);
-    } else if (name === "try") {
-      const run = new Function("ctx", "load", "return (async () => (" + value + "))()");
-      try {
-        ctx.log(inspect(await run(ctx, (it) => import(it))));
-      } catch (e) {
-        ctx.log(e.name + ": " + (e.code ?? "") + " " + e.message);
-      }
+const born = Math.random();
+export const initial = { status: "flat", starts: 0, ended: [], funds: 0.02, asked: null };
+const does = {
+  async start(state, action, ctx) {
+    if (state.asked) await ctx.okx.followOrder({ orderId: state.asked });
+  },
+  tick(state) {
+    if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
+  },
+  orderEnded(state, { order }) {
+    state.ended.push([order.id, order.result]);
+    if (order.id === state.asked) state.asked = null;
+    if (order.result === "filled") state.status = order.kind === "open" ? "holding" : "flat";
+  },
+  async buy(state, action, ctx) {
+    const { orderId } = await ctx.okx.proposeOrder({ kind: "open", order: order(action), why: "测试", minutes: 10 });
+    state.asked = orderId;
+  },
+  async sell(state, action, ctx) {
+    const { orderId } = await ctx.okx.proposeOrder({ kind: "close", order: order(action), why: "测试", minutes: 10 });
+    state.asked = orderId;
+  },
+  exit: () => process.exit(3),
+  hang() { for (;;); },
+  raise(state) {
+    state.never = true;
+    throw new Error("坏了");
+  },
+  earn(state, { made }) { state.funds = 0.02 + made; },
+  async run(state, { message }, ctx) {
+    const run = new Function("ctx", "load", "return (async () => (" + message.code + "))()");
+    try {
+      ctx.log(inspect(await run(ctx, (it) => import(it))));
+    } catch (e) {
+      ctx.log(e.name + ": " + (e.code ?? "") + " " + e.message);
     }
-  }
-}
+  },
+};
+const order = ({ type, size }) =>
+  ({ instrument: INSTRUMENT, side: type, size: String(size), price: "0.05" });
+export const reducer = async (state, action, ctx) => {
+  await does[action.type]?.(state, action, ctx);
+};
 `;
 export const INSTRUMENT = `BTC-USD-${expiries()[2]}-100000-C`;
 
-export function trader({ code = "", ...changes }: Json = {}): Files {
-  const names = ["buy", "sell", "exit", "hang", "raise", "earn", "try"];
+/** The lines of a manifest that approve these tools of OKX. */
+export const okx = (...tools: string[]): Json[] =>
+  tools.map((tool) => ({ tool: `okx.${tool}`, why: "试单" }));
+
+/** `access` is the tools it has of OKX, `params` what of its state the owner changes. */
+export function trader({
+  code = "",
+  access = ["readMarket", "proposeOrder", "followOrder"],
+  params = { size: { label: "大小", default: 1, options: [1, 2, 3] } },
+}: Json = {}): Files {
+  const input = { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } };
+  const plain = ["exit", "hang", "raise"].map((n) => [n, { label: n }]);
   const manifest = {
-    ...{ type: "strategy", id: "trader", name: "试单", kind: "code", keys: ["trade"] },
-    ...{ venue: "okx", every: 1 },
-    params: { size: { label: "大小", default: 1, options: [1, 2, 3] } },
-    commands: Object.fromEntries(names.map((n) => [n, { label: n }])),
-    states: {
-      initial: "flat",
-      labels: { flat: "空仓", holding: "持仓中" },
-      transitions: [
-        { from: ["flat"], on: "bought", to: "holding" },
-        { from: ["holding"], on: "sold", to: "flat" },
-      ],
+    ...{ id: "trader", name: "试单" },
+    use: okx(...access),
+    state: {
+      ...Object.fromEntries(
+        Object.entries(params as Json).map(([k, p]) => [k, { ...p, edit: "owner" }]),
+      ),
+      funds: { label: "资金", unit: "BTC", history: true, overview: true },
     },
-    carries: { flat: "flat", holding: "holding" },
-    ...changes,
+    actions: {
+      tick: { every: "1s" },
+      buy: { label: "buy", input },
+      sell: { label: "sell", input },
+      ...Object.fromEntries(plain),
+      earn: { label: "earn", input: { made: { label: "赚了", default: 0, min: -1, max: 1 } } },
+      run: { from: "agent" },
+    },
   };
-  const f = { type: "Funds", props: { metric: "funds", coin: "BTC" } };
-  const page = { root: "p", elements: { p: { type: "Stack", children: ["f"] }, f } };
   return {
     "strategy.ts": `// @ts-nocheck\nconst INSTRUMENT = "${INSTRUMENT}";\n${TRADER}${code}`,
     "manifest.json": JSON.stringify(manifest),
-    "ui.json": JSON.stringify(page),
+    "page.html": "<p>试单</p>",
   };
 }
 
-export function folder(name: string): Files {
-  const files = readdirSync(join(PACKAGES, name)).filter((f) => /\.(ts|json)$/.test(f));
-  return Object.fromEntries(files.map((f) => [f, readFileSync(join(PACKAGES, name, f), "utf8")]));
+/** A reducer that does what its buttons say. `on` adds to what it does by the action. */
+const DOER = `
+const born = Math.random();
+export const initial = { seen: [], funds: 0.02, note: "刚开始" };
+const order = (side, size) => ({ instrument: INSTRUMENT, side, size, price: "0.05" });
+const does = {
+  tick(state) { state.ticks = (state.ticks ?? 0) + 1; state.born = born; },
+  async buy(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "open", order: order("buy", String(action.size)), why: "测试", minutes: 10 }); },
+  async sell(state, action, ctx) { await ctx.okx.proposeOrder({ kind: "close", order: order("sell", "1"), why: "测试", minutes: 10 }); },
+  orderEnded(state, { order }) { state.seen.push([order.id, order.kind, order.result]); },
+  set(state, { changed }) { state.seen.push(["set", ...changed, state.size]); },
+  idea(state, { from, message }) { state.seen.push([from, message.text]); },
+  exit() { process.exit(3); },
+  async look(state, action, ctx) {
+    try { ctx.log("got " + JSON.stringify(await look(state, ctx))); }
+    catch (e) { ctx.log("refused " + e.message); }
+  },
+};
+const look = async (state, ctx) => LOOK;
+export async function reducer(state, action, ctx) { await (on[action.type] ?? does[action.type])?.(state, action, ctx); }
+`;
+export function doer({
+  on = "{}",
+  look = "0",
+  code = "",
+  page = "<p>页面</p>",
+  ...changes
+}: Json = {}): Files {
+  const manifest = {
+    ...{ id: "trader", name: "试单" },
+    use: okx("readMarket", "readAccount", "proposeOrder"),
+    state: {
+      size: { label: "大小", default: 1, options: [1, 2, 3], edit: "owner" },
+      funds: { label: "权益", unit: "BTC", history: true, overview: true },
+      note: { label: "现状", overview: true },
+    },
+    actions: {
+      tick: { every: "1s" },
+      buy: { label: "买", input: { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } } },
+      sell: { label: "卖", danger: true },
+      look: { label: "看" },
+      exit: { label: "退出" },
+      idea: { from: "agent" },
+    },
+    ...changes,
+  };
+  return {
+    "strategy.ts": `// @ts-nocheck\nconst INSTRUMENT = "${INSTRUMENT}";\n${DOER.replace("LOOK", () => look)}const on = ${on};\n${code}`,
+    "manifest.json": JSON.stringify(manifest),
+    "page.html": page,
+  };
 }
 
+const read = (dir: string): Files =>
+  Object.fromEntries(
+    readdirSync(dir)
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html"].includes(f))
+      .map((f) => [f, readFileSync(join(dir, f), "utf8")]),
+  );
+export const folder = (name: string): Files => read(join(PACKAGES, name));
 interface Upload {
   rev: number;
   kind: string;
@@ -204,7 +285,7 @@ class Frontend {
 }
 
 /** Those that need no passkey: they only stop something. */
-const PLAIN = ["reject_order", "reject_version", "ban", "stop", "rename", "remove_key"];
+const PLAIN = ["rejectOrder", "rejectVersion", "ban", "stop", "rename", "removeKey"];
 
 export class Stage {
   readonly okx = new Okx();
@@ -212,7 +293,7 @@ export class Stage {
   config!: Config;
   #engine: Engine | null = null;
   /** The library's keys a strategy approved here gets. */
-  keys: { trade: string | null; read: string | null } = { trade: null, read: null };
+  keys: Record<string, string> = {};
   #shift = 0;
   readonly #passkey: KeyObject;
   readonly #credential = randomBytes(16).toString("base64url");
@@ -226,19 +307,18 @@ export class Stage {
 
   async set({ dir, pace, ...changes }: Json & { dir: string }): Promise<this> {
     await Promise.all([this.okx.up(), this.front.up()]);
+    for (const origin of CAPABILITIES.okx.origins) this.standIns[origin] = this.okx.url;
+    this.standIns[SITE] = this.okx.url;
     const { heartbeat, ...config } = changes;
     this.config = new Config({
       data: join(dir, "engine"),
       url: this.front.url,
       token: "engine-token",
-      owner: [{ credential_id: this.#credential, spki: this.#spki }],
+      owner: [{ credentialId: this.#credential, spki: this.#spki }],
       rpId: RP,
       origin: ORIGIN,
       trading: true,
-      venueUrls: { okx: this.okx.url, "example.com": this.okx.url },
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
-      // Confining takes root; the test of the confinement itself always has it.
-      unconfined: process.getuid!() !== 0,
       pace: { ...PACE, sync: 0.1, poll: 0.5, ...pace },
       ...config,
     });
@@ -256,6 +336,29 @@ export class Stage {
     this.#shift = seconds;
     this.okx.ahead = seconds * 1000;
   }
+  /** What stands in for the outside world here: for an origin of a capability, or for a site by its
+   * name. The engine knows of none: it asks for the real address, and this answers it. */
+  readonly standIns: Record<string, string> = {};
+  /** As `fetch`, with the stand-ins where they are. */
+  readonly reach: Http = (url, init) => {
+    const { origin, host } = new URL(url);
+    const named = new Headers(init?.headers as HeadersInit | undefined).get("host") ?? host;
+    const at = this.standIns[origin] ?? this.standIns[named];
+    return fetch(at === undefined ? url : at + url.slice(origin.length), init);
+  };
+  /** How the engine reaches out, and what a name leads to. */
+  http: Http = this.reach;
+  /** From the next start on, does this with an order on its way to OKX; `go` lets it through. */
+  onOrder(work: (go: () => Promise<Response>) => Promise<Response>): void {
+    this.http = (url, init) => {
+      const go = (): Promise<Response> => this.reach(url, init);
+      return String(url).endsWith("/api/v5/trade/order") && init?.method === "POST"
+        ? work(go)
+        : go();
+    };
+  }
+  find: Resolve = (host) =>
+    host === SITE ? Promise.resolve([SITE_AT]) : Promise.reject(new Error(`no address of ${host}`));
   now = (): Date => new Date(Date.now() + this.#shift * 1000);
   later(seconds: number): string {
     return iso(new Date(this.now().getTime() + seconds * 1000));
@@ -264,7 +367,10 @@ export class Stage {
   // The engine's life.
 
   async up(): Promise<void> {
-    this.#engine = new Engine(this.config, fetch, this.now);
+    const find: Resolve = (host) => this.find(host);
+    // Confining takes root; the test of the confinement itself always has it.
+    const confined = process.getuid!() === 0;
+    this.#engine = new Engine(this.config, this.http, this.now, find, confined);
     await this.#engine.run();
   }
   /** Ends the engine as a power cut would: nothing is said to anyone, storage as it is. */
@@ -288,6 +394,14 @@ export class Stage {
     }
   }
 
+  /** Ends the engine and starts it again, until the trader is there anew. */
+  async restart(): Promise<void> {
+    const { starts } = this.trader.report;
+    await this.crash();
+    await this.up();
+    await this.until(() => this.trader.report.starts > starts);
+  }
+
   // The agent.
 
   async submit(files: Files, base = ""): Promise<string> {
@@ -297,7 +411,7 @@ export class Stage {
     this.front.packages.push({
       ...{ seq: this.front.packages.length + 1, id, package: name, n, base, files },
       ...{ hash: hex(await hashOf(files)), author: "claude", note: "测试" },
-      created_at: iso(this.now()),
+      createdAt: iso(this.now()),
     } as Package);
     return id;
   }
@@ -320,7 +434,7 @@ export class Stage {
   }
 
   request(kind: string, target: string, more: Json = {}): Json {
-    return { id: crypto.randomUUID(), kind, target, expires_at: this.later(100), ...more };
+    return { id: crypto.randomUUID(), kind, target, expiresAt: this.later(100), ...more };
   }
   async ask(kind: string, target: string, more: Json = {}): Promise<Json> {
     const r = this.request(kind, target, more);
@@ -330,8 +444,8 @@ export class Stage {
     return this.ask("command", target, { name, value });
   }
   /** A command to the trader, without waiting for what comes of it. */
-  async askAndGo(name: string): Promise<void> {
-    const request = this.request("command", "trader", { name, value: null });
+  async askAndGo(name: string, value: Json | null = null): Promise<void> {
+    const request = this.request("command", "trader", { name, value });
     this.front.requests.push({ request, assertion: await this.passkey(request), sealed: null });
   }
   send(request: Json, assertion: unknown, sealed: unknown = null): Promise<Json> {
@@ -345,61 +459,66 @@ export class Stage {
   async approve(version: string, kind = "approve"): Promise<Json> {
     await this.until(() => this.front.find("version", version));
     const { hash, files } = this.front.packages.find((p) => p.id === version)!;
-    if (kind === "roll_back") return this.ask(kind, version, { hash });
-    const declared: string[] = JSON.parse(files["manifest.json"]!).keys ?? [];
-    const { trade, read } = this.keys;
-    const keys = {
-      trade: declared.includes("trade") ? trade : null,
-      read: declared.length ? read : null,
-    };
+    if (kind === "rollBack") return this.ask(kind, version, { hash });
+    const said = JSON.parse(files["manifest.json"]!) as Json;
+    // What it could not read has none to pick.
+    const secrets = "use" in said ? keysOf(manifestIn(said)) : [];
+    const chosen = Object.entries(this.keys).filter(([secret]) => secrets.includes(secret));
+    const keys = Object.fromEntries(chosen);
     return this.ask(kind, version, { hash, keys });
   }
 
-  /** What the console does with a key typed in: a read-only one is sealed to the engine, of a
-   * trade key only one signed question. Returns its entry and the answer. */
+  /** What the console does with a key typed in: one the engine signs with is sealed to it, of one the
+   * owner signs with only one signed question. Returns its entry and the answer. */
   async addKey(
-    role: "trade" | "read",
-    key: VenueKey = role === "trade" ? TRADE : READ,
-    name: string = role,
+    secret: string,
+    key: ExchangeKey = secret === "trade" ? TRADE : READ,
+    name: string = secret,
+    capability = "okx",
   ): Promise<[id: string, answer: Json]> {
     const at = iso(this.now());
     const id = crypto.randomUUID();
-    const r = this.request("add_key", id, { name, role, venue: "okx", signed_at: at });
-    const value = role === "trade" ? await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at) : key;
-    const bound = await keyBinding({ target: id, role, venue: "okx" });
+    const r = this.request("addKey", id, { name, secret, capability, signedAt: at });
+    const signer = signerOf(capability)!;
+    const manual = signer.secrets[secret]!.signing === "manual";
+    const value = manual ? await signer.signQuery(signer.buildKeyInfoQuery(), key, at) : key;
+    const bound = await keyBinding({ target: id, secret, capability });
     const sealed = await this.seal(value, bound);
     return [id, await this.send(r, await this.passkey(r), sealed)];
   }
 
   /** What the console does to use a trade key once: one signed question, sealed to the engine. */
-  async useKey(id: string, key: VenueKey = TRADE): Promise<Json> {
+  async useKey(id: string, key: ExchangeKey = TRADE): Promise<Json> {
     const at = iso(this.now());
-    const r = this.request("use_key", id, { signed_at: at });
+    const r = this.request("useKey", id, { signedAt: at });
     const signed = await OKX.signQuery(OKX.buildKeyInfoQuery(), key, at);
-    const bound = await keyBinding({ target: id, role: "trade", venue: "okx" });
+    const bound = await keyBinding({ target: id, secret: "trade", capability: "okx" });
     return this.send(r, await this.passkey(r), await this.seal(signed, bound));
   }
 
   async seal(value: unknown, bound: Bytes): Promise<Sealed> {
     const engine = await this.until(() => this.front.find("engine", ""));
-    return seal(engine.seal_key as string, value, bound);
+    return seal(engine.sealKey as string, value, bound);
   }
 
   /** What the phone makes of an order: it signs exactly what it shows. */
   async signature(
     order: Json,
-    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: VenueKey } = {},
+    { tamper = () => {}, key = TRADE }: { tamper?: (shown: Json) => void; key?: ExchangeKey } = {},
   ): Promise<[request: Json, assertion: Assertion, sealed: Sealed]> {
     const shown = structuredClone(order.shown) as Json;
     tamper(shown);
     const at = iso(this.now());
     const content = await hashOf(shown);
-    const sealed = await this.seal(await OKX.signOrder(shown.request, key, at), content);
-    const r = this.request("sign_order", order.id, { hash: hex(content), signed_at: at });
+    const sealed = await this.seal(
+      await signerOf(shown.capability)!.signOrder(shown.request, key, at),
+      content,
+    );
+    const r = this.request("signOrder", order.id, { hash: hex(content), signedAt: at });
     return [r, await this.passkey(r), sealed];
   }
-  async sign(order: Json): Promise<Json> {
-    return this.send(...(await this.signature(order)));
+  async sign(order: Json, key?: ExchangeKey): Promise<Json> {
+    return this.send(...(await this.signature(order, { key })));
   }
 
   // Shorthands.
@@ -413,10 +532,10 @@ export class Stage {
     }, seconds);
   }
   async fillLibrary(): Promise<void> {
-    for (const role of ["trade", "read"] as const) {
-      const [id, answer] = await this.addKey(role);
+    for (const secret of ["trade", "read"]) {
+      const [id, answer] = await this.addKey(secret);
       if (!answer.ok) throw new Error(answer.text as string);
-      this.keys[role] = id;
+      this.keys[secret] = id;
     }
   }
   /** An engine with its keys. */
@@ -424,10 +543,26 @@ export class Stage {
     await this.up();
     await this.fillLibrary();
   }
+  /** Puts a version on, whatever ran before. */
+  async put(files: Files): Promise<string> {
+    const id = await this.submit(files);
+    await this.done(this.approve(id));
+    await this.until(() => this.trader?.version === id && this.trader.state === "running");
+    return id;
+  }
+  /** Presses a button, with what it takes. */
+  press(name: string, input: Json = {}): Promise<Json> {
+    return this.ask("command", "trader", { name, value: input });
+  }
+  /** Has the trader run this, with `ctx` in reach; what comes of it is logged. */
+  async run(code: string): Promise<void> {
+    const more = { action: "run", message: { code }, from: "claude" };
+    await this.done(this.send(this.request("tell", "trader", more), null));
+  }
   /** The same with the trader running. */
-  async trading(): Promise<void> {
+  async trading(files: Files = trader()): Promise<void> {
     await this.open();
-    await this.done(this.approve(await this.submit(trader())));
+    await this.done(this.approve(await this.submit(files)));
     await this.until(() => this.trader?.state === "running");
   }
   get trader(): Json {
@@ -438,7 +573,7 @@ export class Stage {
     if (!ok) throw new Error(`refused: ${why}`);
   }
   async buy(): Promise<Json> {
-    await this.done(this.command("buy"));
+    await this.done(this.press("buy", { size: 1 }));
     return this.order("waiting");
   }
   /** Waits for a line of the log or a message with these words. */

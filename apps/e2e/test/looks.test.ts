@@ -39,7 +39,8 @@ it("every page fits a phone and a desk, in every look", async () => {
         expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
         await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
       }
-  await d.owner.go("/keys?add=trade");
+  await d.owner.go("/keys?add=true");
+  await d.owner.pick("用途", "交易");
   await d.owner.sees("交易，你下单时签名用");
   expect(await sideways(d.owner)).toBe(false);
   await d.shot(d.owner, "phone-add-key");
@@ -53,7 +54,7 @@ it("names as long as they may be leave a page its width and a row its state", as
   await d.owner.press("保存");
   await d.owner.sees(/已改名/);
   await d.owner.go("/versions/call-buyer@2");
-  await d.owner.page.getByRole("button", { name: /^只读密钥：.*很长的名字/ }).waitFor();
+  await d.owner.picked("只读密钥").filter({ hasText: "很长的名字" }).waitFor();
   expect(await sideways(d.owner)).toBe(false);
   await d.shot(d.owner, "phone-long-key");
   await d.agent.submit(example("vol-watch", fast(2, { name: long })), "换个名字", "vol-watch@1");

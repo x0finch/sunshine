@@ -1,126 +1,123 @@
-import { COLOURS, PARTS, SERIES } from "@sunshine/shared/chart";
-import { COMPONENTS, HOLDS_CHILDREN, PLATFORM_COMMANDS } from "@sunshine/shared/package";
-import { VENUES } from "@sunshine/venues/request";
-import { z } from "zod";
-import { example } from "./example.ts";
+import { USE_GUIDE } from "@sunshine/strategy/use";
+import { example, types } from "./example.ts";
 
 const files = Object.entries(example)
   .map(([name, text]) => `--- ${name}\n${text}`)
   .join("\n");
 
-const components = Object.entries(COMPONENTS)
-  .map(([name, shape]) => {
-    const { properties = {}, required = [] } = z.toJSONSchema(shape);
-    const props = Object.entries(properties).map(([prop, p]) => {
-      const values = typeof p === "object" && p.enum ? ` (${p.enum.join(" | ")})` : "";
-      return `${prop}${required.includes(prop) ? "" : "?"}${values}`;
-    });
-    return `  ${name} {${props.join(", ")}}: ${shape.description}`;
-  })
-  .join("\n");
-
 export const GUIDE = `# Writing a package for Sunshine
 
 You submit packages; the owner reviews each version, and nothing runs before that. You cannot
-approve, sign, send a command or change a parameter. Words the owner reads (names, labels, notes,
-reasons) are Chinese.
+approve, sign, press a button or change a parameter. Words the owner reads (names, labels, notes,
+reasons, the page) are Chinese.
 
-## A strategy: strategy.ts, manifest.json, ui.json
+The platform gives permissions, sends actions and stores the state. All else is the strategy's.
 
-strategy.ts exports \`class Strategy\`. It is TypeScript that Bun runs as it is, in a process of its
-own with no network and no files. It may import what is built into Bun and Node, and decimal.js,
-which is there for amounts: a plain number cannot hold 0.1. \`import type { Context, EndedOrder } from
-"sunshine"\` gives the types. Every method is optional but tick, and may be async:
-  start(ctx)                 once, when the process starts
-  tick(ctx)                  every manifest.every seconds
-  command(ctx, name, value)  a command declared in the manifest was sent by the owner
-  hear(ctx, sender, message) kind "agent" only: an agent said something with tell_strategy
-  order(ctx, order)          an order you proposed ended: order.state is filled, unfilled, rejected or void
+## Three files: strategy.ts, manifest.json, page.html
 
-ctx offers, all of it without a promise to wait for:
-  ctx.params, ctx.now        parameters as the owner set them; the time, a Date
-  ctx.memory                 an object of JSON values, kept across restarts and versions
-  ctx.state                  the strategy's own state; ctx.move("event") follows a declared transition
-  ctx.opens, ctx.orders      false while the owner paused opening; your orders not ended yet, by id
-  ctx.read(path, query)      OKX's own answer to a GET, parsed: any path under ${VENUES.okx.publicPaths.join(" or ")}
-                             with the venue "public": any answer in JSON to an address in urls
-  ctx.report({name: value})  what the page shows under /report/name
-  ctx.metric(name, value)    a point of a metric that ui.json shows; the last of each hour is kept
-  ctx.notify(what, more)     a Telegram message to the owner; use it sparingly; web addresses are taken out.
-    what is said right after the strategy's name as one line, so leave the name out: at most 40
-    characters, "接管了现有仓位"; more has the details, "卖出 50 张，均价 0.05 BTC", or is left out
-  ctx.log(text)              a line you can read back with read_logs
-  ctx.propose(kind, order, why, minutes)  asks for one order; returns its id, throws with why not
-    kind is "open" or "close"; order is one option, perpetual swap, future or spot pair of OKX:
-    {"instrument": "BTC-USD-270108-100000-C", "side": "buy", "size": "1", "price": "0.0048"}
-    instrument is OKX's name of it (BTC-USDT-SWAP, BTC-USD-270326, BTC-USDT); size counts contracts,
-    or for spot the coin; price is of one coin, in what OKX quotes it in. Nothing is rounded: what
-    does not fit OKX's lot and tick is refused, with why. It fills at once at that price or better,
-    or what is left of it is canceled. A close may not exceed the position OKX holds, or for spot
-    the coin's available balance; spot opens by buying and closes by selling. Leverage is what the
-    owner set at OKX. Two more fields, when you need them: "margin": "isolated" for contracts whose
-    margin is kept apart (else "cross", all of the account's; close as you opened), and
-    "fill": "all" to fill whole or not at all (else what can be filled is)
-  ctx.withdraw(id)           takes back a proposal that is not signed yet
-What a method did is stored whole when it returns, and none of it when it throws.
+### manifest.json: what it may do, and what the engine does for it
 
-"keys" in the manifest says what the strategy itself does with the owner's keys:
-  []                 reads public data only and proposes nothing
-  ["read"]           reads the account too: ${VENUES.okx.privatePaths.join(", ")}
-  ["trade"]          proposes orders, and decides on public data only
-  ["read", "trade"]  both
+${USE_GUIDE}
+why is for the owner, who sees it beside the permission. Declare no more than you use, and every tool
+you call: none comes with another, so one that proposes orders names the tool that follows them as well.
 
-"venue" in the manifest says where ctx.read goes, one for each strategy:
-  "okx"     paths of OKX, and orders
-  "public"  no exchange, no keys and no orders: only the addresses in "urls", each written whole, as
-            "https://www.deribit.com/api/v2/public/ticker"; no patterns, and no query, which goes in
-            the second argument of ctx.read. The owner sees them and approves them with the version
-Declare no more than you use: the owner sees it, and what is not declared is refused. For any that
-trades the owner also picks a read-only key, with which the platform looks orders up.
+state {name: {...}}: only the fields the platform has something to do with. Others need no entry
+  label, unit            what the owner reads; a unit that is a coin is written "BTC"
+  edit: "owner"          a parameter: only the owner changes it, with default and options, or min, max and step
+  history: true          a number whose course is kept, for a chart and for ctx.history
+  overview: true         stands on the overview, at most three; a short text or a number
+A strategy that trades has one number of a coin with history and overview: all it has now, in that
+coin. It is the first such field, and the platform adds up what a day changed by it. What it has is
+what the owner gave it (a parameter), what it made, and what its positions are worth now less what they
+cost. Leave it as it is while a price is missing.
 
-The platform writes the request to OKX, sends it and looks it up; it is built in, so no package
-does that. It works out no risk: the owner sees the contract, side, size and price, and your words as
-yours, unchecked. So \`why\` says for every opening order what can be lost and from where on, in a
-sentence such as 到期价低于 95,000 开始亏，跌得越多亏得越多.
-The owner signs every order by hand, so propose rarely, say why in a few sentences (400 characters at
-most), and leave time to answer. After a restart you get memory, state and params back: do not propose again what you
-already proposed.
+actions {name: {...}}: what the engine sends the reducer
+  every: "1m"            again and again (30s, 1m, 6h), at once when the version goes live
+  at: "09:00"            once a day, UTC; one that was missed comes late, once
+  label                  a button. The owner confirms it with a passkey. danger: true paints it red; input holds
+                         what it takes, {name: {label, unit, default, and options or min, max, step}}
+  from: "agent"          you send it with tellStrategy; it has from (your name) and message
+Three come without an entry: start, first of all whenever your code starts, after a restart of the
+engine too; orderEnded {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
 
-Kinds: "code" decides by itself, "monitor" only watches, "agent" is driven by you. For the last,
-wake up on your own schedule, read what you need, think, and call tell_strategy; hear() checks
-what you said against the parameters the owner set and proposes. Your words never reach the
-exchange by themselves.
+### strategy.ts: a reducer
 
-States: declare every state the strategy can be in, and the transitions between them. A move that
-is not declared is refused. \`carries\` says, for each state of the version before, the state this
-version continues in. Without it the owner cannot switch while the strategy is in that state.
+It exports
+  reducer(state, action, ctx)  the one async function the engine calls, one action at a time
+  initial                      the state at first, without the owner's fields
+  migrate(old)                 optional: makes the new state of the old one's when a version replaces another.
+                               Without it the state goes on as it is, and fields it lacks come from initial
+Unlike Redux's it changes the state it is given, reads and proposes. What one call did, the state, the
+orders and the messages, is stored whole when it returns, and none of it when it throws. An
+start or an orderEnded that throws comes again until it is taken. State is JSON, 200 KB at most, and survives
+restarts. Whoever may open the strategy's page can read all of it.
 
-ui.json is a json-render page: {"root": id, "elements": {id: {"type", "props", "children"}}}.
-A value may be {"$state": "/report/name"}, "/params/name", "/own" or "/opens"; \`visible\` takes a
-condition on them: {"$state": "/report/name"} for a text that is not empty, a number but 0 or a true (a list always counts), with "eq", "neq", "gt",
-"gte", "lt" or "lte" to compare and "not": true to turn it round; a list of them, or {"$and": [...]},
-for all, {"$or": [...]} for any. Show nothing rather than a word for nothing. There is no code, and
-no colour but by its name in a Chart. ${[...HOLDS_CHILDREN].join(", ")} take children, no other does. Components and their props:
-${components}
-Chart takes the option of an ECharts chart as data, so a chart the platform has no component for needs
-nothing of the platform: ${PARTS.join(", ")}, with series of the types ${SERIES.join(", ")}. Write how it
-looks in ui.json and let {"$state": "/report/..."} stand for the figures. A colour is a name, which
-follows the look the reader chose: ${COLOURS.join(", ")}. Axes have no lines unless you ask for them.
-A formatter is a template such as "{b}", never a function; give a point a \`name\` and "{b}" says it when
-a finger is held on the chart. No HTML, pictures or links.
-Funds is the one component the platform reads too: {"metric": "funds", "coin": "BTC"} says which
-metric is all the strategy has now, and in which coin. A strategy that trades has exactly one, at
-the top, and calls ctx.metric("funds", ...) at every tick; the overview, the lists and the charts
-show that figure, and the platform works out what a day changed. What it has is what the owner gave
-it (a parameter), what it made, and what its positions are worth now less what they cost. Say
-nothing while a price is missing. Count, report and name amounts in that one coin, never in
-dollars; when the coin changes, give the metric another name. Do not draw it a second time.
-Commands every strategy has: ${Object.keys(PLATFORM_COMMANDS).join(", ")}.
+How you write it is yours. A few ifs do for one that only watches. One that trades does better as a
+state machine, with a table of what each state does with each action: it waits for signatures and
+fills, and is restarted in between. Ignore an action that means nothing now; when a button has nothing
+to do, say so with ctx.notify.
+
+It is TypeScript that Bun runs as it is, in a process of its own with no network and no files. It may
+import what is built into Bun and Node, and decimal.js for amounts: a plain number cannot hold 0.1.
+These are the types. check_package gives types.d.ts beside them, written from your manifest; compile
+against both with "strict", and do not submit either.
+
+${types}
+A tool is ctx.capability.name(input); what each takes and gives stands with it under use above, and in
+types.d.ts. Every tool gives a promise: await it, one step to a line. It throws when it did not work. Check what came before you use it. What is not in the manifest is
+refused. An answer has 4 MB at most, and a strategy reads 300 times a minute at most.
+
+A tool that proposes orders takes {kind, order, why, minutes}: kind is "open" or "close", and what an
+order holds its capability says.
+The platform works out no risk: the owner sees the contract, side, size and price, and your words as
+yours, unchecked. So why says for every opening order what can be lost and from where on, in a sentence
+such as 到期价低于 95,000 开始亏，跌得越多亏得越多. The owner signs every order by hand, so propose
+rarely, in 400 characters at most, and leave time to answer.
+Keep the orderId that it gives in the state, with the state you are in, and do not propose it again. On
+start, when you still wait for that order, call the tool that follows it, of the same capability, with
+{orderId}: the engine has forgotten that you do.
+Until you did, the order can be neither signed nor looked up. If it ended meanwhile, orderEnded comes at once. Compare order.id with the one you wait for.
+order.result is "filled" with size and price as the exchange filled it, "unfilled", "rejected" with its reason, or
+"void" when it was never sent, with order.why: "rejected" by the owner, "expired" unsigned, or "withdrawn" by the platform.
+All you know of the platform is the tools you named. While the owner has paused opening, an open is refused
+and that call counts for nothing; one that wants to stop by itself keeps that in its own state.
+When the owner takes you off while an order is on its way, you still hear start and orderEnded, but
+nothing else, and can propose nothing; then you are ended.
+
+ctx.notify(what, more): what is said right after the strategy's name as one line, so leave the name
+out: at most 40 characters, "接管了现有仓位"; more has the details. Web addresses are taken out.
+
+### page.html: what the strategy's page looks like
+
+An ordinary web page: HTML, <style> and <script>, 256 KB at most, everything in the one file. It runs on
+the owner's phone in a sandbox: no network, no storage, no navigation, no other window. ECharts is
+there as echarts. It has three functions:
+  sunshine.onState(fn)              fn gets the whole state, the owner's fields too, at first and whenever
+                                    the state or the look changed: draw again
+  sunshine.history(field, days)     a promise of [{at, value}], one an hour, of a field with history: true
+  sunshine.dispatch(name, input)    asks to press a button, or with "set" and {field: value} to change
+                                    parameters. The platform shows its own question and the owner decides
+What can be worked out on the phone, such as a line that is dragged, work out there.
+
+It follows the theme. Plain elements look right as they are: h2, p, dl with div, dt and dd for figures, table, ul,
+label, button (class danger, or quiet), select, input of type range, number and text; class quiet for a
+remark, actions for a row of buttons. For the rest use the variables, never a colour of your own:
+  --background --foreground --title --card --muted-foreground --dim --faint --border --primary
+  --info --coin-2 --coin-3 --gain --loss --warning --radius
+In a canvas read them with getComputedStyle(document.documentElement). The page is as wide as the
+phone and as high as it needs to be. Handlers go in a script: an attribute such as onclick never runs.
+The platform draws the title, the state and the orders itself, and a menu beside the title that holds
+every button and every parameter: the page shows, and what the owner does is in that menu. So leave
+those out, and put no button on the page. Never ask for a key or a password.
 
 ## Before you submit
 
-Call check_package, fix everything it lists, then submit_package with a note saying what changed
-and why. Read the logs after it goes live.
+Call check_package, fix everything it lists, compile, then submit_package with a note saying what
+changed and why. When only page.html changed the owner is told so, and the strategy is not restarted.
+Your code is first loaded once the owner approved it: when that fails, or migrate does, the version
+before stays and its logs say why. Read the logs after it goes live.
+A version with ui.json and a class is of a form that no longer runs: write it anew as above. The new
+one starts from initial, with no order of the old one open and no parameter of it kept.
 
 ## A whole example
 ${files}

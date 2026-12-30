@@ -1,12 +1,13 @@
 // What the phone does with a request: it reads out what it signs, and signs only what it understood.
 import { expect, test as it } from "bun:test";
-import { dirname, relative } from "node:path";
-import { titleOfOrder, VENUES, type OrderRequest } from "@sunshine/venues/request";
+import { readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { titleOfOrder, SIGNERS, type OrderRequest } from "@sunshine/capabilities/sign";
 import { scene } from "./made.ts";
 
 scene()();
 
-const { okx } = VENUES;
+const { okx } = SIGNERS;
 const BODY = {
   ...{ instId: "BTC-USD-270924-100000-C", tdMode: "cross", clOrdId: "sun1" },
   ...{ side: "sell", ordType: "ioc", px: "0.05", sz: "50" },
@@ -20,10 +21,10 @@ const request = (change: object = {}, more: Partial<OrderRequest> = {}): OrderRe
 });
 
 it("reads an order out of the request that is signed", () => {
-  expect(titleOfOrder({ venue: "okx", request: request() })).toBe(
+  expect(titleOfOrder({ capability: "okx", request: request() })).toBe(
     "卖出 BTC 看涨期权，行权价 100,000，2027 年 9 月 24 日到期，50 张",
   );
-  const five = titleOfOrder({ venue: "okx", request: request({ sz: "5" }) });
+  const five = titleOfOrder({ capability: "okx", request: request({ sz: "5" }) });
   expect(five).toContain("，5 张");
 });
 
@@ -47,11 +48,11 @@ for (const [what, changed] of [
 ] as [string, OrderRequest][])
   it(`does not understand, so does not sign: ${what}`, () => {
     expect(okx.summarizeOrder(changed)).toBeNull();
-    expect(titleOfOrder({ venue: "okx", request: changed })).toBe("看不懂的订单");
+    expect(titleOfOrder({ capability: "okx", request: changed })).toBe("看不懂的订单");
   });
 
-it("a venue it does not know is not understood either", () => {
-  expect(titleOfOrder({ venue: "constructor", request: request() })).toBe("看不懂的订单");
+it("an exchange it does not know is not understood either", () => {
+  expect(titleOfOrder({ capability: "constructor", request: request() })).toBe("看不懂的订单");
 });
 
 const key = { key: "k", secret: "s", passphrase: "p" };
@@ -86,7 +87,7 @@ it("a signed question is that question only", async () => {
 // The page that loads this opens the trade key.
 it("what the phone loads leads to nothing of the engine's and to no library", async () => {
   const load = new Bun.Transpiler({ loader: "ts" });
-  const start = Bun.resolveSync("@sunshine/venues/request", import.meta.dir);
+  const start = Bun.resolveSync("@sunshine/capabilities/sign", import.meta.dir);
   const seen = new Set([start]);
   for (const file of seen)
     for (const { path } of load.scanImports(await Bun.file(file).text())) {
@@ -94,5 +95,41 @@ it("what the phone loads leads to nothing of the engine's and to no library", as
       seen.add(Bun.resolveSync(path, dirname(file)));
     }
   const names = [...seen].map((f) => relative(dirname(start), f));
-  expect(names.sort()).toEqual(["okx/request.ts", "request.ts", "summary.ts", "urls.ts"]);
+  expect(names.sort()).toEqual(["common/summary.ts", "common/urls.ts", "okx/sign.ts", "sign.ts"]);
+});
+
+// Everything that opens or locks a trade key is in this one package.
+it("what opens a trade key takes nothing but the signers, what all share, and the passkey", async () => {
+  const load = new Bun.Transpiler({ loader: "ts" });
+  const folder = join(import.meta.dir, "../../../packages/signing/src");
+  const taken = new Set<string>();
+  for (const name of readdirSync(folder)) {
+    const text = await Bun.file(join(folder, name)).text();
+    for (const { path } of load.scanImports(text)) if (!path.startsWith(".")) taken.add(path);
+  }
+  expect([...taken].sort()).toEqual([
+    "@simplewebauthn/browser",
+    "@sunshine/capabilities/sign",
+    "@sunshine/shared/bytes",
+    "@sunshine/shared/requests",
+    "@sunshine/shared/seal",
+  ]);
+});
+
+// Each folder of the engine is a subject; were two to need each other, they would be one.
+it("no folder of the engine needs one that needs it", async () => {
+  const load = new Bun.Transpiler({ loader: "ts" });
+  const src = join(import.meta.dir, "../src");
+  const needs = new Map<string, Set<string>>();
+  for (const file of new Bun.Glob("*/*.ts").scanSync(src)) {
+    const from = dirname(file);
+    const text = await Bun.file(join(src, file)).text();
+    for (const { path } of load.scanImports(text)) {
+      if (!path.startsWith(".")) continue;
+      const to = dirname(relative(src, join(src, from, path)));
+      if (to !== "." && to !== from) needs.set(from, (needs.get(from) ?? new Set()).add(to));
+    }
+  }
+  const both = [...needs].flatMap(([a, to]) => [...to].filter((b) => needs.get(b)?.has(a)));
+  expect(both).toEqual([]);
 });

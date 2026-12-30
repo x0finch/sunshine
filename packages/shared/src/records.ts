@@ -1,24 +1,28 @@
 // What the engine reports and the frontend stores and shows as it came.
-import type { OrderRequest } from "@sunshine/venues/request";
-import type { StrategyManifest } from "./package.ts";
 import type { Keys } from "./requests.ts";
 
 /** What the engine asks the owner to sign; its hash is what the passkey signs. What the order is says
  * nothing here but the request: the phone reads it out of that itself (summaryOf). */
+/** An order as the exchange is to get it, not signed yet: what the owner is shown and signs. */
+export interface OrderRequest {
+  method: "POST";
+  url: string;
+  body: string;
+}
+
 export interface ShownOrder {
   id: string;
-  venue: string;
-  /** The trade key it is to be signed with. */
+  capability: string;
+  /** The key it is to be signed with. */
   key: string;
   /** The account it trades on and the strategy that asks for it, by the names the owner knows. */
   account: string;
   strategy: string;
-  demo: boolean;
   /** What the engine worked out, for information: what becomes of the position, and what the order
    * comes to by the size of a contract, each a label and words. */
   position: string;
   estimate: [label: string, words: string][];
-  expires_at: string;
+  expiresAt: string;
   request: OrderRequest;
 }
 export interface OrderRecord {
@@ -30,12 +34,12 @@ export interface OrderRecord {
   why: string;
   shown: ShownOrder;
   hash: string;
-  created_at: string;
-  /** Why the engine did not take the last signature, or what the venue said. */
+  createdAt: string;
+  /** Why the engine did not take the last signature, or what the exchange said. */
   note: string;
   fill: string;
-  /** When the last signed request stops being valid at the venue. */
-  window_ends: string | null;
+  /** When the last signed request stops being valid at the exchange. */
+  windowEnds: string | null;
 }
 export interface StrategyRecord {
   id: string;
@@ -44,19 +48,20 @@ export interface StrategyRecord {
   trades: boolean;
   state: string;
   opens: string;
-  own: string;
-  own_label: string;
   version: string;
   params: Record<string, string | number>;
+  /** Its state, less what only the owner changes, which is `params`. */
   report: Record<string, unknown>;
+  /** What it puts on the overview, in its own words. */
+  overview: { label: string; value: string | number | boolean | null; unit: string }[];
   keys: Keys;
-  /** What it says it has, under the metric and in the coin its page names; null when it names none. */
+  /** What it says it has, under the metric and in the coin its manifest names; null when it names none. */
   funds: { metric: string; coin: string; now: number | null } | null;
   /** Why it cannot trade although it runs, such as a key that is dead; or empty. */
   trouble: string;
   health: string;
   /** When it last did its work. */
-  updated_at: string;
+  updatedAt: string;
 }
 export interface VersionRecord {
   id: string;
@@ -69,32 +74,31 @@ export interface VersionRecord {
   author: string;
   base: string;
   note: string;
-  created_at: string;
+  createdAt: string;
   /** Why the engine would refuse to switch to it now; empty when it would not. */
   blocked: string;
+  /** Nothing but its page differs from the version that is current, byte by byte. */
+  display: boolean;
   /** Parameters that fall back to the default because the present value is out of range. */
   dropped: string[];
   /** How much its funds changed while this version ran, in its coin; null before it said any. */
   result: number | null;
 }
-export interface VersionFiles {
-  files: Record<string, string>;
-  manifest: StrategyManifest;
-}
 export interface KeyRecord {
   id: string;
   state: string;
   name: string;
-  role: "trade" | "read";
-  venue: string;
-  /** The account's own number at the venue, and what the administrator calls it. */
+  capability: string;
+  /** Which of the capability's keys it is, and who signs with it: the engine by itself or the owner. */
+  secret: string;
+  signing: "auto" | "manual";
+  /** The account's own number at the exchange, and what the administrator calls it. */
   account: string;
-  account_name: string;
-  main: boolean;
-  /** The key's name at the venue. */
+  accountName: string;
+  /** The key's name at the exchange. */
   label: string;
   reason: string;
-  /** The state of `key_use`; null for a key the venue does not stop for lying unused. */
+  /** The state of `keyUse`; null for a key the exchange does not stop for lying unused. */
   use: string | null;
 }
 /** What a message says, in its parts; how they look is up to who shows them. */
@@ -129,9 +133,8 @@ export interface NoticeRecord extends Pick<Notice, "id" | "topic" | "message" | 
 }
 export interface EngineRecord {
   stop: string;
-  demo: boolean;
   /** P-256 public key the phone seals to, base64url of the uncompressed point. */
-  seal_key: string;
+  sealKey: string;
   version: string;
   /** Whose passkeys it takes orders from, by credential id; an older engine does not say. */
   owner?: string[];
@@ -165,7 +168,7 @@ export type Upload =
   | {
       rev: number;
       kind: "version";
-      data: Pick<VersionRecord, "id" | "state" | "blocked" | "dropped" | "result">;
+      data: Pick<VersionRecord, "id" | "state" | "blocked" | "display" | "dropped" | "result">;
     }
   | { rev: number; kind: "notice"; data: Notice }
   | { rev: number; kind: "key"; data: KeyRecord }
@@ -183,7 +186,10 @@ export interface SyncBody {
 export interface SyncAnswer {
   now: string;
   requests: { request: unknown; assertion: unknown; sealed: unknown }[];
-  packages: (Omit<VersionRecord, "name" | "state" | "blocked" | "dropped" | "result"> & {
+  packages: (Omit<
+    VersionRecord,
+    "name" | "state" | "blocked" | "display" | "dropped" | "result"
+  > & {
     seq: number;
     files: Record<string, string>;
   })[];

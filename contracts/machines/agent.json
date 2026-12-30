@@ -20,7 +20,7 @@
   },
   "transitions": [
     { "from": ["added"], "on": "FIRST_CALL", "to": "active" },
-    { "from": ["added"], "on": "CREDENTIAL_EXPIRED", "to": "expired", "do": ["revoke_credential"] },
-    { "from": ["added", "active"], "on": "REMOVED", "to": "removed", "do": ["revoke_credential"] }
+    { "from": ["added"], "on": "CREDENTIAL_EXPIRED", "to": "expired", "do": ["revokeCredential"] },
+    { "from": ["added", "active"], "on": "REMOVED", "to": "removed", "do": ["revokeCredential"] }
   ]
 }

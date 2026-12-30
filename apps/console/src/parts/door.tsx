@@ -9,6 +9,7 @@ import { Activity, Fingerprint } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ApiError, post, queries } from "@/api";
 import { start } from "@/begin";
+import { useRunning } from "@/machine";
 
 /** The page before one is let in: one question, one button. */
 export function Door(p: {
@@ -18,13 +19,12 @@ export function Door(p: {
   to?: string;
   children?: ReactNode;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [task, at] = useRunning("pageTask");
   const [why, setWhy] = useState("");
   const client = useQueryClient();
   const go = useNavigate();
   const run = async () => {
-    setBusy(true);
-    setWhy("");
+    task.send("START");
     try {
       await p.go();
       // Who one is now, before the page that asks for it is drawn.
@@ -33,7 +33,7 @@ export function Door(p: {
       await go({ href: p.to ?? "/orders", replace: true });
     } catch (e) {
       setWhy(e instanceof ApiError ? e.message : "没有通过通行密钥验证，请再试一次");
-      setBusy(false);
+      task.send("FAILED");
     }
   };
   return (
@@ -50,12 +50,12 @@ export function Door(p: {
         </span>
         <h1 className="text-[1.4375rem] font-semibold text-title">{p.title}</h1>
         {p.children}
-        {why && (
+        {at === "failed" && (
           <p role="alert" className="text-sm text-destructive">
             {why}
           </p>
         )}
-        <Button type="submit" size="lg" disabled={busy}>
+        <Button type="submit" size="lg" disabled={at === "running"}>
           <Fingerprint data-icon="inline-start" />
           {p.button}
         </Button>

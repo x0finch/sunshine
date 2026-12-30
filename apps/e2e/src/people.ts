@@ -27,7 +27,7 @@ export const launch = (s: Stack): Promise<Browser> =>
       ...(process.env.SHOTS
         ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
         : ["--disable-3d-apis"]),
-      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1",
+      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1, MAP *.strategies.test 127.0.0.1",
       `--ignore-certificate-errors-spki-list=${s.spki}`,
     ],
   });
@@ -109,8 +109,21 @@ export class Person {
   /** Something of a menu: the page's own, unless another is named. */
   async menu(item: string, which: string | RegExp = "更多"): Promise<void> {
     await this.press(which);
-    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).click();
+    // A strategy's is a sheet, whose every line is a button; the others grow out of their button.
+    const line = this.dialog().getByRole("button", { name: item, exact: true });
+    await this.page.locator("[role^=menuitem]").filter({ hasText: item }).or(line).click();
+    await this.arrived();
   }
+  /** A page of a sheet that comes in from the side has come: nothing is measured or pressed on its way. */
+  arrived = () =>
+    this.page.locator('.sheet-leaf:not([data-move="still"])').waitFor({ state: "detached" });
+  /** Puts away the sheet that is open. */
+  async away(): Promise<void> {
+    await this.page.keyboard.press("Escape");
+    await this.gone();
+  }
+  /** What a strategy shows of its own, in its frame. */
+  own = () => this.page.frameLocator("iframe[title=策略自己的页面]");
   /** What shows the value chosen of several, and opens the others. */
   picked = (what: string) => this.page.getByRole("combobox", { name: what });
   /** Another value for something with several. */
@@ -153,8 +166,18 @@ export class Person {
   }
   private async answer(yes: string): Promise<void> {
     await this.page.getByRole("dialog").getByRole("button", { name: yes, exact: true }).click();
-    await this.gone();
     await this.page.locator("[data-slot=toast][data-type=success]").first().waitFor();
+    // Asked in a strategy's sheet, the sheet stays for what is done next: it is put away here.
+    const stays = await this.dialog().locator(".sheet-leaf").count();
+    if (stays) {
+      // Once it is answered: its page gives way to the list it was chosen from.
+      await this.dialog()
+        .getByRole("button", { name: yes, exact: true })
+        .waitFor({ state: "detached" });
+      await this.arrived();
+      await this.page.keyboard.press("Escape");
+    }
+    await this.gone();
   }
   async setUp(s: Stack): Promise<void> {
     await this.go("/");
@@ -324,7 +347,7 @@ export function example(
   const dir = fileURLToPath(new URL(`../../engine/packages/${name}/`, import.meta.url).href);
   const files = Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => /\.(ts|json)$/.test(f))
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html"].includes(f))
       .map((f) => [f, readFileSync(dir + f, "utf8")]),
   );
   return {

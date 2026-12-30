@@ -1,3 +1,4 @@
+import { secretOf } from "@sunshine/capabilities/sign";
 import type { RequestState } from "@sunshine/shared/views";
 import { newSecret, secretHash } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
@@ -33,7 +34,7 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   const { request, assertion, sealed, locked } = parsed.data;
   const before = await stored(env, request.id);
   if (before !== null) return before;
-  const deadline = Date.parse(request.expires_at);
+  const deadline = Date.parse(request.expiresAt);
   if (deadline <= Date.now()) throw new Refusal(400, "请求已经过期，请再试一次");
   if (deadline > Date.now() + (secondsFor(request.kind) + 30) * 1000)
     throw new Refusal(400, "请求的有效期太长");
@@ -43,10 +44,12 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
     if (who?.role !== "owner") throw new Refusal(403, "没有管理员的通行密钥验证");
   }
   if (SEALED.has(request.kind) !== (sealed !== null)) throw new Refusal(400, "签名和请求对不上");
-  const keeps = request.kind === "add_key" && request.role === "trade";
+  const kept = request.kind === "addKey" ? secretOf(request.capability, request.secret) : null;
+  if (request.kind === "addKey" && kept === null) throw new Refusal(400, "没有这种密钥");
+  const keeps = kept?.signing === "manual";
   if (keeps !== (locked !== null)) throw new Refusal(400, "密钥和请求对不上");
   const insert = env.DB.prepare(
-    "INSERT INTO requests (id, kind, target, request, assertion, sealed, state, deadline, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO requests (id, kind, target, request, assertion, sealed, state, deadline, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).bind(
     request.id,
     request.kind,
@@ -55,7 +58,7 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
     assertion && JSON.stringify(assertion),
     sealed && JSON.stringify(sealed),
     initial("request"),
-    request.expires_at,
+    request.expiresAt,
     iso(),
   );
   const keep =
@@ -90,10 +93,10 @@ export async function finish(env: Env, id: string, ok: boolean, text: string): P
 
 async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
   const db = env.DB;
-  if (r.kind === "remove_agent" || r.kind === "remove_viewer") {
+  if (r.kind === "removeAgent" || r.kind === "removeViewer") {
     const moved = await move(
       db,
-      r.kind === "remove_agent" ? "agent" : "viewer",
+      r.kind === "removeAgent" ? "agent" : "viewer",
       r.target,
       "REMOVED",
     );
@@ -115,17 +118,17 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
     iso(Date.now() + 7 * DAY),
     iso(),
   ];
-  if (r.kind === "add_agent")
+  if (r.kind === "addAgent")
     await db
       .prepare(
-        "INSERT INTO agents (id, name, credential_hash, deadline, created_at, state) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO agents (id, name, credentialHash, deadline, createdAt, state) VALUES (?, ?, ?, ?, ?, ?)",
       )
       .bind(...row, initial("agent"))
       .run();
   else
     await db
       .prepare(
-        "INSERT INTO users (id, name, invite_hash, deadline, created_at, state, role) VALUES (?, ?, ?, ?, ?, ?, 'viewer')",
+        "INSERT INTO users (id, name, inviteHash, deadline, createdAt, state, role) VALUES (?, ?, ?, ?, ?, ?, 'viewer')",
       )
       .bind(...row, initial("viewer"))
       .run();

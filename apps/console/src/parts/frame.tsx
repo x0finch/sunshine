@@ -189,6 +189,8 @@ export function Thing(p: {
   title: string;
   back: string;
   more?: ReactNode;
+  /** In place of `more`: what is done with it opens elsewhere, such as in a sheet. */
+  onMore?: () => void;
   children: ReactNode;
 }) {
   const head = useRef<HTMLDivElement>(null);
@@ -221,6 +223,16 @@ export function Thing(p: {
           )}
         </div>
         {p.more && <More>{p.more}</More>}
+        {p.onMore && (
+          <GlassButton
+            aria-label="更多"
+            aria-haspopup="dialog"
+            onClick={p.onMore}
+            className="size-11! px-0! [&_svg]:size-5!"
+          >
+            <Ellipsis />
+          </GlassButton>
+        )}
       </Top>
       <div ref={head} className="px-5">
         <p className="text-[0.8125rem] text-dim">

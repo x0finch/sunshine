@@ -66,7 +66,7 @@ export async function tell(env: Env): Promise<void> {
       .prepare(
         `SELECT seq, id, text, message, state, count, tries,
            (SELECT MIN(seq) FROM notices x WHERE x.state = 'pending' AND x.about = n.about AND x.seq > n.seq) later,
-           about = 'engine_link' AND (SELECT state FROM engine_link WHERE id = 'engine') = 'online'
+           about = 'engineLink' AND (SELECT state FROM engineLink WHERE id = 'engine') = 'online'
              AND id LIKE 'gone-%' over
          FROM notices n WHERE ${DUE} ORDER BY seq LIMIT 1`,
       )
@@ -77,7 +77,7 @@ export async function tell(env: Env): Promise<void> {
       const tries = n.tries + 1;
       const wait = Math.min(600, 5 * 4 ** n.tries) * 1000;
       return move(db, "notice", n.id, "ERROR", {
-        guards: { tries_left: tries < TRIES },
+        guards: { triesLeft: tries < TRIES },
         and: db
           .prepare("UPDATE notices SET tries = ?, due = ? WHERE seq = ? AND changes() > 0")
           .bind(tries, iso(Date.now() + wait), n.seq),

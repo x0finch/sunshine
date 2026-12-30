@@ -1,123 +1,132 @@
 // An agent's desk: the agent decides, this code keeps it to what the owner set.
 //
-// It hears {do: "nothing" | "buy" | "sell", why: "...", instrument: "BTC-USD-...-C", size: "1"}. It
-// buys only BTC options, within the budget and the day's count, and sells only what it holds. It
-// counts in BTC, the coin these options are priced and settled in.
+// It hears the action `idea` with {do: "nothing" | "buy" | "sell", why: "...",
+// instrument: "BTC-USD-...-C", size: "1"}. It buys only BTC options, within the budget and the day's
+// count, and sells only what it holds. It counts in BTC, the coin these options are priced and
+// settled in. It needs no states: an order that is out is `asked`, and there is one at a time.
 import Decimal from "decimal.js";
-import type { Context, EndedOrder } from "sunshine";
+import type { Context, EndedOrder, Owned, Reducer } from "sunshine";
 
-const RIGHTS: Record<string, string> = { C: "看涨", P: "看跌" };
+type Order = Parameters<Context["okx"]["proposeOrder"]>[0]["order"];
+
+interface Held {
+  size: string;
+  cost: string;
+  worth: string | null;
+}
+interface State {
+  asked: { id: string; do: "buy" | "sell"; instrument: string; size: string; cost: string } | null;
+  held: Record<string, Held>;
+  banked: string;
+  ideas: { why: string; result: string }[];
+  count: { day: string; orders: number };
+  funds: number;
+  summary: string;
+}
+type Now = State & Readonly<Owned>;
+export const initial: State = {
+  ...{ asked: null, held: {}, banked: "0", ideas: [], count: { day: "", orders: 0 } },
+  ...{ funds: 0, summary: "等 Agent" },
+};
+
 const plain = (value: Decimal.Value): string => new Decimal(value).toFixed();
-const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
-/** BTC-USD-270121-100000-C as a person says it. */
-function named(instrument: string): string {
-  const [coin, , day, strike, right] = instrument.split("-") as [
-    string,
-    string,
-    string,
-    string,
-    string,
-  ];
-  return `${coin} ${Number(strike).toLocaleString("en-US")} ${RIGHTS[right]} ${Number(day.slice(2, 4))} 月 ${Number(day.slice(4))} 日`;
+export const reducer: Reducer<State> = async (state, action, ctx) => {
+  if (action.type === "start") {
+    if (state.asked) await ctx.okx.followOrder({ orderId: state.asked.id });
+    return;
+  }
+  const day = ctx.now.toISOString().slice(0, 10);
+  if (state.count.day !== day) state.count = { day, orders: 0 };
+  if (action.type === "idea") await hear(state, action.from, action.message, ctx);
+  if (action.type === "orderEnded") ended(state, action.order);
+  await value(state, ctx);
+  state.summary = state.asked ? "等你签名" : "等 Agent";
+};
+
+type Said = Record<string, unknown>;
+async function hear(state: Now, from: string, message: Said, ctx: Context): Promise<void> {
+  const why = (typeof message.why === "string" ? message.why : "").trim().slice(0, 300);
+  if (!why) return ctx.log(`${from} 没有说理由，没有理会`);
+  let result: string;
+  try {
+    result = await answer(state, message, `${from}：${why}`, ctx);
+  } catch (e) {
+    // The platform's own refusal is an error too; the agent reads why in the list.
+    result = `没有提单：${(e as Error).message}`;
+  }
+  state.ideas = [{ why, result }, ...state.ideas].slice(0, 20);
+  ctx.log(`${from}：${why}（${result}）`);
 }
 
-export class Strategy {
-  hear(ctx: Context, sender: string, message: Record<string, any>): void {
-    const why = String(message.why ?? "")
-      .trim()
-      .slice(0, 300);
-    if (!why) return ctx.log(`${sender} 没有说理由，没有理会`);
-    const result = this.answer(ctx, message, `${sender}：${why}`);
-    ctx.memory.ideas = [[why, result], ...(ctx.memory.ideas ?? [])].slice(0, 20);
-    ctx.log(`${sender}：${why}（${result}）`);
-    this.tick(ctx);
-  }
+async function answer(state: Now, message: Said, why: string, ctx: Context): Promise<string> {
+  const { do: what, instrument, size } = message;
+  if (what === "nothing") return "不动";
+  if (what !== "buy" && what !== "sell") return `看不懂：${JSON.stringify(what)}`;
+  if (typeof instrument !== "string" || !instrument.startsWith("BTC-USD-"))
+    return "只做 BTC 的币本位期权";
+  if (state.asked) return "上一张单还没有结束";
+  if (state.count.orders >= state.perDay) return "今天提的单够多了";
+  const { price, unit } = await quote(ctx, instrument, what === "buy" ? "askPx" : "bidPx");
+  if (price === null) return "这个合约现在没有报价";
+  const many = plain(String(size));
+  const cost = price.mul(unit).mul(many);
+  if (what === "buy" && cost.gt(state.budget))
+    return `要花 ${plain(cost)} BTC，超过你设的 ${state.budget} BTC`;
+  const order: Order = { instrument, side: what, size: many, price: plain(price) };
+  const kind = what === "buy" ? "open" : "close";
+  const { orderId: id } = await ctx.okx.proposeOrder({ kind, order, why, minutes: 30 });
+  state.asked = { id, do: what, instrument, size: many, cost: plain(cost) };
+  state.count.orders += 1;
+  return `提了 #${id}`;
+}
 
-  answer(ctx: Context, message: Record<string, any>, why: string): string {
-    const action = message.do;
-    if (action === "nothing") return "不动";
-    if (action !== "buy" && action !== "sell") return `看不懂：${action}`;
-    try {
-      return this.propose(ctx, action, message, why);
-    } catch (e) {
-      // The platform's own refusal is an error too; the agent reads why in the table.
-      return `没有提单：${(e as Error).message}`;
-    }
+function ended(state: Now, order: EndedOrder): void {
+  const { asked, held } = state;
+  if (asked?.id !== order.id) return;
+  state.asked = null;
+  if (order.result !== "filled") return;
+  const had = held[asked.instrument] ?? { size: "0", cost: "0", worth: null };
+  const [size, cost] = [new Decimal(had.size), new Decimal(had.cost)];
+  if (asked.do === "buy") {
+    const more = { size: plain(size.plus(asked.size)), cost: plain(cost.plus(asked.cost)) };
+    held[asked.instrument] = { ...more, worth: null };
+    return;
   }
+  const sold = cost.mul(asked.size).div(size);
+  state.banked = plain(new Decimal(state.banked).plus(asked.cost).minus(sold));
+  if (size.lte(asked.size)) delete held[asked.instrument];
+  else {
+    const left = { size: plain(size.minus(asked.size)), cost: plain(cost.minus(sold)) };
+    held[asked.instrument] = { ...left, worth: null };
+  }
+}
 
-  order(ctx: Context, order: EndedOrder): void {
-    const { asked } = ctx.memory;
-    delete ctx.memory.asked;
-    if (order.state === "filled" && asked) {
-      const held = (ctx.memory.held ??= {});
-      const had = held[asked.instrument] ?? { size: "0", cost: "0" };
-      const [before, cost] = [new Decimal(had.size), new Decimal(had.cost)];
-      if (asked.do === "buy")
-        held[asked.instrument] = {
-          size: plain(before.plus(asked.size)),
-          cost: plain(cost.plus(asked.cost)),
-        };
-      else {
-        const sold = cost.mul(asked.size).div(before);
-        const banked = new Decimal(ctx.memory.banked ?? 0).plus(asked.cost).minus(sold);
-        ctx.memory.banked = plain(banked);
-        if (before.lte(asked.size)) delete held[asked.instrument];
-        else
-          held[asked.instrument] = {
-            size: plain(before.minus(asked.size)),
-            cost: plain(cost.minus(sold)),
-          };
-      }
-    }
-    ctx.move("ended");
-    this.tick(ctx);
-  }
+/** The best price of one BTC in BTC, and how many BTC one contract is. */
+async function quote(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
+  const ticker = await ctx.okx.readMarket({
+    path: "/api/v5/market/ticker",
+    query: { instId: instrument },
+  });
+  const [row] = ticker as { askPx: string; bidPx: string }[];
+  const instFamily = instrument.split("-").slice(0, 2).join("-");
+  const query = { instType: "OPTION", instFamily, instId: instrument };
+  const instruments = await ctx.okx.readMarket({ path: "/api/v5/public/instruments", query });
+  const [made] = instruments as { ctVal: string; ctMult: string }[];
+  const price = new Decimal(row?.[side] || 0);
+  return {
+    price: price.gt(0) ? price : null,
+    unit: new Decimal(made!.ctVal).mul(made!.ctMult),
+  };
+}
 
-  tick(ctx: Context): void {
-    let funds: Decimal | null = new Decimal(ctx.params.capital).plus(ctx.memory.banked ?? 0);
-    const rows: string[][] = [];
-    for (const [name, had] of Object.entries<any>(ctx.memory.held ?? {})) {
-      const { price, unit } = this.price(ctx, name, "bidPx");
-      const value = price && price.mul(unit).mul(had.size);
-      const now = value === null ? "没有买价" : `${plain(value)} BTC`;
-      rows.push([named(name), had.size, `${plain(had.cost)} BTC`, now]);
-      funds = funds && value && funds.plus(value).minus(had.cost);
-    }
-    ctx.report({ today: this.today(ctx), ideas: ctx.memory.ideas ?? [], position: rows });
-    // Without a price for what it holds, what it has is not known: the last figure stands.
-    if (funds !== null) ctx.metric("funds", funds);
+async function value(state: Now, ctx: Context): Promise<void> {
+  let funds: Decimal | null = new Decimal(state.capital).plus(state.banked);
+  for (const [instrument, had] of Object.entries(state.held)) {
+    const { price, unit } = await quote(ctx, instrument, "bidPx");
+    had.worth = price && plain(price.mul(unit).mul(had.size));
+    funds = funds && had.worth ? funds.plus(had.worth).minus(had.cost) : null;
   }
-
-  today(ctx: Context): number {
-    const [day, count] = ctx.memory.count ?? ["", 0];
-    return day === dayOf(ctx.now) ? count : 0;
-  }
-
-  /** The best price of one BTC in BTC, and how many BTC one contract is. */
-  price(ctx: Context, instrument: string, side: "askPx" | "bidPx") {
-    const quote = ctx.read("/api/v5/market/ticker", { instId: instrument }).data[0][side];
-    const instFamily = instrument.split("-").slice(0, 2).join("-");
-    const query = { instType: "OPTION", instFamily, instId: instrument };
-    const row = ctx.read("/api/v5/public/instruments", query).data[0];
-    const price = new Decimal(quote || 0);
-    return { price: price.gt(0) ? price : null, unit: new Decimal(row.ctVal).mul(row.ctMult) };
-  }
-
-  propose(ctx: Context, action: "buy" | "sell", message: Record<string, any>, why: string): string {
-    const [instrument, size] = [String(message.instrument), new Decimal(message.size)];
-    if (!instrument.startsWith("BTC-USD-")) return "只做 BTC 的币本位期权";
-    if (this.today(ctx) >= ctx.params.per_day) return "今天提的单够多了";
-    const { price, unit } = this.price(ctx, instrument, action === "buy" ? "askPx" : "bidPx");
-    if (price === null) return "这个合约现在没有报价";
-    const cost = price.mul(unit).mul(size);
-    if (action === "buy" && cost.gt(ctx.params.budget))
-      return `要花 ${plain(cost)} BTC，超过你设的 ${ctx.params.budget} BTC`;
-    const order = { instrument, side: action, size: plain(size), price: plain(price) };
-    const id = ctx.propose(action === "buy" ? "open" : "close", order, why, 30);
-    ctx.memory.asked = { do: action, instrument, size: plain(size), cost: plain(cost) };
-    ctx.memory.count = [dayOf(ctx.now), this.today(ctx) + 1];
-    ctx.move("proposed");
-    return `提了 #${id}`;
-  }
+  // Without a price for what it holds, what it has is not known: the last figure stands.
+  if (funds !== null) state.funds = funds.toNumber();
 }

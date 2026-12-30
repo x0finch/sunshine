@@ -2,29 +2,32 @@ import { queries } from "@/api";
 import { useAsk } from "@/parts/confirm";
 import type { KeyRecord } from "@sunshine/shared/records";
 import { Input, Pick } from "@/parts/controls";
-import { VENUE_IDS, venueName, VENUES } from "@sunshine/venues/request";
-import { initial, label, step } from "@sunshine/shared/machine";
-import {
-  challengeText,
-  keyBinding,
-  type Envelope,
-  type OwnerRequest,
-} from "@sunshine/shared/requests";
-import { seal } from "@sunshine/shared/seal";
+import { exchangeName, secretWord, signerOf, SIGNERS } from "@sunshine/capabilities/sign";
+import { label } from "@sunshine/shared/machine";
+import { type Envelope } from "@sunshine/shared/requests";
 import type { KeysPage } from "@sunshine/shared/views";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, send, useMe } from "@/api";
+import { useRunning, useEach } from "@/machine";
 import { Do, Sheet } from "@/parts/sheet";
-import { ROLE, USE_OF, type Role } from "@/words";
-import { lock, NoPrf, NotSeen, timed, touch, whyUnsigned, wipe } from "./vault";
+import { useOf } from "@/words";
+import { alone } from "@sunshine/signing/alone";
+import { addKey } from "@sunshine/signing/envelopes";
+import { NoPrf, NotSeen } from "@sunshine/signing/vault";
+import { whyUnsigned } from "./why";
 
-/** Puts one exchange key into the library. A trade key leaves this device only locked; a read-only
- * key only sealed for the engine. */
+const NAMES = Object.entries(SIGNERS).map(([id, { name }]) => [id, name] as const);
+
+const secretsOf = (capability: string) => Object.keys(signerOf(capability)!.secrets);
+
+/** Puts one exchange key into the library. One the owner signs with leaves this device only locked;
+ * one the engine signs with only sealed for the engine. */
 export function AddKey(p: {
   library: KeysPage;
-  role: Role;
+  /** The one that is missing; without it, the first there is. */
+  wanted?: { capability: string; secret: string };
   onClose: () => void;
   /** Called once the library shows it. */
   onAdded?: (id: string) => void;
@@ -32,26 +35,20 @@ export function AddKey(p: {
   const { library, onClose } = p;
   const me = useMe();
   const client = useQueryClient();
-  const [role, setRole] = useState(p.role);
-  const trade = role === "trade";
   const [name, setName] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [wrong, setWrong] = useState<Record<string, string>>({});
+  const [sheet, at] = useRunning("keySheet");
   const [unnamed, setUnnamed] = useState<KeyRecord | null>(null);
   const [called, setCalled] = useState("");
   const ask = useAsk();
-  const [state, setState] = useState(() => initial("confirm_dialog"));
-  const now = useRef(state);
-  const move = (event: string) => {
-    const next = step("confirm_dialog", now.current, event);
-    if (next === null) return false;
-    now.current = next.state;
-    setState(next.state);
-    return true;
-  };
-  const [venue, setVenue] = useState(VENUE_IDS[0]!);
-  const { keyFields } = VENUES[venue];
-  if (!library.seal_key)
+  const { state, send: move, again, now } = useEach("confirmDialog");
+  useLayoutEffect(alone, []);
+  const [capability, setCapability] = useState<string>(p.wanted?.capability ?? NAMES[0]![0]);
+  const [secretName, setSecretName] = useState(p.wanted?.secret ?? secretsOf(capability)[0]!);
+  const exchange = signerOf(capability)!;
+  const { fields: keyFields } = exchange.secrets[secretName]!;
+  if (!library.sealKey)
     return <Sheet open onClose={onClose} title="引擎还没连上，连上后才能添加密钥" />;
 
   const save = async () => {
@@ -72,31 +69,9 @@ export function AddKey(p: {
     setWrong({});
     let envelope: Envelope;
     try {
-      const times = timed(await clockAhead());
-      const request: Extract<OwnerRequest, { kind: "add_key" }> = {
-        id: crypto.randomUUID(),
-        kind: "add_key",
-        target: crypto.randomUUID(),
-        name: name.trim(),
-        role,
-        venue,
-        ...times,
-      };
-      const { assertion, secret } = await touch(await challengeText(request), me.rp_id);
-      // The engine learns whose trade key it is from one signed question, never from the key.
-      try {
-        const told = trade
-          ? await VENUES[venue].signQuery(VENUES[venue].buildKeyInfoQuery(), key, request.signed_at)
-          : key;
-        envelope = {
-          request,
-          assertion,
-          sealed: await seal(library.seal_key, told, await keyBinding(request)),
-          locked: trade ? await lock(request.target, key, secret, assertion.credentialId) : null,
-        };
-      } finally {
-        wipe(secret);
-      }
+      const ahead = await clockAhead();
+      const given = { name: name.trim(), capability, secret: secretName, key };
+      envelope = await addKey(given, { rpId: me.rpId, engine: library.sealKey, ahead });
     } catch (e) {
       move("SIGN_FAILED");
       const [title, description] =
@@ -116,13 +91,16 @@ export function AddKey(p: {
       if (r.state === "applied") {
         // The sheet may stay to ask for a name; what was typed must not stay with it.
         setValues({});
-        toast.success(`${ROLE[role]}密钥${name.trim() && `“${name.trim()}”`} 已添加`);
+        toast.success(
+          `${secretWord(capability, secretName)}密钥${name.trim() && `“${name.trim()}”`} 已添加`,
+        );
         await client.invalidateQueries();
         const { target } = envelope.request;
         p.onAdded?.(target);
         const added = client.getQueryData(queries.keys.queryKey)?.keys.find((k) => k.id === target);
-        if (!added || added.account_name) return onClose();
-        return setUnnamed(added);
+        if (!added || added.accountName) return onClose();
+        setUnnamed(added);
+        return sheet.send("ADDED_UNNAMED");
       }
       move(r.state === "expired" ? "EXPIRED" : "RECEIVED");
       const at = r.state !== "expired" && keyFields.find((f) => f.wrong === r.answer);
@@ -132,13 +110,10 @@ export function AddKey(p: {
       move("RECEIVED");
       toast.error(e instanceof ApiError ? e.message : "提交时出错了");
     }
-    if (now.current !== "undelivered") {
-      now.current = initial("confirm_dialog");
-      setState(now.current);
-    }
+    if (now() !== "undelivered") again();
   };
 
-  if (unnamed) {
+  if (at === "naming" && unnamed) {
     const usual = `账户@${unnamed.account.slice(-4)}`;
     const chosen = called.trim() || usual;
     return (
@@ -166,7 +141,7 @@ export function AddKey(p: {
               button: "保存",
               wish: {
                 kind: "rename",
-                target: `account:${unnamed.venue}:${unnamed.account}`,
+                target: `account:${unnamed.capability}:${unnamed.account}`,
                 name: chosen,
               },
               done: called.trim() ? `账户“${chosen}” 已起名` : `${chosen} 已保存`,
@@ -175,7 +150,7 @@ export function AddKey(p: {
           }}
         >
           <p className="text-muted-foreground">
-            {venueName(unnamed.venue)} 只给了编号，尾号 {unnamed.account.slice(-4)}
+            {exchangeName(unnamed.capability)} 只给了编号，尾号 {unnamed.account.slice(-4)}
             。起个名字，以后好认。
           </p>
           <Input
@@ -184,7 +159,7 @@ export function AddKey(p: {
             aria-label="账户名字"
             placeholder={usual}
             value={called}
-            onChange={(e) => setCalled(e.target.value)}
+            onValueChange={setCalled}
           />
         </form>
       </Sheet>
@@ -200,7 +175,7 @@ export function AddKey(p: {
       foot={
         <>
           <Do signs form="key" disabled={state !== "asking"}>
-            {state === "asking" ? "加密保存" : label("confirm_dialog", state)}
+            {state === "asking" ? "加密保存" : label("confirmDialog", state)}
           </Do>
         </>
       }
@@ -213,14 +188,17 @@ export function AddKey(p: {
           void save();
         }}
       >
-        {VENUE_IDS.length > 1 && (
+        {NAMES.length > 1 && (
           <div className="flex items-center justify-between">
             交易所
             <Pick
               label="交易所"
-              value={venue}
-              items={VENUE_IDS.map((id) => [id, VENUES[id].name])}
-              set={setVenue}
+              value={capability}
+              items={NAMES}
+              set={(to) => {
+                setCapability(to);
+                setSecretName(secretsOf(to)[0]!);
+              }}
             />
           </div>
         )}
@@ -228,12 +206,9 @@ export function AddKey(p: {
           用途
           <Pick
             label="用途"
-            value={role}
-            items={[
-              ["read", USE_OF.read],
-              ["trade", USE_OF.trade],
-            ]}
-            set={setRole}
+            value={secretName}
+            items={secretsOf(capability).map((name) => [name, useOf(capability, name)] as const)}
+            set={setSecretName}
           />
         </div>
         {keyFields.map((f) => (
@@ -249,8 +224,8 @@ export function AddKey(p: {
               enterKeyHint="next"
               spellCheck={false}
               value={values[f.name] ?? ""}
-              onChange={(e) => {
-                setValues((v) => ({ ...v, [f.name]: e.target.value }));
+              onValueChange={(typed) => {
+                setValues((v) => ({ ...v, [f.name]: typed }));
                 setWrong(({ [f.name]: _, ...rest }) => rest);
               }}
             />
@@ -268,7 +243,7 @@ export function AddKey(p: {
             maxLength={40}
             placeholder="可选"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
           />
         </label>
       </form>

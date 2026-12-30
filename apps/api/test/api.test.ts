@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
-import { watcher } from "../../../packages/shared/test/samples.ts";
+import { looker as watcher } from "../../../packages/strategy/test/samples.ts";
 import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
@@ -34,7 +34,7 @@ beforeAll(async () => {
   w = await start();
   owner = await setUp(w);
   viewer = await join(w, await add(w, owner, "invite", "林晓"));
-  agent = await add(w, owner, "add_agent", "claude");
+  agent = await add(w, owner, "addAgent", "claude");
   await tool(w, agent, "list_strategies");
 }, 60_000);
 afterAll(() => w.mf.dispose());
@@ -113,9 +113,9 @@ describe("what the owner asks", () => {
     expect((await send(await owner.key.sign(r))).status).toBe(200);
   });
   it("a signature on an order made on another site does not count", async () => {
-    const r = request("sign_order", "1", {
+    const r = request("signOrder", "1", {
       hash: "0".repeat(64),
-      signed_at: new Date().toISOString(),
+      signedAt: new Date().toISOString(),
     });
     const sealed = { key: "k", iv: "i", data: "d" };
     const from = async (origin: string) =>
@@ -129,15 +129,17 @@ describe("what the owner asks", () => {
     expect(await from(ORIGIN)).toBe(200);
   });
   it("a trade key is kept locked for the owner alone, and goes when the engine drops the key", async () => {
-    const add = (role: string) =>
-      request("add_key", crypto.randomUUID(), {
+    const add = (secret: string) =>
+      request("addKey", crypto.randomUUID(), {
         name: "主账户",
-        role,
-        venue: "okx",
-        signed_at: new Date().toISOString(),
+        secret,
+        capability: "okx",
+        signedAt: new Date().toISOString(),
       });
     const [trade, read] = [add("trade"), add("read")];
     for (const r of [trade, read]) expect((await ask(w, owner, r)).status).toBe(200);
+    // What a key is for its exchange says, and this one has no such key.
+    expect((await ask(w, owner, add("constructor"))).status).toBe(400);
     const path = `/api/keys/${trade.target}/locked`;
     expect(await json(w.call(path, { as: owner }))).toMatchObject({ data: "locked" });
     expect((await w.call(path, { as: viewer })).status).toBe(403);
@@ -147,7 +149,14 @@ describe("what the owner asks", () => {
     const said = (rev: number, state: string) => ({
       rev,
       kind: "key",
-      data: { id: trade.target, state, name: "主账户", role: "trade", venue: "okx", account: "1" },
+      data: {
+        id: trade.target,
+        state,
+        name: "主账户",
+        secret: "trade",
+        capability: "okx",
+        account: "1",
+      },
     });
     await sync(w, [said(900, "usable")]);
     const page = (await json(w.call("/api/keys", { as: owner }))) as { keys: { id: string }[] };
@@ -158,7 +167,7 @@ describe("what the owner asks", () => {
   });
   it("the emergency stop waits a day for the engine, and nothing else may", async () => {
     const long = 80_000;
-    expect((await ask(w, owner, request("reject_order", "9", {}, long))).status).toBe(400);
+    expect((await ask(w, owner, request("rejectOrder", "9", {}, long))).status).toBe(400);
     const r = request("stop", "engine", {}, long);
     expect((await ask(w, owner, r)).status).toBe(200);
     const stopping = async () =>
@@ -260,17 +269,17 @@ describe("an agent", () => {
     ).rejects.toThrow("never changes");
   });
   it("removed, its credential stops at once and what it submitted stays", async () => {
-    const codex = await add(w, owner, "add_agent", "codex");
+    const codex = await add(w, owner, "addAgent", "codex");
     expect((await tool(w, codex, "guide")).error).toBe(false);
     const { agents } = await json<People>(w.call("/api/people", { as: owner }));
     const id = agents.find((a) => a.name === "codex")!.id;
-    expect(await json(ask(w, owner, request("remove_agent", id)))).toMatchObject({
+    expect(await json(ask(w, owner, request("removeAgent", id)))).toMatchObject({
       state: "applied",
     });
     expect((await tool(w, codex, "guide")).text).toContain("401");
   });
   it("whose credential was never used in time cannot use it", async () => {
-    const late = await add(w, owner, "add_agent", "late");
+    const late = await add(w, owner, "addAgent", "late");
     await w.db
       .prepare("UPDATE agents SET deadline = '2026-01-01T00:00:00.000Z' WHERE name = 'late'")
       .run();
@@ -278,12 +287,19 @@ describe("an agent", () => {
   });
 });
 
+it("the page of a version is for whoever reads, and comes apart from the rest", async () => {
+  const at = "/api/versions/vol-watch@1/page";
+  expect(await json(w.call(at, { as: viewer }))).toEqual({ html: watcher()["page.html"] });
+  expect((await w.call("/api/versions/none@1/page", { as: viewer })).status).toBe(404);
+  expect((await w.call(at)).status).toBe(401);
+});
+
 describe("what the engine reports", () => {
   const at = new Date().toISOString();
   const strategy = (rev: number, state: string) => ({
     rev,
     kind: "strategy",
-    data: { id: "vol-watch", name: "监控", state, params: {}, report: {}, updated_at: at },
+    data: { id: "vol-watch", name: "监控", state, params: {}, report: {}, updatedAt: at },
   });
   const uploads = [
     strategy(10, "running"),
@@ -291,7 +307,7 @@ describe("what the engine reports", () => {
       rev: 11,
       kind: "transition",
       data: {
-        machine: "strategy_run",
+        machine: "strategyRun",
         id: "vol-watch",
         seq: 1,
         event: "HEARTBEAT",
@@ -309,7 +325,14 @@ describe("what the engine reports", () => {
     {
       rev: 14,
       kind: "version",
-      data: { id: "vol-watch@1", state: "current", blocked: "", dropped: [], result: 12.5 },
+      data: {
+        id: "vol-watch@1",
+        state: "current",
+        blocked: "",
+        dropped: [],
+        result: 12.5,
+        display: true,
+      },
     },
     {
       rev: 15,
@@ -386,7 +409,7 @@ describe("what the engine reports", () => {
     expect((await w.call("/api/funds?offset=x", { as: viewer })).status).toBe(400);
   });
   it("has an emergency stop before whatever else waits", async () => {
-    for (let i = 0; i < 7; i++) await ask(w, owner, request("reject_order", String(2000 + i)));
+    for (let i = 0; i < 7; i++) await ask(w, owner, request("rejectOrder", String(2000 + i)));
     const stop = request("stop", "engine");
     await ask(w, owner, stop);
     const { requests } = await sync(w);
@@ -409,18 +432,18 @@ describe("what the engine reports", () => {
     expect(answered.size).toBeGreaterThanOrEqual(8);
   });
   it("says whom it knows: an older one says nothing, and another's key is not the owner's", async () => {
-    const engine = { stop: "running", demo: false, seal_key: "k", version: "3" };
+    const engine = { stop: "running", sealKey: "k", version: "3" };
     let rev = 500;
     const knows = async (data: object) => {
       await sync(w, [{ rev: rev++, kind: "engine", data: { ...engine, ...data } }]);
-      return (await json<Board>(w.call("/api/board", { as: owner }))).knows_owner;
+      return (await json<Board>(w.call("/api/board", { as: owner }))).knowsOwner;
     };
     expect(await knows({})).toBe(false);
     expect(await knows({ owner: [viewer.key.id] })).toBe(false);
     expect(await knows({ owner: [owner.key.id] })).toBe(true);
   });
   it("stops: the console says the engine is offline, and online again after its next call", async () => {
-    await w.db.prepare("UPDATE engine_link SET last_seen = '2026-01-01T00:00:00.000Z'").run();
+    await w.db.prepare("UPDATE engineLink SET lastSeen = '2026-01-01T00:00:00.000Z'").run();
     expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("offline");
     await sync(w);
     expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("online");
@@ -429,7 +452,7 @@ describe("what the engine reports", () => {
 
 it("a viewer removed is out at once", async () => {
   const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
-  await ask(w, owner, request("remove_viewer", viewers.find((v) => v.name === "林晓")!.id));
+  await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "林晓")!.id));
   expect((await w.call("/api/board", { as: viewer })).status).toBe(401);
 });
 it("signs in again with the passkey, and a challenge is answered once", async () => {
@@ -444,16 +467,11 @@ it("signs in again with the passkey, and a challenge is answered once", async ()
 });
 it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {
   const guide = (await tool(w, agent, "guide")).text;
-  const { example } = await import("../src/example.ts");
-  const { source } = await import("../scripts/write-example.ts");
-  const { runInNewContext } = await import("node:vm");
-  const fresh = runInNewContext(
-    source().replace(/export const example.*? = /, "x = "),
-    {},
-  ) as object;
-  expect(JSON.stringify(fresh)).toBe(JSON.stringify(example));
-  expect(guide).toContain(example["strategy.ts"]);
+  const { example, types } = await import("../src/example.ts");
+  const { parts } = await import("../scripts/write-example.ts");
+  expect({ example, types }).toEqual(parts());
+  for (const text of [...Object.values(example), types]) expect(guide).toContain(text);
   expect(
     JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
-  ).toMatchObject({ ok: true });
+  ).toMatchObject({ ok: true, "types.d.ts": expect.stringContaining("alertIv: number") });
 });

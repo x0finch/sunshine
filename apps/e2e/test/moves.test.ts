@@ -146,7 +146,7 @@ it("what a list said of a thing stands on its page before the rest is read", asy
 });
 
 it("the key of the keyboard goes from field to field, and the last one is done", async () => {
-  await d.owner.go("/keys?add=read");
+  await d.owner.go("/keys?add=true");
   const field = (name: string) => d.owner.page.getByLabel(name);
   await field("API Key").press("Enter");
   expect(await field("Secret Key").evaluate((e) => e === document.activeElement)).toBe(true);

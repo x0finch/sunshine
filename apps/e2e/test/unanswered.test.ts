@@ -5,7 +5,7 @@ const d = drill((d) => d.trading());
 
 it("no answer from the exchange: it looks, does not send again, then asks for a new signature", async () => {
   const id = await d.next();
-  const { sent } = await d.s.okx({ mode: "lost_absent" });
+  const { sent } = await d.s.okx({ mode: "lostAbsent" });
   await d.owner.sign(id);
   await d.owner.status("只查询，不重发");
   await d.shot(d.owner, "phone-checking");

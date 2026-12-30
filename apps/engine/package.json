@@ -10,9 +10,11 @@
   },
   "dependencies": {
     "@simplewebauthn/server": "^14.2.1",
+    "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
-    "@sunshine/venues": "workspace:*",
-    "decimal.js": "^10.6.0"
+    "@sunshine/strategy": "workspace:*",
+    "decimal.js": "^10.6.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@types/bun": "^1.3.0",

@@ -4,9 +4,10 @@ import {
   preloadSchemas,
   type CallToolResult,
 } from "@modelcontextprotocol/server";
-import { hashOf, hex } from "@sunshine/shared/bytes";
+import { canonical, hex, sha256, utf8 } from "@sunshine/shared/bytes";
 import { initial } from "@sunshine/shared/machine";
-import { readPackage } from "@sunshine/shared/package";
+import { readPackage } from "@sunshine/strategy/package";
+import { typesOf } from "@sunshine/strategy/permissions";
 import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
 import { z } from "zod";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
@@ -16,7 +17,7 @@ import { readRequest } from "./requests.ts";
 
 const Files = z
   .record(z.string().max(60), z.string())
-  .describe("File name to its whole text: strategy.ts, manifest.json and ui.json");
+  .describe("File name to its whole text: strategy.ts, manifest.json and page.html");
 
 export async function submit(
   env: Env,
@@ -27,11 +28,7 @@ export async function submit(
 ) {
   const r = readPackage(files);
   if (!r.ok) throw new Refusal(400, r.problems.join("\n"));
-  const { id, type } = r.manifest;
-  const other = await env.DB.prepare("SELECT type FROM versions WHERE package = ? LIMIT 1")
-    .bind(id)
-    .first<string>("type");
-  if (other !== null && other !== type) throw new Refusal(409, `${id} is already a ${other}`);
+  const { id } = r.manifest;
   if (
     base !== "" &&
     (await env.DB.prepare("SELECT 1 FROM versions WHERE id = ? AND package = ?")
@@ -48,23 +45,15 @@ export async function submit(
     .first<string>("package");
   if (taken !== null)
     throw new Refusal(409, `the name ${r.manifest.name} is taken by ${taken}; choose another`);
-  const hash = hex(await hashOf(files));
+  // Written once for both: a package may be 384 KB, and a request has 10 ms.
+  const whole = canonical(files);
+  const hash = hex(await sha256(utf8(whole)));
   await env.DB.prepare(
-    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state)
-     SELECT ?1 || '@' || n, ?1, ?2, n, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM versions WHERE package = ?1) WHERE true
+    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state)
+     SELECT ?1 || '@' || n, ?1, 'strategy', n, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM versions WHERE package = ?1) WHERE true
      ON CONFLICT DO NOTHING`,
   )
-    .bind(
-      id,
-      type,
-      hash,
-      author,
-      base,
-      note,
-      JSON.stringify(files),
-      iso(),
-      initial("package_version"),
-    )
+    .bind(id, hash, author, base, note, whole, iso(), initial("packageVersion"))
     .run();
   const v = await env.DB.prepare("SELECT id, state FROM versions WHERE package = ? AND hash = ?")
     .bind(id, hash)
@@ -79,14 +68,22 @@ export async function submit(
 }
 
 /** Hands an agent's words to its strategy and waits a little for what became of them. */
-async function tell(env: Env, from: string, target: string, message: Record<string, unknown>) {
+async function tell(
+  env: Env,
+  from: string,
+  target: string,
+  action: string,
+  message: Record<string, unknown>,
+) {
   if (JSON.stringify(message).length > MAX_TELLING)
     throw new Refusal(400, "a message is at most 8000 characters");
   const id = crypto.randomUUID();
   const deadline = iso(Date.now() + REQUEST_SECONDS * 1000);
-  const telling = Telling.parse({ id, kind: "tell", target, from, message, expires_at: deadline });
+  const telling = Telling.parse({
+    ...{ id, kind: "tell", target, from, action, message, expiresAt: deadline },
+  });
   await env.DB.prepare(
-    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
+    "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
   )
     .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
     .run();
@@ -144,9 +141,15 @@ export const TOOLS = {
   read_version: tool({
     roles: ["agent"],
     title: "Read a version",
-    text: "The files of one version, and of the one it would replace.",
-    input: { version: z.string().max(80).describe("Such as vol-watch@3") },
-    run: async (a, env) => reads.versionPage(env, a.version),
+    text: "The files of one version, and of the one it would replace, without their page.html, which page: true gives by itself.",
+    input: {
+      version: z.string().max(80).describe("Such as vol-watch@3"),
+      page: z.boolean().default(false).describe("True for its page.html and nothing else"),
+    },
+    run: async (a, env) =>
+      a.page
+        ? ((await reads.versionHtml(env, a.version)).html ?? "It has none.")
+        : reads.versionPage(env, a.version),
   }),
   read_orders: tool({
     roles: ["agent"],
@@ -162,24 +165,28 @@ export const TOOLS = {
     input: { strategy },
     run: async (a, env) => reads.logs(env, a.strategy),
   }),
-  tell_strategy: tool({
+  tellStrategy: tool({
     roles: ["agent"],
     title: "Tell a strategy",
-    text: "Says something to a strategy of kind agent: its approved code hears it and decides, for instance whether to propose an order. The owner still signs every order.",
+    text: "Sends a strategy one of the actions its manifest has for an agent: its approved code gets it and decides, for instance whether to propose an order. The owner still signs every order.",
     input: {
       strategy,
+      action: z.string().min(1).max(40).describe('An action of its manifest with from: "agent"'),
       message: z
         .record(z.string().max(80), z.json())
         .describe("What that strategy's code understands; read its strategy.ts"),
     },
-    run: async (a, env, who) => tell(env, who.name, a.strategy, a.message),
+    run: async (a, env, who) => tell(env, who.name, a.strategy, a.action, a.message),
   }),
   check_package: tool({
     roles: ["agent"],
     title: "Check a package",
-    text: "Says everything wrong with a package without submitting it.",
+    text: "Says everything wrong with a package without submitting it, and gives types.d.ts: the types that follow from its manifest, to compile your strategy.ts against.",
     input: { files: Files },
-    run: async (a) => readPackage(a.files),
+    run: async (a) => {
+      const r = readPackage(a.files);
+      return r.ok ? { ok: true, "types.d.ts": typesOf(r.manifest) } : r;
+    },
   }),
   submit_package: tool({
     roles: ["agent"],
@@ -227,9 +234,9 @@ export async function mcp(request: Request, env: Env, who: Caller): Promise<Resp
             description: t.text,
             inputSchema: INPUTS[name]!,
             annotations: {
-              readOnlyHint: name !== "submit_package" && name !== "tell_strategy",
+              readOnlyHint: name !== "submit_package" && name !== "tellStrategy",
               destructiveHint: false,
-              idempotentHint: name !== "tell_strategy",
+              idempotentHint: name !== "tellStrategy",
             },
           },
           async (args: unknown): Promise<CallToolResult> => {

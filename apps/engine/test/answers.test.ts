@@ -4,16 +4,14 @@
 // 2026-12-24. ccxt is taken from the fixed cases of CCXT. An answer that was ever read wrongly gets its file and its line here.
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { summaryOf } from "@sunshine/venues/request";
-import { priceOf, titleOf } from "@sunshine/venues/request";
-import { TRADING } from "@sunshine/venues/trading";
+import { priceOf, summaryOf, titleOf } from "@sunshine/capabilities/sign";
+import { format as okx } from "../../../packages/capabilities/src/okx/format.ts";
 import { Refused } from "../src/util.ts";
 import { scene } from "./made.ts";
 
 // No engine runs in here; said, or made.ts would take the run for one of a part of the tests.
 scene()();
 
-const { okx } = TRADING;
 type Row = Record<string, any>;
 const file = (name: string): Promise<any> =>
   Bun.file(join(import.meta.dirname, "answers", `${name}.json`)).json();
@@ -196,7 +194,7 @@ for (const [what, kind, wanted, account, body, words] of [
     const { request, estimate } = write(kind, wanted, account);
     const url = "https://www.okx.com/api/v5/trade/order";
     expect(request).toEqual({ method: "POST", url, body });
-    const summary = summaryOf({ venue: "okx", request })!;
+    const summary = summaryOf({ capability: "okx", request })!;
     expect([titleOf(summary), priceOf(summary), summary.terms, estimate]).toEqual(words as never);
   });
 
@@ -324,7 +322,6 @@ test("whose key it is and what it may do", async () => {
   expect(okx.parseKeyInfo(await answer("config"))).toEqual({
     kind: "known",
     account: "44705892343619584",
-    main: true,
     can: ["read", "trade", "withdraw"],
     bound: false,
     label: "v5 test",
@@ -355,10 +352,10 @@ for (const { description, kind, request: theirs } of ccxt.orders)
     const intent = { kind, order: { instrument, side, size, price: theirs.px ?? "100" } };
     const request = okx.buildOrderRequest(intent, "sun1", data);
     expect(shared(JSON.parse(request.body))).toEqual(shared(theirs));
-    expect(summaryOf({ venue: "okx", request })).not.toBeNull();
+    expect(summaryOf({ capability: "okx", request })).not.toBeNull();
     // Theirs says more than the summary can show, so it is not to be signed.
     const more = { ...request, body: JSON.stringify(theirs) };
-    expect(summaryOf({ venue: "okx", request: more })).toBeNull();
+    expect(summaryOf({ capability: "okx", request: more })).toBeNull();
   });
 
 for (const { description, answer: said } of ccxt.positions)

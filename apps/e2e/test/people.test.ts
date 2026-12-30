@@ -57,7 +57,8 @@ it("an agent's name is used once", async () => {
   await d.owner.menu("添加 Agent", "添加");
   await add.click();
   await d.owner.sees("先写名字");
-  await d.owner.page.getByLabel("名字").fill("claude");
+  // The message that says so has the word in its name too.
+  await d.owner.page.getByLabel("名字", { exact: true }).fill("claude");
   await add.click();
   await d.owner.sees("这个名字已经用了");
 });
@@ -80,12 +81,25 @@ it("a viewer sees the same and can do nothing", async () => {
     .first()
     .waitFor();
   await viewer.go("/strategies/call-buyer");
-  await viewer.sees("平值波动率");
+  await viewer.own().locator("#sum:visible, #none:visible").waitFor();
   await d.shot(viewer, "desk-viewer");
-  expect(await viewer.page.getByRole("button", { name: "立即平仓" }).count()).toBe(0);
+  // The page has its button all the same; what it asks for in a viewer's hands is dropped.
+  await viewer
+    .own()
+    .getByRole("button", { name: "全部平仓" })
+    .click({ timeout: 5000 })
+    .catch(() => {});
+  expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.press("更多");
-  await viewer.page.getByRole("menuitem").first().waitFor();
-  expect(await viewer.page.getByRole("menuitem").allTextContents()).toEqual(["历史版本"]);
+  const lines = viewer.page.getByRole("dialog").getByRole("button");
+  await lines.first().waitFor();
+  expect(await lines.allTextContents()).toEqual(["参数", "历史版本"]);
+  // What is set can be read there and not changed.
+  await lines.filter({ hasText: "参数" }).click();
+  await viewer.page.getByRole("dialog").getByText("一次最多花").waitFor();
+  expect(await viewer.page.getByRole("dialog").getByRole("combobox").count()).toBe(0);
+  await viewer.page.keyboard.press("Escape");
+  await viewer.page.getByRole("dialog").waitFor({ state: "hidden" });
   await viewer.go("/");
   await viewer.sees("运行中策略");
   expect(await viewer.page.getByRole("button", { name: "更多" }).count()).toBe(0);
@@ -104,7 +118,7 @@ it("a viewer sees the same and can do nothing", async () => {
   await viewer.sees("动态");
   expect(await viewer.page.getByRole("dialog").count()).toBe(0);
   await viewer.go("/strategies/call-buyer");
-  await viewer.sees("平值波动率");
+  await viewer.own().locator("#sum:visible, #none:visible").waitFor();
   await d.owner.go("/people");
   await d.owner.confirm("移除 林晓", "移除");
   await d.owner.sees("已移除");

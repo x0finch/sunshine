@@ -2,13 +2,21 @@ import { GlassButton } from "@/glass/glass-button";
 import { Button } from "@/parts/controls";
 import { Drawer } from "@sunshine/kit/drawer";
 import { cn } from "@sunshine/kit/utils";
-import { CircleAlert, Fingerprint, X, type LucideIcon } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Fingerprint,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -38,8 +46,10 @@ function useKeyboard(open: boolean) {
 }
 
 /** Lets a sheet grow and shrink to what it holds, whatever changed in it. CSS does not animate a height
- * that follows its content, so the new one is measured before it is painted and led up to. */
-function flows(inner: HTMLElement | null) {
+ * that follows its content, so the new one is measured before it is painted and led up to. It is the
+ * parent of `inner` that grows; what changes is looked for in `inner`, or in all of the parent where
+ * `inner` is only a mark in it. */
+export function flows(inner: HTMLElement | null, mark = false) {
   if (!inner) return;
   const sheet = inner.parentElement!;
   let was = 0;
@@ -67,7 +77,7 @@ function flows(inner: HTMLElement | null) {
       if (going === it) going = undefined;
     };
   });
-  changed.observe(inner, { childList: true, characterData: true, subtree: true });
+  changed.observe(mark ? sheet : inner, { childList: true, characterData: true, subtree: true });
   // What is no change of the content, such as the keyboard, is followed at once.
   const sized = new ResizeObserver(() => {
     if (!going) was = sheet.offsetHeight;
@@ -111,40 +121,105 @@ interface Sheet {
   children?: ReactNode;
   /** What to do, under the words that scroll. */
   foot?: ReactNode;
+  /** Which of its pages this is, where it has several, and how far under the first: one further
+   * under comes in from the right, as a list gives way to what was chosen from it. */
+  page?: { name: string; depth: number };
+  /** The way to the page before, before the title. */
+  back?: () => void;
 }
 /** Whether something over the page is open: going back closes it and leaves the page. */
 export function useSheet(p: {
   asked: boolean;
-  may_close: boolean;
-  tell_page: () => void;
-  let_go?: () => void;
+  mayClose: boolean;
+  tellPage: () => void;
+  letGo?: () => void;
+  /** On a page under its first, going back goes up one page and leaves the sheet open. */
+  back?: () => void;
 }) {
   const { history } = useRouter();
   const [sheet] = useState(() => new Running("sheet"));
-  const { asked, may_close } = p;
-  useLayoutEffect(() => sheet.does({ tell_page: p.tell_page, let_go: () => p.let_go?.() }));
+  const { asked, mayClose } = p;
+  useLayoutEffect(() => sheet.does({ tellPage: p.tellPage, letGo: () => p.letGo?.() }));
   useLayoutEffect(() => {
     if (asked) sheet.send("ASKED");
     else if (sheet.state === "open") sheet.send("DROPPED");
   }, [sheet, asked]);
   const open = useStateOf(sheet) === "open";
+  const up = useRef(p.back);
+  useLayoutEffect(() => {
+    up.current = p.back;
+  });
   useEffect(() => {
     if (!open) return;
     return history.block({
       enableBeforeUnload: false,
       blockerFn: ({ action }) => {
         if (action !== "BACK" && action !== "GO") return false;
-        sheet.send("PUT_AWAY", { may_close });
+        // Turned away, the browser is first put where it was: what goes up a page changes the
+        // address, and would change that of the page before were it done at once.
+        if (up.current) addEventListener("popstate", () => up.current?.(), { once: true });
+        else sheet.send("PUT_AWAY", { mayClose });
         return true;
       },
     });
-  }, [history, open, sheet, may_close]);
+  }, [history, open, sheet, mayClose]);
   return {
     open,
-    putAway: () => sheet.send("PUT_AWAY", { may_close }),
+    putAway: () => sheet.send("PUT_AWAY", { mayClose }),
     down: () => sheet.send("DOWN"),
   };
 }
+/** One page of a sheet: its name, what it says and what to do. */
+function Leaf({ it, leaves = false }: { it: Sheet; leaves?: boolean }) {
+  // The sheet is named by the page that stays.
+  const Name = leaves ? "div" : Drawer.Title;
+  return (
+    <>
+      {it.art && <div className="px-6 pt-9 pb-2">{it.art}</div>}
+      <div
+        className={cn(
+          "flex gap-2.5 pb-1",
+          it.close || it.back
+            ? "items-center px-4 pt-5 text-center"
+            : cn("items-start pr-5 pl-6", it.art ? "pt-4" : "pt-7"),
+        )}
+      >
+        {it.close && (
+          <Drawer.Close
+            render={<GlassButton className="size-11! px-0! [&_svg]:size-5!" />}
+            aria-label="关闭"
+          >
+            <X />
+          </Drawer.Close>
+        )}
+        {it.back && (
+          <GlassButton
+            aria-label="返回"
+            onClick={it.back}
+            className="size-11! px-0! [&_svg]:size-5!"
+          >
+            <ChevronLeft />
+          </GlassButton>
+        )}
+        <Name className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
+          {it.title}
+        </Name>
+        {/* As wide as the way back, so that the title stands in the middle. */}
+        {it.back && !it.beside && <i aria-hidden className="w-11" />}
+        {it.beside}
+      </div>
+      {it.children && (
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pt-3 pb-1 text-[0.9375rem]">
+          {it.children}
+        </div>
+      )}
+      <div className="mt-auto flex flex-col gap-2.5 px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom)-0.5rem)] empty:p-0 empty:pb-[max(1.5rem,env(safe-area-inset-bottom)-0.5rem)]">
+        {it.foot}
+      </div>
+    </>
+  );
+}
+
 /** The one way a page shows more of it, or takes something down: glass that rises from the lower edge, and
  * goes back when pulled down. */
 export function Sheet(p: Sheet) {
@@ -156,11 +231,31 @@ export function Sheet(p: Sheet) {
   const it = asked ? p : said;
   const { open, putAway, down } = useSheet({
     asked,
-    may_close: !!it.onClose,
-    tell_page: () => it.onClose!(),
-    let_go: () => leaving?.(),
+    mayClose: !!it.onClose,
+    tellPage: () => it.onClose!(),
+    letGo: () => leaving?.(),
+    back: it.back,
   });
   useKeyboard(open);
+  const [pages] = useState(() => new Running("sheetPages"));
+  const move = useStateOf(pages);
+  /** The page that gives way, drawn once more for as long as it takes to leave. */
+  const [gone, setGone] = useState<Sheet | null>(null);
+  const last = useRef(it);
+  const [name, depth] = [it.page?.name, it.page?.depth ?? 0];
+  useLayoutEffect(() => {
+    const before = last.current;
+    if (!before.page || name === undefined || before.page.name === name) return;
+    // oxlint-disable-next-line react/set-state-in-effect
+    setGone(before);
+    pages.send(depth >= before.page.depth ? "WENT_DEEPER" : "WENT_BACK");
+    // Where nothing moves, nothing ends: it is there at once.
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) pages.send("ARRIVED");
+  }, [name, depth, pages]);
+  // After the above, which goes by the page as it was drawn last.
+  useLayoutEffect(() => {
+    last.current = it;
+  });
   return (
     <Drawer.Root
       open={open}
@@ -176,44 +271,37 @@ export function Sheet(p: Sheet) {
       <Drawer.Portal>
         <Drawer.Backdrop className="sheet-dim" />
         <Drawer.Viewport>
-          <Drawer.Popup data-glass-host="" className={cn("sheet", floats, "outline-none! ring-0!")}>
+          <Drawer.Popup
+            data-glass-host=""
+            // One with pages stands at half the screen at least, as a sheet of iOS does at its
+            // medium height: a page that holds little is not cramped, and the next moves it less.
+            className={cn(
+              "sheet",
+              floats,
+              "outline-none! ring-0!",
+              it.page && "min-h-[min(26rem,52svh)]",
+            )}
+          >
             <Pane />
-            <div ref={flows} className="relative flex min-h-0 grow flex-col">
+            <div ref={flows} className="relative flex min-h-0 grow flex-col overflow-x-clip">
               {it.onClose && (
                 <i
                   aria-hidden
                   className="absolute top-1.5 left-1/2 h-1 w-15 -translate-x-1/2 rounded-full bg-title/25"
                 />
               )}
-              {it.art && <div className="px-6 pt-9 pb-2">{it.art}</div>}
-              <div
-                className={cn(
-                  "flex gap-2.5 pb-1",
-                  it.close
-                    ? "items-center px-4 pt-5 text-center"
-                    : cn("items-start pr-5 pl-6", it.art ? "pt-4" : "pt-7"),
-                )}
-              >
-                {it.close && (
-                  <Drawer.Close
-                    render={<GlassButton className="size-11! px-0! [&_svg]:size-5!" />}
-                    aria-label="关闭"
-                  >
-                    <X />
-                  </Drawer.Close>
-                )}
-                <Drawer.Title className="flex-1 text-[1.0625rem] leading-snug font-semibold wrap-anywhere text-title">
-                  {it.title}
-                </Drawer.Title>
-                {it.beside}
-              </div>
-              {it.children && (
-                <div className="min-h-0 overflow-y-auto overscroll-contain px-6 pt-3 pb-1 text-[0.9375rem]">
-                  {it.children}
+              {gone && move !== "still" && (
+                <div aria-hidden inert className="sheet-leaf-out" data-move={move}>
+                  <Leaf it={gone} leaves />
                 </div>
               )}
-              <div className="mt-auto flex flex-col gap-2.5 px-4 pt-6 pb-[max(1rem,env(safe-area-inset-bottom)-0.5rem)] empty:p-0 empty:pb-[max(1.5rem,env(safe-area-inset-bottom)-0.5rem)]">
-                {it.foot}
+              <div
+                key={it.page?.name}
+                className="sheet-leaf"
+                data-move={move}
+                onAnimationEnd={(e) => e.target === e.currentTarget && pages.send("ARRIVED")}
+              >
+                <Leaf it={it} />
               </div>
             </div>
           </Drawer.Popup>
@@ -222,6 +310,34 @@ export function Sheet(p: Sheet) {
     </Drawer.Root>
   );
 }
+
+/** What can be chosen in a sheet, a group to a kind, with a line between two groups. */
+export const Acts = ({ children }: { children: ReactNode }) => (
+  <div className="-mx-2 border-t border-title/8 py-1.5 first:border-t-0 first:pt-0 last:pb-0 empty:hidden">
+    {children}
+  </div>
+);
+/** One of them. What only shows more says so with an arrow; what does something asks first. */
+export const Act = (p: {
+  icon: LucideIcon;
+  danger?: boolean;
+  shows?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) => (
+  <button
+    type="button"
+    onClick={p.onClick}
+    className={cn(
+      "flex h-12 w-full cursor-pointer items-center gap-3.5 rounded-2xl px-2 text-left text-[0.9375rem] active:bg-title/6",
+      p.danger && "text-loss",
+    )}
+  >
+    <p.icon className="size-[1.1875rem] shrink-0" strokeWidth={1.9} />
+    <span className="min-w-0 flex-1 truncate">{p.children}</span>
+    {p.shows && <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />}
+  </button>
+);
 
 /** One of the few things beside a sheet's title. */
 export const Aside = (p: {

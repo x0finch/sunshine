@@ -5,7 +5,7 @@ import { afterAll } from "bun:test";
 import { readdirSync } from "node:fs";
 import { basename } from "node:path";
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
-import { Store } from "../src/store.ts";
+import { Store } from "../src/store/store.ts";
 
 const made = new Set<string>();
 const files = new Set<string>();
