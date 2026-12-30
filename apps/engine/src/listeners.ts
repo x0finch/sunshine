@@ -3,6 +3,7 @@
 // what they should know, a strategy what came of its orders. What a machine does itself is not here,
 // nor what must be asked before something is done, as whether an order may be sent at all.
 import type { Message } from "@sunshine/shared/records";
+import { numbered } from "@sunshine/shared/versions";
 import { readPackage } from "@sunshine/strategy/package";
 import type { Engine } from "./app.ts";
 import { CREATED, type Change } from "./store/bus.ts";
@@ -118,7 +119,7 @@ export function listen(engine: Engine): void {
     // One that cannot be read is turned away at once, and only its author hears why.
     if (!read.ok) return;
     notices.say("code", {
-      ...{ tone: "review", what: "待审核", of: `${read.manifest.name} 第 ${p.n} 版`, lines: [] },
+      ...{ tone: "review", what: "待审核", of: `${read.manifest.name} 第 ${p.n} 稿`, lines: [] },
       quote: { from: `${p.author} 的说明`, text: p.note },
       open: { label: "去审核", path: `/versions/${thing.id}` },
     });
@@ -128,11 +129,13 @@ export function listen(engine: Engine): void {
     const open = { label: "看策略", path: `/strategies/${thing.data.package}` };
     notices.say("strategy", { tone: "note", of, quote: null, what, lines, open });
   };
+  const numberOf = (thing: Change<"packageVersion">["thing"]): string =>
+    numbered({ n: store.package(thing.id)!.n, release: versions.release(thing) });
   bus.on("packageVersion", "owner", SWITCHED, ({ thing }) => {
-    saySwitch(thing, `已切换到第 ${store.package(thing.id)!.n} 版`, []);
+    saySwitch(thing, `已切换到${numberOf(thing)}`, []);
   });
   bus.on("packageVersion", "owner", { effect: "switchPage" }, ({ thing }) => {
-    saySwitch(thing, `已换上第 ${store.package(thing.id)!.n} 版的展示`, ["它没有重启"]);
+    saySwitch(thing, `已换上${numberOf(thing)}的展示`, ["它没有重启"]);
   });
 
   bus.on("exchangeKey", "owner", { effect: "notify" }, ({ thing }) => {

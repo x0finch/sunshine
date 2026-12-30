@@ -475,3 +475,52 @@ it("the guide shows the example the engine's tests run, and it passes the check 
     JSON.parse((await tool(w, agent, "check_package", { files: example })).text),
   ).toMatchObject({ ok: true, "types.d.ts": expect.stringContaining("alertIv: number") });
 });
+it("drafts wait side by side; the last leads, and of one the engine forgot nothing is kept", async () => {
+  const draft = (words: string) => {
+    const files = watcher();
+    const manifest = { ...JSON.parse(files["manifest.json"]!), id: "drafts", name: "几稿" };
+    const code = `${files["strategy.ts"]}// ${words}\n`;
+    return { ...files, "manifest.json": JSON.stringify(manifest), "strategy.ts": code };
+  };
+  for (const words of ["一", "二", "三"])
+    await tool(w, agent, "submit_package", { files: draft(words), note: `第${words}稿的说明` });
+  const waiting = async () => {
+    const { versions } = await json<Board>(w.call("/api/board", { as: owner }));
+    return versions.filter((v) => v.package === "drafts").map((v) => v.id);
+  };
+  const page = (n: number) => w.call(`/api/versions/drafts@${n}`, { as: owner });
+  // Where the owner begins is the last; the others are found from its page.
+  expect(await waiting()).toEqual(["drafts@3"]);
+  const first = await json<VersionPage>(page(1));
+  expect(first.drafts.map((d) => [d.id, d.note])).toEqual([
+    ["drafts@1", "第一稿的说明"],
+    ["drafts@2", "第二稿的说明"],
+    ["drafts@3", "第三稿的说明"],
+  ]);
+  expect(first.version.release).toBeNull();
+
+  // The second was approved: the engine says which version it is, and forgets the first.
+  const said = (id: string, state: string, release: number | null) => ({
+    id,
+    ...{ state, release, blocked: "", dropped: [], result: null, display: false },
+  });
+  const at = new Date().toISOString();
+  const moved = { machine: "packageVersion", id: "drafts@1", seq: 1, at };
+  await sync(w, [
+    { rev: 9001, kind: "version", data: said("drafts@2", "current", 1) },
+    {
+      rev: 9002,
+      kind: "transition",
+      data: { ...moved, event: "LATER_APPROVED", from: "submitted", to: "dropped" },
+    },
+    { rev: 9003, kind: "version", data: said("drafts@1", "dropped", null) },
+  ]);
+  expect((await page(1)).status).toBe(404);
+  const steps = "SELECT COUNT(*) n FROM transitions WHERE id = 'drafts@1'";
+  expect(await w.db.prepare(steps).first("n")).toBe(0);
+  const second = await json<VersionPage>(page(2));
+  expect(second.version).toMatchObject({ n: 2, release: 1, state: "current" });
+  // The one handed in after it waits on.
+  expect(second.drafts.map((d) => d.id)).toEqual(["drafts@3"]);
+  expect(await waiting()).toEqual(["drafts@3"]);
+});

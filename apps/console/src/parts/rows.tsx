@@ -2,6 +2,7 @@ import { cn } from "@sunshine/kit/utils";
 import { amount, decimalsOf } from "@sunshine/shared/funds";
 import { titleOfOrder } from "@sunshine/capabilities/sign";
 import { label } from "@sunshine/shared/machine";
+import { numbered } from "@sunshine/shared/versions";
 import type { OrderRecord } from "@sunshine/shared/records";
 import type { Board } from "@sunshine/shared/views";
 import { ago, left, tone } from "@/words";
@@ -54,7 +55,7 @@ export const VersionRow = ({ v }: { v: Board["versions"][number] }) => (
     title={v.note}
     under={
       <Parts>
-        <span>v{v.n}</span>
+        <span>{numbered(v)}</span>
         <Long>{v.name}</Long>
         <span>{label("packageVersion", v.state)}</span>
       </Parts>

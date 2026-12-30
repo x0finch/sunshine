@@ -2,6 +2,7 @@
 // there is a page under it. Nothing opens over the sheet.
 import { cn } from "@sunshine/kit/utils";
 import { label } from "@sunshine/shared/machine";
+import { numbered } from "@sunshine/shared/versions";
 import type { Keys } from "@sunshine/shared/requests";
 import type { StrategyPage as Data } from "@sunshine/shared/views";
 import { buttonsOf, keysOf, manifestIn, paramsOf, type Manifest } from "@sunshine/strategy/package";
@@ -236,12 +237,14 @@ export function StrategyMenu(p: Given) {
 }
 
 const VERSION_TONE: Record<string, string> = { current: "text-gain", submitted: "text-warning" };
+/** Only what ran: a draft waits among the approvals, and is forgotten once another was chosen. */
+const released = (v: Data["versions"][number]): boolean => v.release !== null;
 function Versions({ data }: { data: Data }) {
   const params = data.manifest ? paramsOf(manifestIn(data.manifest)) : {};
   const funds = data.strategy?.funds;
   return (
     <div className="-mx-6">
-      {data.versions.map((v) => (
+      {data.versions.filter(released).map((v) => (
         <Row
           key={v.id}
           to={`/versions/${encodeURIComponent(v.id)}`}
@@ -249,7 +252,7 @@ function Versions({ data }: { data: Data }) {
           title={v.note}
           under={
             <Parts>
-              <span>第 {v.n} 版</span>
+              <span>{numbered(v)}</span>
               <span className={VERSION_TONE[v.state]}>{label("packageVersion", v.state)}</span>
               <span>{v.author}</span>
               {v.result !== null && funds && <Moved n={v.result} funds={funds} />}

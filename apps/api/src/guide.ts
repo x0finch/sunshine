@@ -112,8 +112,16 @@ those out, and put no button on the page. Never ask for a key or a password.
 
 ## Before you submit
 
-Call check_package, fix everything it lists, compile, then submit_package with a note saying what
-changed and why. When only page.html changed the owner is told so, and the strategy is not restarted.
+Call check_package, fix everything it lists, compile, then submit_package with a note: one line that
+says what changed and why. The owner reads it beside every draft. When only page.html changed the
+owner is told so, and the strategy is not restarted.
+What you submit is a draft, numbered per strategy. Drafts wait side by side: a newer one closes none,
+and the owner approves the one he looks at. That one is a version from then on; the drafts before it
+are deleted for good, read_version no longer finds them, and those after it wait on. Keep what you
+may need again yourself.
+A package may bring samples.json: up to 8 states you made up, as [{ "name": "有持仓", "state": {...} }],
+each name at most 20 characters. The owner looks at page.html drawn from them before anything runs,
+so give one for each way the page can look. The engine never reads them.
 Your code is first loaded once the owner approved it: when that fails, or migrate does, the version
 before stays and its logs say why. Read the logs after it goes live.
 A version with ui.json and a class is of a form that no longer runs: write it anew as above. The new

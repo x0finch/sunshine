@@ -24,7 +24,10 @@ import { messageOf, type Said } from "./messages.ts";
 import { sweep } from "./state.ts";
 
 const VERSION =
-  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, state, hash, author, base, note, createdAt, blocked, dropped, result, display";
+  "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, release, state, hash, author, base, note, createdAt, blocked, dropped, result, display";
+/** Of the drafts of a strategy that wait, the one handed in last: where the owner begins. */
+const WAITS = `state = 'submitted' AND n = (SELECT MAX(n) FROM versions o
+  WHERE o.package = versions.package AND o.state = 'submitted')`;
 type VersionRow = Omit<VersionRecord, "dropped" | "display"> & {
   dropped: string;
   display: number;
@@ -51,7 +54,7 @@ export const toDo = async (db: D1Database): Promise<number> =>
     .prepare(
       `SELECT (SELECT count(*) FROM records INDEXED BY records_state WHERE kind = 'order'
            AND state IN ('waiting', 'resign') AND id NOT IN (${SIGNED}))
-         + (SELECT count(*) FROM versions WHERE state = 'submitted') n`,
+         + (SELECT count(*) FROM versions WHERE ${WAITS}) n`,
     )
     .first<number>("n"))!;
 
@@ -72,9 +75,7 @@ export async function board(env: Env): Promise<Board> {
       `SELECT data FROM records INDEXED BY records_state WHERE kind = 'order' AND state IN ${OPEN} ORDER BY at`,
     ),
     db.prepare(SIGNED),
-    db.prepare(
-      `SELECT ${VERSION} FROM versions WHERE state = 'submitted' ORDER BY seq DESC LIMIT 50`,
-    ),
+    db.prepare(`SELECT ${VERSION} FROM versions WHERE ${WAITS} ORDER BY seq DESC LIMIT 50`),
     db.prepare("SELECT 1 FROM requests WHERE kind = 'stop' AND state = 'waiting' LIMIT 1"),
     db.prepare(
       `SELECT 1 FROM records e, json_each(e.data, '$.owner') k JOIN passkeys p ON p.id = k.value
@@ -252,12 +253,18 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
     )
       .bind(id)
       .first<{ state: string; answer: string; reason: string | null }>();
+  const drafts = await VERSION_ROW(
+    env,
+    "package = ? AND state IN ('submitted', 'rejected') ORDER BY n LIMIT 50",
+    v.package,
+  ).all<VersionRow>();
   const tried = await asked("'approve', 'rollBack'");
   const rejected = await asked("'rejectVersion'");
   return {
     version: version(v),
     failed: tried?.state === "failed" ? tried.answer : "",
     reason: (rejected?.state === "applied" && rejected.reason) || "",
+    drafts: drafts.results.map(version),
     files: await files(id),
     against: other === null ? null : { id: other, files: await files(other) },
     steps: (await steps(env, "packageVersion", id).all<Transition>()).results,

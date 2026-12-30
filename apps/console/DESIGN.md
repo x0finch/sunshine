@@ -30,9 +30,16 @@ column in the middle.
   lower edge, pulled down to close, and going back closes it and stays on the page. Signing, keys, versions and logs come up in it. A page that shows
   one or leaves it out wraps it in `Sheets`, so that it goes down before it is gone. It grows and
   shrinks by itself to what it holds: nothing keeps room in it for what is still to come.
-- **Signing an order** is the library's slide to the end. It is decided at the end of the track, and the
-  passkey is asked for once the finger has left it: a browser gives none before. Apple wants no gesture to be the only way, so a tap on the thumb
-  puts a button in its place. Nothing else is slid.
+- **Signing an order, and putting a version on,** is the library's slide to the end (`SlideToSign`).
+  It is decided at the end of the track, and the passkey is asked for once the finger has left it: a
+  browser gives none before. Apple wants no gesture to be the only way, so a tap on the thumb puts a
+  button in its place. Nothing else is slid.
+- **A draft's page** is looked at as its page would stand, or as its files: two tabs, and a menu for
+  what the preview is drawn from, what the strategy has now or a state its author made up. It says
+  nothing the title says already. An agent hands in drafts (第 n 稿); the one the owner approves is
+  a version (第 n 版), and those handed in before it are forgotten. The owner approves the one he
+  looks at: a newer one never takes its place by itself. He is asked once, never while he signs, and
+  a button stays (`newerDraft`). 动态 lists the drafts that wait, each with its author's line.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
   (`State`), and nothing is said at the top. Where the owner can put it right, it is a button that

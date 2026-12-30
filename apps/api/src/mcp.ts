@@ -204,7 +204,9 @@ export const TOOLS = {
         .min(4)
         .max(300)
         .regex(/\S.*\S.*\S.*\S/s, "say it in words")
-        .describe("What changed and why, in Chinese: the owner reads it"),
+        .describe(
+          "One line on what changed and why, in Chinese: the owner reads it beside the draft",
+        ),
     },
     run: async (a, env, who) => submit(env, who.name, a.files, a.base, a.note),
   }),

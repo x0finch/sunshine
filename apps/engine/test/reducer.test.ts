@@ -171,7 +171,7 @@ play("a version that only looks different is put on without stopping anything", 
   const next = await s.submit(doer({ page: "<p>新页面</p>" }));
   await s.until(() => s.front.find("version", next)?.display === true);
   const id = await s.put(doer({ page: "<p>新页面</p>" }));
-  await s.told("试单 已换上第 3 版的展示\n它没有重启");
+  await s.told("试单 已换上第 2 版的展示\n它没有重启");
   expect(s.trader.version).toBe(id);
   const { ticks } = report(s);
   await s.until(() => report(s).ticks > ticks);
@@ -229,4 +229,32 @@ play("one that keeps falling is started again and its order is not forgotten", a
   await s.until(() => s.trader.state === "running");
   await s.ask("rejectOrder", (await s.order("waiting")).id);
   await s.until(() => seen(s).length);
+});
+
+play("drafts wait side by side, and approving one forgets those before it", async (s) => {
+  await s.trading(doer());
+  const page = (words: string) => doer({ page: `<p>${words}</p>` });
+  const said = (id: string) => s.front.find("version", id);
+  const first = await s.submit(page("一"));
+  const second = await s.submit(page("二"));
+  const third = await s.submit(page("三"));
+  await s.until(() => said(third));
+  // A newer one closes nothing: each of them can still be approved.
+  expect([first, second, third].map((id) => said(id)?.state)).toEqual(Array(3).fill("submitted"));
+  expect(said(second)?.release).toBeNull();
+  expect(await s.ask("rejectVersion", first)).toMatchObject(DONE);
+
+  // The one looked at is the one put on, which is not the last.
+  expect(await s.approve(second)).toMatchObject(DONE);
+  await s.until(() => s.trader.version === second);
+  // It is the second version, though the third draft.
+  await s.until(() => said(second)?.release === 2);
+  // What came before it is forgotten, rejected or not; what came after waits on.
+  await s.until(() => said(first)?.state === "dropped");
+  expect((await s.approve(first)).text).toContain("引擎没有这个版本");
+  expect(said(third)).toMatchObject({ state: "submitted", release: null });
+
+  expect(await s.approve(third)).toMatchObject(DONE);
+  await s.until(() => said(third)?.release === 3);
+  expect(said(second)).toMatchObject({ state: "retired", release: 2 });
 });
