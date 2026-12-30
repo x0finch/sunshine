@@ -278,8 +278,8 @@ function Shown({ data }: { data: VersionPage }) {
                 <Why>{question.why}</Why>
               </div>
             )}
-            {/* Over code or a chart its words must still be read. */}
-            <div className="rounded-full bg-background/80 backdrop-blur-md">
+            {/* On a ground of its own: it is glass, and code or a chart beneath would show through. */}
+            <div className="rounded-full bg-background">
               <SlideToSign
                 doing={question.ask ? label("confirmDialog", question.state) : undefined}
                 done="已生效"
