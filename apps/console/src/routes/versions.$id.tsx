@@ -284,8 +284,9 @@ function Shown({ data }: { data: VersionPage }) {
           ? ({ kind, target: v.id, hash: v.hash, keys } as const)
           : ({ kind, target: v.id, hash: v.hash } as const),
       done: `${called} 已生效`,
-      // What runs now is where to look next: the page gives way while the message still stands.
-      then: () => void go({ to: "/strategies/$id", params: { id: v.package } }),
+      // What runs now stands for the draft that was decided on: it takes the place at once, under
+      // the message and its ripple, and there is no way back to a page whose question is answered.
+      then: () => void go({ to: "/strategies/$id", params: { id: v.package }, replace: true }),
     };
     question.start(said);
     const done = await question.go(said);
