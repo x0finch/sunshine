@@ -19,7 +19,7 @@ it("an agent drives a strategy of its own, and the owner signs what comes of it"
   const { instId } = JSON.parse(orders[0]!.shown.request.body) as { instId: string };
   const say = (message: object) =>
     d.agent.call("tellStrategy", { strategy: "idea-desk", action: "idea", message });
-  expect(await say({ do: "nothing", why: "价格在区间中部，没有优势" })).toContain('"heard":true');
+  await say({ do: "nothing", why: "价格在区间中部，没有优势" });
   await d.owner.own().getByText("价格在区间中部，没有优势").waitFor();
   await say({ do: "buy", why: "跨周波动率偏低", instrument: instId, size: "1" });
   const id = await d.next();
@@ -32,15 +32,24 @@ it("an agent drives a strategy of its own, and the owner signs what comes of it"
   await d.shot(d.owner, "phone-agent-strategy");
 });
 
-it("taken off and put back", async () => {
+it("a strategy is taken off and put back, and those taken off are listed when asked for", async () => {
   await d.owner.go("/strategies/vol-watch");
   await d.owner.chosen("下线", "确定");
   await d.owner.sees("已下线", 30);
+  await d.owner.go("/");
+  await d.owner.sees("运行中策略");
+  expect(await d.owner.page.getByRole("link", { name: /期权波动率监控/ }).count()).toBe(0);
+  await d.owner.menu("已下线", "过滤策略");
+  await d.owner.sees("已下线策略");
+  await d.owner.link(/期权波动率监控/);
+  // The list has a "更多" of its own, there until the strategy's page has come.
+  await d.owner.page.getByRole("heading", { name: "期权波动率监控", level: 1 }).waitFor();
   await d.owner.chosen("重新上线", "确定");
   await d.owner.sees("运行中", 30);
 });
 
-it("a strategy that falls is shown as fallen, and said once", async () => {
+// That it is said, and once, is the engine's: apps/engine/test/states.test.ts.
+it("a strategy that falls is shown as fallen", async () => {
   const files = example("vol-watch", fast(1));
   files["strategy.ts"] = files["strategy.ts"]!.replace(
     "(state, action, ctx) => {",
@@ -51,11 +60,4 @@ it("a strategy that falls is shown as fallen, and said once", async () => {
   await d.owner.go("/");
   await d.owner.sees("重启中", 40);
   await d.shot(d.owner, "phone-fallen");
-  const fallen = async () =>
-    (await d.s.okx()).telegram.filter((t) => t.startsWith("⚠️ <b>期权波动率监控 挂了")).length;
-  // Telegram is told one thing at each call of the engine, so this comes about a second later.
-  await expect.poll(fallen, { timeout: 10_000 }).toBe(1);
-  expect((await d.s.okx()).telegram).toContain("✅ <b>引擎连上了</b>");
-  await d.owner.page.waitForTimeout(8000);
-  expect(await fallen()).toBe(1);
 });

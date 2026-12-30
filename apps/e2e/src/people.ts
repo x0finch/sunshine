@@ -4,11 +4,12 @@ import { fileURLToPath } from "node:url";
 import {
   chromium,
   type Browser,
+  type BrowserContext,
   type BrowserContextOptions,
   type CDPSession,
   type Page,
 } from "playwright";
-import { CONSOLE, KEYS, type Stack } from "./stack.ts";
+import { CONSOLE, KEYS, LISTENS, WORKER, type Stack } from "./stack.ts";
 
 export const PHONE: BrowserContextOptions = {
   viewport: { width: 390, height: 844 },
@@ -22,18 +23,30 @@ export const launch = (s: Stack): Promise<Browser> =>
     ...(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {}),
     args: [
       "--no-proxy-server",
+      // A strategy's page is of another site and has a process of its own in Chrome. The browser
+      // without a window that CI runs keeps it in the console's unless told, and one that hangs then
+      // takes the console with it.
+      "--site-per-process",
       // The glass over a page is drawn with WebGL, which takes seconds a page without a graphics
       // card. It is only wanted in pictures (`SHOTS`); without it the glass is a frosted panel.
       ...(process.env.SHOTS
         ? ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
         : ["--disable-3d-apis"]),
-      "--host-resolver-rules=MAP *.sunshine.test 127.0.0.1, MAP *.strategies.test 127.0.0.1",
+      `--host-resolver-rules=MAP *.sunshine.test ${LISTENS}, MAP *.strategies.test ${LISTENS}`,
       `--ignore-certificate-errors-spki-list=${s.spki}`,
     ],
   });
 
 /** What the slide says that puts a version on. */
 const PUT_ON = "滑动批准";
+const held = (cdp: CDPSession, authenticatorId: string) =>
+  cdp.send("WebAuthn.getCredentials", { authenticatorId });
+export interface Known {
+  cookies: Awaited<ReturnType<BrowserContext["cookies"]>>;
+  passkeys: Awaited<ReturnType<typeof held>>["credentials"];
+  /** What the console keeps on the device itself: the look, and what was read. */
+  kept: Record<string, string>;
+}
 export class Person {
   readonly page: Page;
   /** What the browser complained about; a drill ends with none it did not expect. */
@@ -42,9 +55,32 @@ export class Person {
   readonly toasts: string[] = [];
   /** Kept for good: when one of its kind is let go, the page loses its passkey. */
   private readonly cdp: CDPSession;
+  private authenticator = "";
   private constructor(page: Page, cdp: CDPSession) {
     this.page = page;
     this.cdp = cdp;
+  }
+  /** Who this is to the console, for another browser to be the same: the session, the passkeys and
+   * what the device keeps. A passkey taken over signs as before, but gives out no secret to open a
+   * trade key with. */
+  async known(): Promise<Known> {
+    const cookies = await this.page.context().cookies();
+    const { credentials } = await held(this.cdp, this.authenticator);
+    await this.go("/settings");
+    const kept = await this.page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+    return { cookies, passkeys: credentials, kept };
+  }
+  async become(who: Known): Promise<void> {
+    await this.page.context().addCookies(who.cookies);
+    await this.go("/settings");
+    await this.page.evaluate((kept) => {
+      for (const [name, value] of Object.entries(kept)) localStorage.setItem(name, value);
+    }, who.kept);
+    for (const credential of who.passkeys)
+      await this.cdp.send("WebAuthn.addCredential", {
+        authenticatorId: this.authenticator,
+        credential,
+      });
   }
   static async open(browser: Browser, how: BrowserContextOptions): Promise<Person> {
     // What a drill holds back or answers itself must not go around it through the worker, which
@@ -80,7 +116,8 @@ export class Person {
       isUserVerified: true,
       automaticPresenceSimulation: true,
     } as const;
-    await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
+    const made = await cdp.send("WebAuthn.addVirtualAuthenticator", { options });
+    p.authenticator = made.authenticatorId;
     return p;
   }
   /** From now on the console is opened by its icon on the home screen. No browser plays that. */
@@ -90,8 +127,18 @@ export class Person {
       window.matchMedia = (q) => ask(q === "(display-mode: standalone)" ? "all" : q);
     });
   /** Presses a place of the bar. */
-  place = (name: string) =>
-    this.page.getByRole("navigation", { name: "主导航" }).getByRole("tab", { name }).tap();
+  place = async (name: string) => {
+    await this.rested();
+    await this.page.getByRole("navigation", { name: "主导航" }).getByRole("tab", { name }).tap();
+  };
+  /** A sheet on its way down takes what is pressed beside it and passes none of it on, as the glass
+   * it is made of has it. A person presses the page once the sheet is gone, and so does a drill.
+   * Under a sheet that is up nothing of the page is pressed, so there is nothing to wait for. */
+  private async rested(): Promise<void> {
+    const down = this.page.locator("[role=dialog][data-ending-style]");
+    const up = this.page.locator("[role=dialog][data-open]").first();
+    await Promise.any([down.waitFor({ state: "detached" }), up.waitFor({ state: "attached" })]);
+  }
   /** Whether the finger is the right one, on the page now open. Played here and not by the virtual
    * authenticator, which locks itself for good after a few wrong ones. */
   finger = (right: boolean) =>
@@ -100,14 +147,18 @@ export class Person {
       navigator.credentials.get = () => Promise.reject(new DOMException("", "NotAllowedError"));
     }, right);
   go = (path: string) => this.page.goto(CONSOLE + path);
-  press = (name: string | RegExp) =>
-    this.page
+  press = async (name: string | RegExp) => {
+    await this.rested();
+    await this.page
       .getByRole("button", { name, exact: typeof name === "string" })
       .filter({ visible: true })
       .first()
       .click();
-  link = (name: string | RegExp) =>
-    this.page.getByRole("link", { name }).filter({ visible: true }).first().click();
+  };
+  link = async (name: string | RegExp) => {
+    await this.rested();
+    await this.page.getByRole("link", { name }).filter({ visible: true }).first().click();
+  };
   /** Something of a menu: the page's own, unless another is named. */
   async menu(item: string, which: string | RegExp = "更多"): Promise<void> {
     await this.press(which);
@@ -138,13 +189,11 @@ export class Person {
     await this.press(new RegExp(`^${name}`));
     await this.dialog().getByRole("button", { name: what, exact: true }).click();
   }
-  /** Chooses one of a few, once the page that brings them has come to rest: a finger waits for that
-   * too, and the glass over the choice takes a press that is not forced for itself. */
+  /** Chooses one of a few. Not forced: a page that is still coming in takes no press, and one
+   * forced there would land on nothing. */
   async tab(name: string): Promise<void> {
     const choice = this.page.getByRole("radio", { name });
-    const handle = await choice.elementHandle();
-    await handle!.waitForElementState("stable");
-    await choice.click({ force: true });
+    await choice.click();
     await choice.and(this.page.locator(":checked, [aria-checked=true]")).waitFor();
   }
   sees = (text: string | RegExp, seconds = 20) =>
@@ -184,7 +233,12 @@ export class Person {
       await this.dialog()
         .getByRole("button", { name: yes, exact: true })
         .waitFor({ state: "detached" });
-      await this.arrived();
+      // The button is gone from the question as soon as it says how far it is, and the question
+      // itself cannot be put away: only the list can, once it has come.
+      const list = this.page.locator(
+        '[role=dialog][data-depth="0"] .sheet-leaf[data-move="still"]',
+      );
+      await Promise.any([list.waitFor(), this.gone()]);
       await this.page.keyboard.press("Escape");
     }
     await this.gone();
@@ -291,10 +345,25 @@ export class Person {
   /** Slides a finger over what signs, all the way or a share of it, and lets go. `held` is while it
    * is there still. */
   async slide(share = 1, held?: () => Promise<void>, name?: string | RegExp): Promise<void> {
+    await this.rested();
     const thumb = this.thumb();
     // The sheet has come to rest, and it can be signed.
     await this.slider(name).and(this.page.locator(":enabled")).waitFor();
     await thumb.click({ trial: true });
+    // And its thumb is back where a finger takes it up. After a signature that failed the page reads
+    // the order again before it lets go of the last slide, and one begun meanwhile is not taken.
+    await thumb.evaluate(
+      (t) =>
+        new Promise<void>((back) => {
+          const look = (): void => {
+            const gone =
+              t.getBoundingClientRect().left - t.parentElement!.getBoundingClientRect().left;
+            if (gone < t.getBoundingClientRect().width / 2) back();
+            else requestAnimationFrame(look);
+          };
+          look();
+        }),
+    );
     const at = (await thumb.boundingBox())!;
     const track = (await thumb.locator("..").boundingBox())!;
     const [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
@@ -322,7 +391,7 @@ export class Agent {
     this.credential = credential;
   }
   async call(name: string, args: object = {}): Promise<string> {
-    const r = await fetch("http://127.0.0.1:9787/mcp", {
+    const r = await fetch(`${WORKER}/mcp`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${this.credential}`,

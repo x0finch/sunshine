@@ -10,8 +10,24 @@ const never = (reached: () => void) => (): Promise<never> => {
   reached();
   return new Promise(() => {});
 };
+/** How far each scene has read what its strategy went through. */
+const read = new WeakMap<Stage, number>();
+/** The strategy came to that state after the last one waited for. Read from the steps the engine
+ * reports and not from where it stands now: a state it only passes through, as "starting" is for a
+ * process that exits at once, may be over before anyone looks. */
 const became = (s: Stage, state: string): Promise<unknown> =>
-  s.until(() => s.trader.state === state, 40);
+  s.until(() => {
+    const steps = s.front
+      .of("transition")
+      .filter(
+        (t) => t.machine === "strategyRun" && t.id === "trader" && t.seq > (read.get(s) ?? 0),
+      );
+    const step = steps.find((t) => t.to === state);
+    if (step) read.set(s, step.seq);
+    else if (s.trader.state === state) read.set(s, steps.at(-1)?.seq ?? read.get(s) ?? 0);
+    else return false;
+    return true;
+  }, 40);
 
 /** An order whose first request never arrived, once the engine is sure of it. */
 async function toResign(s: Stage): Promise<Json> {
@@ -175,7 +191,7 @@ for (const when of ["starting", "restarting"])
 
 for (const fault of ["process.exit(3)", "for (;;);", "await new Promise(() => {})"])
   play(
-    `a strategy that cannot start is said and tried again: ${fault}`,
+    `a strategy that cannot start is said once and tried again: ${fault}`,
     async (s) => {
       await startsWith(s, fault);
       await s.told("挂了");
@@ -183,6 +199,8 @@ for (const fault of ["process.exit(3)", "for (;;);", "await new Promise(() => {}
       const falls = (): number =>
         s.front.of("transition").filter((t) => t.id === "trader" && t.to === "restarting").length;
       await s.until(() => falls() >= 3, 40);
+      // Not at every fall.
+      expect(s.front.said.filter((t) => t.includes("挂了"))).toHaveLength(1);
       // The way back is open all the same.
       await s.done(s.approve("trader@1", "rollBack"));
       await became(s, "running");
@@ -277,6 +295,27 @@ play("a request cut off is done once after the restart", async (s) => {
   await s.until(() => s.trader.params.size === 2);
   expect(s.front.of("answer").filter((a) => a.id === r.id)).toHaveLength(1);
 });
+
+play(
+  "an emergency stop that waited for the engine holds before what waits beside it",
+  async (s) => {
+    await s.trading();
+    const o = await s.buy();
+    await s.crash();
+    // Pressed while the engine was away, where it waits a day; the order was signed after it.
+    const stop = s.request("stop", "engine", { expiresAt: s.later(86_400) });
+    s.front.requests.push({ request: stop, assertion: null, sealed: null });
+    s.shift += 200;
+    const [request, assertion, sealed] = await s.signature(o);
+    s.front.requests.push({ request, assertion, sealed });
+    await s.up();
+    expect(await s.answer(stop.id)).toMatchObject(DONE);
+    expect((await s.answer(request.id)).text).toContain("紧急停止");
+    await s.until(() => s.front.record("engine", "").stop === "stopped");
+    await s.told("引擎已紧急停止");
+    expect(s.okx.sent).toEqual([]);
+  },
+);
 
 play("a key left half checked by a restart does not stay so", async (s) => {
   await s.up();

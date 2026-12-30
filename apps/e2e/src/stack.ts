@@ -4,10 +4,13 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes, X509Certificate } from "node:crypto";
 import {
+  cpSync,
+  existsSync,
   createWriteStream,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,7 +22,11 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
 const RP = "sunshine.test";
-/** Where it answers on this machine, with a certificate of its own. */
+/** Files of drills run side by side, each a whole system of its own on ports of its own. Vitest
+ * numbers the processes it runs them in from one. */
+const lane = Number(process.env.VITEST_POOL_ID ?? 0);
+/** The port in every address a browser is given, the same for all: the pages are built once, with the
+ * address of strategies' pages in them. Each browser is sent to its own system's port instead. */
 export const TLS = 9443;
 /** Where strategies' own pages run: another domain, as in earnest. */
 export const PAGES = `https://page.strategies.test:${TLS}`;
@@ -34,8 +41,15 @@ export interface Names {
   pages: string;
 }
 const DRILLS: Names = { rp: RP, console: CONSOLE, pages: PAGES };
-const PORTS = { console: 9787, okx: 9790 };
-/** The Worker itself, as only this machine reaches it. */
+const PORTS = {
+  tls: TLS + lane * 10,
+  console: 9787 + lane * 10,
+  okx: 9790 + lane * 10,
+  inspector: 9229 + lane,
+};
+/** Where a browser really finds what it asks for at the port above. */
+export const LISTENS = `127.0.0.1:${PORTS.tls}`;
+/** The Worker as the engine and an agent reach it, behind what a browser goes through. */
 export const WORKER = `http://127.0.0.1:${PORTS.console}`;
 export const OKX = `http://127.0.0.1:${PORTS.okx}`;
 /** The keys the stand-in for OKX knows (apps/engine/test/okx.ts). */
@@ -65,14 +79,28 @@ interface Told {
   pushed: { authorization: string; body: string }[];
 }
 
+/** What a system that was prepared once saves for others to begin from: the Worker's database, and
+ * what lets a browser and an engine be who they were there. */
+export interface Saved {
+  dir: string;
+  setupCode: string;
+  engineToken: string;
+  ownerKeys: string;
+}
+
 export class Stack {
   readonly names: Names;
-  constructor(names: Names = DRILLS) {
-    this.names = names;
-  }
   readonly dir = mkdtempSync(join(tmpdir(), "sunshine-"));
-  readonly setupCode = randomBytes(32).toString("hex");
-  private readonly engineToken = randomBytes(32).toString("hex");
+  readonly setupCode: string;
+  private readonly engineToken: string;
+  private beats: NodeJS.Timeout | undefined;
+  /** Under the names it goes by; and as it was kept, where it begins from another's work. */
+  constructor(names: Names = DRILLS, from?: Saved) {
+    this.names = names;
+    this.setupCode = from?.setupCode ?? randomBytes(32).toString("hex");
+    this.engineToken = from?.engineToken ?? randomBytes(32).toString("hex");
+    if (from) this.ownerKeys = from.ownerKeys;
+  }
   private readonly children = new Map<string, ChildProcess>();
   /** How each of them was started, to start it again. */
   private readonly again = new Map<string, () => void>();
@@ -82,6 +110,9 @@ export class Stack {
   ownerKeys = "[]";
   /** Chromium takes the certificate made here by its key, and no other. */
   spki = "";
+  /** Milliseconds every clock of the system is ahead of the real one. */
+  private ahead = 0;
+  private readonly aheadFile = join(this.dir, "ahead");
   /** Requests to the console that are refused, as if Cloudflare were down. */
   consoleDown = false;
   /** Changes what the browser is told of orders and requests, as someone in between could. */
@@ -122,14 +153,20 @@ export class Stack {
     process.kill(-child.pid!, signal);
     await gone;
   }
-  log = (name: string): string => readFileSync(join(this.dir, `${name}.log`), "utf8");
+  /** What it wrote, or nothing where it never ran. */
+  log = (name: string): string => {
+    const file = join(this.dir, `${name}.log`);
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  };
 
   build(): void {
     for (const app of ["page", "console"])
       execFileSync("bun", ["run", "build"], {
         cwd: join(ROOT, "apps", app),
         stdio: "pipe",
-        env: { ...process.env, VITE_PAGE_ORIGIN: this.names.pages },
+        // The test runner sets NODE_ENV for itself. Left to that, the pages would be built for
+        // development, which is not what is deployed.
+        env: { ...process.env, NODE_ENV: "production", VITE_PAGE_ORIGIN: this.names.pages },
       });
   }
 
@@ -151,6 +188,61 @@ export class Stack {
         env: { ...process.env, ...QUIET },
       });
     }
+    this.startWorker();
+    this.run("okx", "bun", ["test/okx.ts", String(PORTS.okx)], "apps/engine");
+    await this.up();
+  }
+
+  /** The pages and the Worker alone, on what another system left: no engine and nothing to prepare.
+   * For what a page shows of what is there; nothing here is answered by an engine. */
+  async resume(from: Saved): Promise<void> {
+    this.tls();
+    cpSync(join(from.dir, "d1"), join(this.dir, "d1"), { recursive: true });
+    this.startWorker();
+    // Telegram and Apple are found there too.
+    this.run("okx", "bun", ["test/okx.ts", String(PORTS.okx)], "apps/engine");
+    await this.up();
+    // The console takes an engine that says nothing for half a minute for gone. This says that it
+    // is there and no more: it brings nothing and takes nothing up.
+    await this.beat();
+    this.beats = setInterval(() => void this.beat().catch(() => {}), 5000);
+  }
+  private async beat(): Promise<void> {
+    const said = await fetch(`${WORKER}/engine/sync`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.engineToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ after: Number.MAX_SAFE_INTEGER, uploads: [] }),
+    });
+    if (!said.ok) throw new Error(`the engine's call: ${said.status} ${await said.text()}`);
+  }
+
+  /** Leaves what the Worker holds now for others to begin from, and goes on. The Worker and the
+   * engine are down while it is copied, so that it is whole. */
+  async save(dir: string): Promise<Saved> {
+    await this.kill("engine", "SIGTERM");
+    await this.kill("api", "SIGTERM");
+    cpSync(join(this.dir, "d1"), join(dir, "d1"), { recursive: true });
+    this.startWorker();
+    await this.up();
+    this.startEngine();
+    const { setupCode, engineToken, ownerKeys } = this;
+    return { dir, setupCode, engineToken, ownerKeys };
+  }
+
+  private async up(): Promise<void> {
+    const up = (port: number, path: string) => async () =>
+      (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).ok;
+    await until(up(PORTS.console, "/api/me"), "the Worker", () => this.log("api"));
+    await until(
+      up(PORTS.okx, "/api/v5/market/index-tickers?instId=BTC-USD"),
+      "the stand-in for OKX",
+      () => this.log("okx"),
+    );
+  }
+
+  private startWorker(): void {
+    const wrangler = join(ROOT, "apps/api/node_modules/.bin/wrangler");
+    const kept = ["--persist-to", join(this.dir, "d1")];
     const vars = Object.entries({
       RP_ID: this.names.rp,
       ORIGIN: this.names.console,
@@ -166,37 +258,54 @@ export class Stack {
       wrangler,
       [
         "dev",
+        // The Worker with a clock that `later` can put forward.
+        "test/main.ts",
         "--port",
         String(PORTS.console),
         "--ip",
         "127.0.0.1",
         "--show-interactive-dev-session=false",
+        // Each its own, or two that start at once take the same one.
+        "--inspector-port",
+        String(PORTS.inspector),
         ...kept,
         ...vars.flatMap(([k, v]) => ["--var", `${k}:${v}`]),
       ],
       "apps/api",
     );
-    this.run("okx", "bun", ["test/okx.ts", String(PORTS.okx)], "apps/engine");
-    const up = (port: number, path: string) => async () =>
-      (await fetch(`http://127.0.0.1:${port}${path}`, { signal: AbortSignal.timeout(5000) })).ok;
-    await until(up(PORTS.console, "/api/me"), "the Worker", () => this.log("api"));
-    await until(
-      up(PORTS.okx, "/api/v5/market/index-tickers?instId=BTC-USD"),
-      "the stand-in for OKX",
-      () => this.log("okx"),
-    );
+  }
+
+  /** Time passes for the Worker, the engine and the exchange together, without being waited for. A
+   * page keeps its own clock: before it signs it asks the server how far that is ahead. */
+  async later(seconds: number): Promise<void> {
+    this.ahead += seconds * 1000;
+    this.tellEngine();
+    await this.okx({ ahead: this.ahead });
+    const told = await fetch(`${WORKER}/api/drill/clock`, {
+      method: "POST",
+      body: String(this.ahead),
+    });
+    if (!told.ok) throw new Error(`the Worker's clock: ${told.status} ${await told.text()}`);
+  }
+  /** Whole at every moment the engine reads it, running or started later. */
+  private tellEngine(): void {
+    const next = `${this.aheadFile}.next`;
+    writeFileSync(next, String(this.ahead));
+    renameSync(next, this.aheadFile);
   }
 
   startEngine(env: Record<string, string> = {}): void {
+    this.tellEngine();
     this.run("engine", "bun", ["test/main.ts"], "apps/engine", {
       DATA_DIR: join(this.dir, "engine"),
-      CONSOLE_URL: `http://127.0.0.1:${PORTS.console}`,
+      CONSOLE_URL: WORKER,
       ENGINE_TOKEN: this.engineToken,
       OWNER_KEYS: this.ownerKeys,
       RP_ID: this.names.rp,
       CONSOLE_ORIGIN: this.names.console,
       TRADING_ENABLED: "true",
       STAND_IN: OKX,
+      AHEAD_FILE: this.aheadFile,
       ...env,
     });
   }
@@ -277,10 +386,11 @@ export class Stack {
       );
       to.on("error", () => res.writeHead(502).end());
       req.pipe(to);
-    }).listen(TLS, "127.0.0.1");
+    }).listen(PORTS.tls, "127.0.0.1");
   }
 
   async stop(): Promise<void> {
+    clearInterval(this.beats);
     await Promise.all([...this.children.keys()].map((n) => this.kill(n)));
     this.proxy?.closeAllConnections();
     this.proxy?.close();

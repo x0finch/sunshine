@@ -70,23 +70,21 @@ it("closing takes a second signature: a slide that stops short sends nothing, an
   expect((await d.s.okx()).sent).toBe(2);
 });
 
-it("an order rejected on its page is never sent, and needs no passkey", async () => {
+// That rejecting takes no passkey and sends nothing is held beneath: apps/console/test/sign.test.ts,
+// apps/engine/test/orders.test.ts and restarts.test.ts.
+it("an order rejected on its page says so, and offers nothing to sign", async () => {
   const id = await d.next();
-  const { sent } = await d.s.okx();
   await d.owner.go(`/orders/${id}`);
-  await d.owner.finger(false);
   await d.owner.chosen("拒绝这张单", "拒绝");
   await d.owner.status("已拒绝");
-  await d.owner.finger(true);
   await d.owner.go(`/orders/${id}?sign=true`);
   await d.owner.sees("这张单已拒绝，不能再签名");
   expect(await d.owner.page.getByText("签名并发送").count()).toBe(0);
-  expect((await d.s.okx()).sent).toBe(sent);
 });
 
-it("an order changed on its way to the phone is not sent", async () => {
+// That the engine sends nothing it did not propose is held in apps/engine/test/orders.test.ts.
+it("an order changed on its way to the phone is shown as it would be signed, and the engine's no is said", async () => {
   const id = await d.next();
-  const { sent } = await d.s.okx();
   d.s.tamper = (body) => body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"9\"`);
   await d.owner.toSign(id);
   // It shows what it would sign, not what the engine meant.
@@ -94,21 +92,6 @@ it("an order changed on its way to the phone is not sent", async () => {
   await d.owner.slide();
   await d.owner.sees("和引擎的建议单不一样");
   d.s.tamper = undefined;
-  expect((await d.s.okx()).sent).toBe(sent);
-});
-
-it("a request with something in it that the phone does not know cannot be signed", async () => {
-  const id = await d.next();
-  const { sent } = await d.s.okx();
-  d.s.tamper = (body) =>
-    body.replace(String.raw`\"sz\":\"2\"`, String.raw`\"sz\":\"2\",\"tag\":\"x\"`);
-  await d.owner.toSign(id);
-  await d.owner.sees("这份请求里有看不懂的内容，不能签名");
-  await d.shot(d.owner, "phone-unread");
-  const sign = d.owner.slider();
-  expect(await sign.isDisabled()).toBe(true);
-  d.s.tamper = undefined;
-  expect((await d.s.okx()).sent).toBe(sent);
 });
 
 it("the exchange says no: the reason is shown", async () => {

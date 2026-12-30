@@ -105,6 +105,21 @@ play("a key the exchange does not know or already here stays out", async (s) => 
   expect((await s.addKey("read"))[1].text).toContain("这把已经加过了，叫“第一把”");
 });
 
+for (const [what, key, why] of [
+  ["Passphrase", { ...READ, passphrase: "another-pass" }, "Passphrase 不对"],
+  ["API key", typed("read-0", "secret-0", "pass-0"), "找不到这把密钥"],
+] as const)
+  play(
+    `a key typed with a wrong ${what} stays out, and the owner reads which it was`,
+    async (s) => {
+      await s.up();
+      const [id, answer] = await s.addKey("read", key);
+      expect(answer.ok).toBe(false);
+      expect(answer.text).toContain(why);
+      expect(s.front.record("key", id).state).toBe("refused");
+    },
+  );
+
 play("the engine never holds the trade key nor the read key in the open", async (s) => {
   await s.trading();
   expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
@@ -261,6 +276,10 @@ play("a key deleted at the exchange is seen, said and replaced", async (s) => {
   expect(s.trader.trouble).toContain("只读密钥不能用");
   await s.press("buy", { size: 1 });
   await s.logged("密钥不能用了");
+  // Nor does it close: who pressed is told that nothing came of it.
+  const closed = await s.press("sell", { size: 1 });
+  expect(closed.ok).toBe(false);
+  expect(closed.text).toContain("没有做成");
   // A new key of the same account takes its place, and the strategy goes on.
   s.okx.add(OTHER, s.okx.keys[READ.key!]!);
   const [read, answer] = await s.addKey("read", OTHER);
@@ -270,6 +289,35 @@ play("a key deleted at the exchange is seen, said and replaced", async (s) => {
   expect(await s.ask("removeKey", old)).toMatchObject({ ok: true });
   expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
 });
+
+play(
+  "a strategy given other keys loses what it had proposed and closes with the new one",
+  async (s) => {
+    await s.trading();
+    expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
+    await s.order("filled");
+    await s.done(s.press("sell", { size: 1 }));
+    const proposed = await s.order("waiting");
+    s.okx.add(OTHER, s.okx.keys[READ.key!]!);
+    const [read, answer] = await s.addKey("read", OTHER, "第二把");
+    expect(answer).toMatchObject({ ok: true });
+    const keys = { trade: s.keys.trade, read };
+    expect(await s.ask("setKeys", "trader", { keys })).toMatchObject({ ok: true });
+    // It was to be signed with the key before.
+    expect(await s.order("void")).toMatchObject({ id: proposed.id, note: "你换了密钥" });
+    await s.until(() => s.trader.report.ended.length === 2);
+    // The key before answers no more: what was bought under it is read with the new one.
+    s.okx.gone.push(READ.key!);
+    await s.done(s.press("sell", { size: 1 }));
+    const close = await s.order("waiting");
+    expect(close.id).not.toBe(proposed.id);
+    expect(close.shown.position).toEndWith("→ 0");
+    expect(await s.sign(close)).toMatchObject({ ok: true });
+    await s.order("filled");
+    expect(s.okx.positions.get(INSTRUMENT)).toBe(0);
+    expect(s.okx.sent).toHaveLength(2);
+  },
+);
 
 play("a key typed on another site is refused", async (s) => {
   await s.up();

@@ -39,7 +39,7 @@ const Head = (p: { children: ReactNode }) => (
 );
 
 /** What stands in the way of a signature now, in the order a person should hear it. */
-function whyNot(p: OrderPage, submitting: boolean): string {
+export function whyNot(p: OrderPage, submitting: boolean): string {
   const away = p.link === "offline";
   if (submitting) return away ? "引擎离线，结果还不清楚。它恢复后会自己查询，不要再签" : "";
   if (p.signed) return "已签名，引擎还没有回复。结果出来前不要再签";

@@ -109,6 +109,18 @@ it("a message is laid out, with a button and the words of others apart", async (
   });
 });
 
+it("a version that waits for the owner comes under the mark of a review", async () => {
+  await sync(w, [notice("新版本等你审核", null, { tone: "review", of: "试单" })]);
+  await expect.poll(() => said).toEqual([`${TO}📝 <b>试单 新版本等你审核</b>`]);
+});
+
+it("what asks for a decision reaches Telegram like any other, and is no news in the console", async () => {
+  const one = notice("开仓待签名", null, { tone: "sign", of: "试单" });
+  await sync(w, [{ ...one, data: { ...one.data, asks: true } }]);
+  await expect.poll(() => said).toEqual([`${TO}✍️ <b>试单 开仓待签名</b>`]);
+  expect(await shown()).toEqual([]);
+});
+
 it("only what nobody has to act on comes without a sound", async () => {
   for (const [tone, quiet] of [
     ["review", false],

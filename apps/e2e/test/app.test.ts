@@ -1,9 +1,10 @@
 import type { Board } from "@sunshine/shared/views";
 import { expect, it } from "vite-plus/test";
-import { drill } from "../src/drill.ts";
+import { pages } from "../src/drill.ts";
+import { example } from "../src/people.ts";
 import { CONSOLE } from "../src/stack.ts";
 
-const d = drill((d) => d.busy());
+const d = pages("busy");
 
 it("the look is chosen in the settings and stays", async () => {
   const look = () => d.owner.page.evaluate(() => document.documentElement.dataset.look);
@@ -164,12 +165,14 @@ it("what is read late moves nothing that is there already", async () => {
   come();
   await d.owner.sees("手机下单");
   expect(await width()).toBe(before);
-  // A version to approve names the keys it needs from the start, and what follows stays.
+  // A version to approve names the keys it needs from the start, and what follows stays. They are
+  // chosen where a strategy has none yet: on the first version of one that needs them.
+  await d.agent.submit(example("sma-strike"), "均线上方卖看涨期权");
   hold();
-  await d.owner.go("/versions/call-buyer@2");
+  await d.owner.go("/versions/sma-strike@1");
   await d.owner.sees("交易密钥");
   await reading.waitFor();
-  const below = page.getByText(/^和 v1 的差异$/);
+  const below = page.getByRole("radiogroup", { name: "看什么" });
   const at = (await below.boundingBox())!.y;
   come();
   await d.owner.picked("交易密钥").waitFor();
@@ -245,30 +248,6 @@ it("in the first week the overview draws every coin by the hour, each an area of
   await page.unrouteAll({ behavior: "wait" });
 });
 
-it("strategies taken off are listed when asked for", async () => {
-  await d.owner.go("/strategies/vol-watch");
-  await d.owner.chosen("下线", "确定");
-  await d.owner.go("/");
-  await d.owner.sees("运行中策略");
-  expect(await d.owner.page.getByRole("link", { name: /期权波动率监控/ }).count()).toBe(0);
-  await d.owner.menu("已下线", "过滤策略");
-  await d.owner.sees("已下线策略");
-  await d.owner.link(/期权波动率监控/);
-  // The list has a "更多" of its own, there until the strategy's page has come.
-  await d.owner.page.getByRole("heading", { name: "期权波动率监控", level: 1 }).waitFor();
-  await d.owner.chosen("重新上线", "确定");
-});
-
-it("what asks for a decision waits among the approvals and is no news", async () => {
-  await d.owner.go("/notices");
-  await d.owner.sees("已切换到");
-  expect(await d.owner.page.getByText(/待审核|待签名|再签一次/).count()).toBe(0);
-  // Telegram gets it all the same, each laid out as what it is.
-  const { telegram } = await d.s.okx();
-  expect(telegram.find((t) => /^📝 <b>.+ 待审核<\/b>/.test(t))).toContain("<blockquote>");
-  expect(telegram.find((t) => /^✍️ <b>.+ 开仓待签名<\/b>/.test(t))).toContain("平台没有核对");
-});
-
 it("what was read goes below the line, on its own or all at once", async () => {
   await d.owner.go("/notices");
   await d.owner.sees("已切换到");
@@ -290,7 +269,7 @@ it("what was decided is kept apart from what waits, orders and code alike", asyn
   await d.owner.tab("已处理");
   await d.owner.page.getByRole("link", { name: /^订单.*#1001.*已成交/ }).waitFor();
   await d.owner.page
-    .getByRole("link", { name: /^代码.*v1.*使用中/ })
+    .getByRole("link", { name: /^代码.*第 1 版.*使用中/ })
     .first()
     .waitFor();
   expect(await d.owner.page.getByText(/待签名|待审核/).count()).toBe(0);

@@ -1,7 +1,7 @@
 import { Running } from "@/machine";
 
 /** The entry file a page starts with. Its name changes with every build. */
-const entry = (page: string) => /\/assets\/index-[\w-]+\.js/.exec(page)?.[0];
+export const entry = (page: string) => /\/assets\/index-[\w-]+\.js/.exec(page)?.[0];
 const RELOADED = "reloaded";
 
 /** An app on the home screen stays open for days, so without this it would go on with the old

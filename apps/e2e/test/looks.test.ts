@@ -24,10 +24,11 @@ it("every page fits a phone and a desk, in every look", async () => {
     "/strategies/call-buyer?tab=versions",
   ];
   for (const p of [d.owner, desk])
-    for (const look of ["dark", "light"])
+    for (const look of ["dark", "light"]) {
+      // The look is kept by the browser: chosen once, every page after it is drawn in it.
+      await p.go("/notices");
+      await p.page.evaluate((l) => localStorage.setItem("look", l), look);
       for (const path of pages) {
-        await p.go("/notices");
-        await p.page.evaluate((l) => localStorage.setItem("look", l), look);
         await p.go(path);
         // An open sheet hides the rest of the page from a screen reader, the bar with it.
         await (
@@ -39,6 +40,7 @@ it("every page fits a phone and a desk, in every look", async () => {
         expect(`${path} ${await sideways(p)}`).toBe(`${path} false`);
         await d.shot(p, `${p === d.owner ? "phone" : "desk"}-${look}-${path.replace(/\W+/g, "_")}`);
       }
+    }
   await d.owner.go("/keys?add=true");
   await d.owner.pick("用途", "交易");
   await d.owner.sees("交易，你下单时签名用");
@@ -53,7 +55,10 @@ it("names as long as they may be leave a page its width and a row its state", as
   await d.owner.page.getByLabel("名字").fill(long);
   await d.owner.press("保存");
   await d.owner.sees(/已改名/);
-  await d.owner.go("/versions/call-buyer@2");
+  // Keys are chosen where a strategy has none yet: on the first version of one that needs them.
+  await d.agent.submit(example("sma-strike"), "均线上方卖看涨期权");
+  await d.owner.go("/versions/sma-strike@1");
+  await d.owner.pick("只读密钥", long);
   await d.owner.picked("只读密钥").filter({ hasText: "很长的名字" }).waitFor();
   expect(await sideways(d.owner)).toBe(false);
   await d.shot(d.owner, "phone-long-key");
