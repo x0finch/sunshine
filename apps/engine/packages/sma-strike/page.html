@@ -442,7 +442,8 @@
     if (held) showHeld(state, held);
     else if (none) showNone(state);
     else showOdd(state);
-    for (const id of ["chart", "legend"]) at(id).hidden = !held && !none;
+    // The chart is SVG, which has no `hidden` of its own to set: only the attribute hides it.
+    for (const id of ["chart", "legend"]) at(id).toggleAttribute("hidden", !held && !none);
     at("chart").classList.toggle("pointed", held !== null);
     at("why").textContent = state.decision;
     if (drawn === null) return;
