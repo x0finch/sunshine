@@ -296,6 +296,22 @@ function Shown({ data }: { data: VersionPage }) {
       },
     });
   };
+  // What happened, the last first: the drafts that wait, each with its author's line, and what
+  // became of this one.
+  const handedIn = (v.release === null ? data.drafts : [v]).map((d) => ({
+    key: d.id,
+    at: d.createdAt,
+    step: {
+      ...{ who: d.author, did: "提交了", note: d.note },
+      what: d.state === "rejected" ? `${numbered(d)}，已拒绝` : numbered(d),
+      to: d.id === v.id ? undefined : `/versions/${encodeURIComponent(d.id)}`,
+    },
+  }));
+  const became = data.steps.map((t) => {
+    const [who, what] = story(t, owner);
+    return { key: `step ${t.seq}`, at: t.at, step: { who, what: `${what}${numbered(v)}` } };
+  });
+  const happened = [...handedIn, ...became].sort((a, b) => b.at.localeCompare(a.at));
   // The last of those handed in after it that still wait.
   const newer = data.drafts.findLast((d) => d.n > v.n && d.state === "submitted");
   const back = strategy && !submitted ? `/strategies/${strategy.id}` : "/orders";
@@ -357,21 +373,9 @@ function Shown({ data }: { data: VersionPage }) {
           <div className="mx-3 pt-1">{pages && <Code files={files} before={before} />}</div>
         </Look>
         <Steps>
-          {(v.release === null ? data.drafts : [v]).map((d) => (
-            <Step
-              key={d.id}
-              who={d.author}
-              did="提交了"
-              what={d.state === "rejected" ? `${numbered(d)}，已拒绝` : numbered(d)}
-              to={d.id === v.id ? undefined : `/versions/${encodeURIComponent(d.id)}`}
-              note={d.note}
-              at={d.createdAt}
-            />
+          {happened.map((h) => (
+            <Step key={h.key} {...h.step} at={h.at} />
           ))}
-          {data.steps.map((t) => {
-            const [who, what] = story(t, owner);
-            return <Step key={t.seq} who={who} what={`${what}${numbered(v)}`} at={t.at} />;
-          })}
         </Steps>
       </Thing>
       {mine && (
