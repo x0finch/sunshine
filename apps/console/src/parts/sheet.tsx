@@ -247,18 +247,29 @@ export function Sheet(p: Sheet) {
   useKeyboard(open);
   const [pages] = useState(() => new Running("sheetPages"));
   const move = useStateOf(pages);
-  /** The page that gives way, drawn once more for as long as it takes to leave. */
-  const [gone, setGone] = useState<Sheet | null>(null);
+  /** The page drawn last, and the one that gives way: it stays as it is, and is not made anew to
+   * leave, for as long as that takes. */
+  const [leaves, setLeaves] = useState<{ now: Sheet; gone: Sheet | null }>({ now: it, gone: null });
+  if (leaves.now !== it) {
+    const { now } = leaves;
+    const other = !!now.page && !!it.page && now.page.name !== it.page.name;
+    setLeaves({ now: it, gone: other ? now : leaves.gone });
+  }
+  const { gone } = leaves;
+  const arrived = () => {
+    pages.send("ARRIVED");
+    setLeaves((all) => ({ ...all, gone: null }));
+  };
   const last = useRef(it);
   const [name, depth] = [it.page?.name, it.page?.depth ?? 0];
   useLayoutEffect(() => {
     const before = last.current;
     if (!before.page || name === undefined || before.page.name === name) return;
-    // oxlint-disable-next-line react/set-state-in-effect
-    setGone(before);
     pages.send(depth >= before.page.depth ? "WENT_DEEPER" : "WENT_BACK");
     // Where nothing moves, nothing ends: it is there at once.
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) pages.send("ARRIVED");
+    // oxlint-disable-next-line react/set-state-in-effect
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) arrived();
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [name, depth, pages]);
   // After the above, which goes by the page as it was drawn last.
   useLayoutEffect(() => {
@@ -299,16 +310,23 @@ export function Sheet(p: Sheet) {
                   className="absolute top-1.5 left-1/2 h-1 w-15 -translate-x-1/2 rounded-full bg-title/25"
                 />
               )}
-              {gone && move !== "still" && (
-                <div aria-hidden inert className="sheet-leaf-out" data-move={move}>
+              {/* By its page's name: the one that gives way is the same it was, only told to leave. */}
+              {gone && gone.page!.name !== name && (
+                <div
+                  key={gone.page!.name}
+                  aria-hidden
+                  inert
+                  className="sheet-leaf-out"
+                  data-move={move}
+                >
                   <Leaf it={gone} leaves />
                 </div>
               )}
               <div
-                key={it.page?.name}
+                key={name}
                 className="sheet-leaf"
                 data-move={move}
-                onAnimationEnd={(e) => e.target === e.currentTarget && pages.send("ARRIVED")}
+                onAnimationEnd={(e) => e.target === e.currentTarget && arrived()}
               >
                 <Leaf it={it} />
               </div>

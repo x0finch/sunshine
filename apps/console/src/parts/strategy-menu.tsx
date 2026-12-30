@@ -16,12 +16,13 @@ import {
   ScrollText,
   SlidersHorizontal,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useDeferredValue, useState, type ReactNode } from "react";
 import { queries } from "@/api";
 import { ago } from "@/words";
 import { isAsking, Said, useQuestion, useQuestionPage, type Ask } from "./confirm";
 import { Label, Parts, Row } from "./frame";
 import { KeyPicker, needed, useUsable } from "./keys";
+import { GrayRows } from "./opening";
 import { Moved } from "./rows";
 import { Act, Acts, Do, Sheet } from "./sheet";
 import { SettingOf, type Value } from "./value";
@@ -199,6 +200,19 @@ export function StrategyMenu(p: Given) {
     versions: { children: <Versions data={data} /> },
     logs: { children: <Logs id={id} /> },
   };
+  // A page under the list first comes as gray rows under its name, so that it moves at once: what it
+  // holds takes a moment to make, and follows without holding the move up.
+  const made = useDeferredValue(page);
+  const waits = made !== page && page !== "menu";
+  const leaf = waits
+    ? {
+        children: (
+          <div className="-mx-6">
+            <GrayRows />
+          </div>
+        ),
+      }
+    : pages[page];
   if (under)
     return (
       <Sheet
@@ -216,7 +230,7 @@ export function StrategyMenu(p: Given) {
       title={NAMES[page] || manifest.name}
       page={{ name: page, depth: page === "menu" ? 0 : 1 }}
       back={page === "menu" ? undefined : () => free() && to("menu")}
-      {...pages[page]}
+      {...leaf}
     />
   );
 }
