@@ -21,6 +21,7 @@ interface Line {
 }
 const WORD = { added: "新增", changed: "已修改", same: "" };
 const TONE = { added: "text-success", changed: "text-warning", same: "text-muted-foreground" };
+const TINT = { add: "bg-gain/10", remove: "bg-loss/10", same: "" };
 // Below this width the list covers the code while it is open, and starts closed.
 const WIDE = 600;
 
@@ -78,27 +79,26 @@ function Lines({ file }: { file: File }) {
           // A file's lines never move: the index is the line's place.
           key={i}
           data-change={l.kind === "same" ? undefined : ""}
-          className={cn(
-            "flex pr-6",
-            l.kind === "add" && "bg-gain/10",
-            l.kind === "remove" && "bg-loss/10",
-          )}
+          className={cn("flex", TINT[l.kind])}
         >
-          <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 tabular-nums select-none">
-            {l.n}
-          </span>
-          {file.state === "changed" && (
-            <span
-              aria-hidden
-              className={cn(
-                "w-4 shrink-0 select-none",
-                l.kind === "add" ? "text-gain" : "text-loss",
+          {/* Stays as the line is moved sideways, so the words go under it: the ground first, and what
+              the line is coloured with over that. */}
+          <span className="sticky left-0 z-1 shrink-0 bg-card select-none">
+            <span className={cn("flex h-full", TINT[l.kind])}>
+              <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 tabular-nums">
+                {l.n}
+              </span>
+              {file.state === "changed" && (
+                <span
+                  aria-hidden
+                  className={cn("w-4 shrink-0", l.kind === "add" ? "text-gain" : "text-loss")}
+                >
+                  {l.kind === "add" ? "+" : l.kind === "remove" ? "−" : ""}
+                </span>
               )}
-            >
-              {l.kind === "add" ? "+" : l.kind === "remove" ? "−" : ""}
             </span>
-          )}
-          <code className="whitespace-pre">
+          </span>
+          <code className="pr-6 whitespace-pre">
             {tokens?.[i]?.map((t, k) => (
               <span key={k} style={t.style as CSSProperties}>
                 {t.text}
