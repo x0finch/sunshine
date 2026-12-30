@@ -115,7 +115,9 @@ function Look(p: {
   const html = useQuery(queries.html(data.version.id)).data?.html;
   const history = useHistory(strategy?.id ?? null, manifest);
   const [view, setView] = useState<View>("preview");
-  const from = drawnFrom(data.files, manifest, strategy);
+  // What it has now is read where the strategy's own page reads it: the list of all leaves it out.
+  const own = useQuery({ ...queries.strategy(data.version.package), enabled: !!strategy }).data;
+  const from = drawnFrom(data.files, manifest, own?.strategy ?? undefined);
   const [picked, pick] = useState("");
   const drawn = from.find(([id]) => id === picked) ?? from[0]!;
   // One of a time with other rules brings no page: its files are all there is to look at.
@@ -270,7 +272,12 @@ function Shown({ data }: { data: VersionPage }) {
       {mine && (
         <ActPlace>
           <div className="flex flex-col gap-2">
-            {question.why && <Why>{question.why}</Why>}
+            {question.why && (
+              // On a ground of its own: it lies over what is read.
+              <div className="rounded-[1.375rem] bg-background">
+                <Why>{question.why}</Why>
+              </div>
+            )}
             {/* Over code or a chart its words must still be read. */}
             <div className="rounded-full bg-background/80 backdrop-blur-md">
               <SlideToSign
