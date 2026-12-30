@@ -8,6 +8,11 @@ export const moves = new Running("pageMove", {
   scrollToTop: () => scrollTo({ top: 0, behavior: calm() ? "auto" : "smooth" }),
 });
 
+/** Said with a page that takes another's place because one went back from that one. */
+interface Went {
+  wentBack?: boolean;
+}
+const WENT: Went = { wentBack: true };
 /** The pages behind this one, by their place in the browser's history. */
 const trail = new Map<number, string>();
 /** How each place of the bar was left, such as with the list of what is done. */
@@ -54,7 +59,11 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
     if (from === to) return;
     const opened = action.type === "PUSH" || action.type === "FORWARD";
     const wentBack = !opened && !(action.type === "GO" && action.index > 0);
+    // One that stands for the page before it has no way back to that one: it is there at once. Only
+    // the way up from a page with nothing behind it is a page replaced and yet gone back from.
+    const stoodFor = action.type === "REPLACE" && !(location.state as Went).wentBack;
     if (opened ? isPlace(to) : isPlace(from)) moves.send("SWITCHED");
+    else if (stoodFor) moves.send("REPLACED");
     else moves.send(wentBack ? "WENT_BACK" : "OPENED", guards);
     moved();
   });
@@ -64,7 +73,7 @@ export function followMoves(router: AnyRouter, moved: () => void): void {
 /** To the page one came from; where there is none, as after a message, to the one above. */
 export function goBack(router: AnyRouter, above: string): void {
   if (router.history.canGoBack()) router.history.back();
-  else void router.navigate({ to: above, replace: true });
+  else void router.navigate({ to: above, replace: true, state: (s) => ({ ...s, ...WENT }) });
 }
 
 /** A press on the bar, `at` being the place that is open. */
@@ -76,5 +85,5 @@ export function goTo(router: AnyRouter, at: Place, to: Place): void {
   let i = now - 1;
   while (i >= 0 && trail.has(i) && !isPlace(trail.get(i)!)) i--;
   if (trail.get(i) === to) router.history.go(i - now);
-  else void router.navigate({ to, replace: true });
+  else void router.navigate({ to, replace: true, state: (s) => ({ ...s, ...WENT }) });
 }

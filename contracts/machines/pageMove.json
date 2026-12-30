@@ -12,13 +12,14 @@
     },
     "switching": {
       "label": "换一栏",
-      "meaning": "The other page takes the place at once: another place of the bar, or a swipe the browser itself has drawn."
+      "meaning": "The other page takes the place at once: another place of the bar, a page that stands for the one before it, or a swipe the browser itself has drawn."
     }
   },
   "events": {
     "OPENED": "A page under this one was asked for.",
     "WENT_BACK": "The page before this one was asked for.",
     "SWITCHED": "Another place of the bar was asked for.",
+    "REPLACED": "Another page stands for this one, such as a newer draft for the one looked at.",
     "PRESSED_HERE": "The place that is open was pressed again.",
     "ARRIVED": "The page asked for is drawn."
   },
@@ -38,6 +39,7 @@
     },
     { "from": ["still", "forward", "back", "switching"], "on": "WENT_BACK", "to": "back" },
     { "from": ["still", "forward", "back", "switching"], "on": "SWITCHED", "to": "switching" },
+    { "from": ["still", "forward", "back", "switching"], "on": "REPLACED", "to": "switching" },
     { "from": ["still"], "on": "PRESSED_HERE", "do": ["scrollToTop"] },
     { "from": ["forward", "back", "switching"], "on": "ARRIVED", "to": "still" }
   ]

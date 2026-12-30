@@ -35,6 +35,7 @@ import {
   Warn,
 } from "@/parts/frame";
 import { useEach } from "@/machine";
+import { toast } from "@/parts/toast";
 import { story } from "@/words";
 import { GrayRows } from "@/parts/opening";
 import { PageFrame, useHistory } from "@/parts/own-page";
@@ -179,7 +180,7 @@ function Look(p: {
 function Newer(p: {
   to: VersionPage["version"] | undefined;
   busy: boolean;
-  open: (id: string) => void;
+  open: (to: VersionPage["version"]) => void;
 }) {
   const { state, send } = useEach("newerDraft");
   const asked = useRef<HTMLSpanElement>(null);
@@ -195,7 +196,7 @@ function Newer(p: {
   if (!p.to) return null;
   const { to } = p;
   const go = () => {
-    if (send("GO")) p.open(to.id);
+    if (send("GO")) p.open(to);
   };
   return (
     <>
@@ -335,7 +336,11 @@ function Shown({ data }: { data: VersionPage }) {
           <Newer
             to={newer}
             busy={question.ask !== null}
-            open={(id) => void go({ to: "/versions/$id", params: { id }, replace: true })}
+            // It stands for the one looked at, at once: the message says so, and its ripple is the move.
+            open={(to) => {
+              toast.success(`已换到${numbered(to)}`);
+              void go({ to: "/versions/$id", params: { id: to.id }, replace: true });
+            }}
           />
         }
         more={

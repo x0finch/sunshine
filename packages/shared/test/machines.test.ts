@@ -128,6 +128,7 @@ const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>
       "WENT_BACK browserDrewIt": "switching",
       WENT_BACK: "back",
       SWITCHED: "switching",
+      REPLACED: "switching",
       PRESSED_HERE: "still scrollToTop",
     },
     // Whoever is quicker than the page is followed.
@@ -140,6 +141,7 @@ const FLOWS: Partial<Record<MachineName, Record<string, Record<string, string>>>
           "WENT_BACK browserDrewIt": "switching",
           WENT_BACK: "back",
           SWITCHED: "switching",
+          REPLACED: "switching",
           ARRIVED: "still",
         },
       ]),
