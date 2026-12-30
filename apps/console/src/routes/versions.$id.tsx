@@ -257,12 +257,17 @@ function Newer(p: {
   );
 }
 
-function Shown({ data }: { data: VersionPage }) {
+function Shown({ data: now }: { data: VersionPage }) {
   const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
   const question = useQuestion();
   const go = useNavigate();
+  // What is decided on stands as it was when the owner slid, until the page gives way: the engine
+  // puts a draft on before its answer is here, and the page would be drawn for a moment as that of
+  // a version, with other words and other parts, under the very finger that approved a draft.
+  const [decided, decide] = useState<VersionPage | null>(null);
+  const data = decided ?? now;
   const { version: v, against } = data;
   // Their pages come apart, and are part of what is read here.
   const page = useQuery(queries.html(v.id)).data?.html;
@@ -308,8 +313,15 @@ function Shown({ data }: { data: VersionPage }) {
           () => void go({ to: "/strategies/$id", params: { id: v.package }, replace: true }),
         ),
     };
+    decide(data);
     question.start(said);
-    const done = await question.go(said);
+    let done = false;
+    try {
+      done = await question.go(said);
+    } finally {
+      // Nothing came of it: the page is again what there is now.
+      if (!done) decide(null);
+    }
     if (!done) throw new Error("not put on");
   };
   const drop = (kind: "rejectVersion" | "ban") => {
