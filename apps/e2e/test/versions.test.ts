@@ -71,7 +71,7 @@ it("a change in the last lines is in sight as well when the page opens", async (
 it("a version rejected stays out, and needs no passkey", async () => {
   await d.owner.go("/versions/call-buyer@3");
   await d.owner.finger(false);
-  await d.owner.menu("拒绝这个版本");
+  await d.owner.menu("拒绝这一稿");
   await d.owner.page.getByRole("dialog").getByLabel("告诉 claude 原因").fill("最后一行是多余的");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "拒绝", exact: true }).click();
   await d.owner.sees("已拒绝");
@@ -118,6 +118,38 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.chosen("禁用这个版本", "禁用");
   await d.owner.sees("已禁用");
   expect(await d.owner.page.getByRole("slider").count()).toBe(0);
+});
+
+it("a newer draft never takes the place of the one looked at: the owner is asked, and approves what he sees", async () => {
+  const draft = (words: string) => {
+    const files = eager({}, 2);
+    return { ...files, "strategy.ts": `${files["strategy.ts"]!.trimEnd()}\n// ${words}\n` };
+  };
+  const sixth = await d.agent.submit(draft("六"), "第六稿：多一行注释", "call-buyer@1");
+  await d.owner.go(`/versions/${sixth}`);
+  await d.owner.sees("第 6 稿");
+  // Its author's line stands beside it.
+  await d.owner.page.getByRole("heading", { name: "动态" }).waitFor();
+  const seventh = await d.agent.submit(draft("七"), "第七稿：换一行注释", sixth);
+  const asked = d.owner.page.getByRole("dialog");
+  await asked.getByText("有新的一稿，要刷新吗？").waitFor();
+  await asked.getByText("第七稿：换一行注释").waitFor();
+  await d.shot(d.owner, "phone-newer-draft");
+  await asked.getByRole("button", { name: "不刷新", exact: true }).click();
+  // He stays where he was, and a button leads to the newer one.
+  await d.owner.sees("有更新：第 7 稿");
+  await d.owner.page.getByRole("button", { name: "去看", exact: true }).waitFor();
+  await d.owner.sees("第 6 稿");
+  await d.shot(d.owner, "phone-newer-put-off");
+  // What he slides for is what he looks at; the one after it waits on.
+  await d.owner.putOn();
+  await d.owner.go(`/versions/${sixth}`);
+  await d.owner.sees("第 3 版");
+  await d.owner.go("/orders");
+  await d.owner.link(/第七稿：换一行注释/);
+  await d.owner.sees("第 7 稿");
+  await d.owner.slider("滑动批准").waitFor();
+  expect(seventh).toBe("call-buyer@7");
 });
 
 it("a strategy written the old way says so, and its version can still be read", async () => {

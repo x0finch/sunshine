@@ -1,0 +1,37 @@
+{
+  "description": "What the page of a draft does about one handed in after it. The owner approves the draft looked at, so the page never changes under him: he is asked once, and says when.",
+  "owner": "frontend",
+  "scope": "one per opening of a draft's page",
+  "initial": "alone",
+  "states": {
+    "alone": {
+      "label": "最新一稿",
+      "meaning": "No draft of its strategy was handed in after it."
+    },
+    "asking": {
+      "label": "问要不要看",
+      "meaning": "A newer one came in while this was looked at; the owner is asked whether to go there."
+    },
+    "putOff": {
+      "label": "有更新",
+      "meaning": "A newer one waits and this is still looked at: a button leads there."
+    },
+    "left": {
+      "label": "去看新的",
+      "meaning": "The owner chose the newer one; its page takes this one's place.",
+      "final": true
+    }
+  },
+  "events": {
+    "FOUND": "A newer one was there when the page opened.",
+    "ARRIVED": "A newer one came in while the page was looked at and nothing was being signed.",
+    "LATER": "The owner chose to stay.",
+    "GO": "The owner chose to see the newer one."
+  },
+  "transitions": [
+    { "from": ["alone"], "on": "FOUND", "to": "putOff" },
+    { "from": ["alone"], "on": "ARRIVED", "to": "asking" },
+    { "from": ["asking"], "on": "LATER", "to": "putOff" },
+    { "from": ["asking", "putOff"], "on": "GO", "to": "left", "do": ["open"] }
+  ]
+}

@@ -15,6 +15,7 @@ import {
   writtenIn,
 } from "@sunshine/strategy/package";
 import type { Keys as Chosen } from "@sunshine/shared/requests";
+import { RELEASED } from "@sunshine/shared/versions";
 import { z } from "zod";
 import type { StartBox } from "../box/box.ts";
 import type { Config } from "../config.ts";
@@ -101,6 +102,20 @@ export class Versions {
       .map((v) => this.#store.get("packageVersion", v))
       .filter((t) => t !== null);
   }
+  /** Which draft of its package it is. */
+  #draft(id: string): number {
+    return this.#store.package(id)?.n ?? 0;
+  }
+  /** Which version it is among those the owner approved, in the order they were handed in; null
+   * for a draft. Approving one forgets those before it, so the order is also that of approval. */
+  release(t: Version): number | null {
+    if (!RELEASED.includes(t.state)) return null;
+    const n = this.#draft(t.id);
+    const before = this.things(t.data.package).filter(
+      (o) => RELEASED.includes(o.state) && this.#draft(o.id) <= n,
+    );
+    return before.length;
+  }
   current(name: string): string | null {
     return this.things(name).find((t) => t.state === "current")?.id ?? null;
   }
@@ -154,8 +169,7 @@ export class Versions {
     const fault = read.ok ? syntaxFault(p.files) : "";
     store.tx(() => {
       if (!store.addPackage(p)) return;
-      for (const t of this.things(p.package))
-        if (t.state === "submitted") store.move(t, "NEWER_SUBMITTED");
+      // Those that wait stay as they are: the owner approves the one looked at.
       const data = { package: p.package, result: null, fault };
       const t = store.create("packageVersion", p.id, data);
       if (read.ok) return;
@@ -181,6 +195,12 @@ export class Versions {
   }
 
   report(t: Version): void {
+    const store = this.#store;
+    // Of one that is forgotten only that much is said, so that the pages forget it too.
+    if (t.state === "dropped") {
+      const gone = { blocked: "", display: false, dropped: [], result: null, release: null };
+      return store.report("version", { id: t.id, state: t.state, ...gone });
+    }
     const blocked = this.fault(t);
     let dropped: string[] = [];
     const choice = t.state === "submitted" || t.state === "retired";
@@ -189,17 +209,26 @@ export class Versions {
     }
     const { result } = t.data;
     const display = !blocked && choice && this.#display(t);
-    this.#store.report("version", { id: t.id, state: t.state, blocked, display, dropped, result });
+    const release = this.release(t);
+    store.report("version", {
+      id: t.id,
+      state: t.state,
+      release,
+      blocked,
+      display,
+      dropped,
+      result,
+    });
   }
 
   /** What stands in the way may be another thing for the engine that starts now. */
   restarted(): void {
-    for (const t of this.#store.all("packageVersion", "submitted", "retired")) this.report(t);
+    for (const t of this.#store.all("packageVersion")) this.report(t);
   }
 
+  /** What stands in the way of the others, and which version each is, follow from which is current. */
   reportAll(name: string): void {
-    for (const t of this.things(name))
-      if (["submitted", "retired", "current"].includes(t.state)) this.report(t);
+    for (const t of this.things(name)) this.report(t);
   }
 
   /** Loads a version that the owner approved and has it say what it starts from. Nothing of what
@@ -303,7 +332,7 @@ export class Versions {
       if (effects.includes("retireCurrent")) this.#retire(t);
       if (effects.includes("switchPage")) this.#redraw(t);
       if (effects.includes("switchRun") && start !== null) this.#takeOver(t, start, chosen);
-      // What stands in the way of the others follows from which one is current.
+      if (effects.includes("dropEarlier")) this.#dropEarlier(t);
       this.reportAll(name);
       return "";
     });
@@ -314,6 +343,17 @@ export class Versions {
     const run = this.#store.the("strategyRun", t.data.package);
     Object.assign(run.data, { version: t.id, began: run.data.has });
     this.#store.save(run);
+  }
+
+  /** The drafts handed in before the one approved: whether they waited or were rejected, the owner
+   * chose this one over them, and their author has them where they were written. */
+  #dropEarlier(than: Version): void {
+    const n = this.#draft(than.id);
+    for (const t of this.things(than.data.package)) {
+      if (this.#draft(t.id) >= n) continue;
+      const effects = this.#store.move(t, "LATER_APPROVED");
+      if (effects?.includes("forget")) this.#store.forgetPackage(t.id);
+    }
   }
 
   #retire(by: Version): void {

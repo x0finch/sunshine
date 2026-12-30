@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
-import { carryOver } from "./older.ts";
+import { carryOver, forgetClosed } from "./older.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
 import { iso, logger, plus } from "../util.ts";
 
@@ -65,6 +65,7 @@ export class Store {
     this.#db.run("PRAGMA synchronous = FULL");
     carryOver(this.#db);
     this.#db.exec(SCHEMA);
+    forgetClosed(this.#db);
   }
 
   /** From here on nothing is read or stored: whatever still runs fails at its next step. */
@@ -362,6 +363,15 @@ export class Store {
   package(id: string): Package | null {
     const row = this.#row<{ data: string }>("SELECT data FROM packages WHERE id = ?", id);
     return row && (JSON.parse(row.data) as Package);
+  }
+
+  /** Nothing of a draft is kept: its files, its state, what became of it. */
+  forgetPackage(id: string): void {
+    this.tx(() => {
+      this.#run("DELETE FROM packages WHERE id = ?", id);
+      this.#run("DELETE FROM history WHERE machine = 'packageVersion' AND id = ?", id);
+      this.#run("DELETE FROM things WHERE machine = 'packageVersion' AND id = ?", id);
+    });
   }
 
   versionsOf(name: string): string[] {

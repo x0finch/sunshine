@@ -1,7 +1,7 @@
 {
-  "description": "Where one version of a strategy stands. A version's content never changes; exactly one version of a package is current.",
+  "description": "Where one draft of a strategy stands. An agent hands in drafts, each with the next number of its package, and its content never changes. One the owner approves is a version from then on; exactly one of a package is current. Several may wait at once: the owner approves the one looked at, and with it those handed in before it are forgotten, while those after it wait on.",
   "owner": "engine",
-  "scope": "one per submitted version",
+  "scope": "one per submitted draft",
   "initial": "submitted",
   "states": {
     "submitted": {
@@ -18,12 +18,11 @@
     },
     "rejected": {
       "label": "已拒绝",
-      "meaning": "The owner rejected it.",
-      "final": true
+      "meaning": "The owner rejected it. It is kept until one handed in after it is approved."
     },
-    "closed": {
-      "label": "已被取代",
-      "meaning": "A newer version arrived before it was used.",
+    "dropped": {
+      "label": "已删除",
+      "meaning": "One handed in after it was approved before it was. Nothing of it is kept.",
       "final": true
     },
     "banned": {
@@ -35,7 +34,7 @@
   "events": {
     "APPROVED": "The owner approved it with a passkey.",
     "REJECTED": "The owner rejected it.",
-    "NEWER_SUBMITTED": "The agent submitted a newer version.",
+    "LATER_APPROVED": "The owner approved one handed in after it.",
     "OTHER_CURRENT": "Another version of the package became current.",
     "ROLL_BACK": "The owner chose to go back to it.",
     "BANNED": "The owner banned it."
@@ -46,13 +45,13 @@
       "on": "APPROVED",
       "when": "pageOnly",
       "to": "current",
-      "do": ["retireCurrent", "switchPage"]
+      "do": ["retireCurrent", "switchPage", "dropEarlier"]
     },
     {
       "from": ["submitted"],
       "on": "APPROVED",
       "to": "current",
-      "do": ["retireCurrent", "switchRun"]
+      "do": ["retireCurrent", "switchRun", "dropEarlier"]
     },
     {
       "from": ["submitted"],
@@ -61,9 +60,10 @@
       "do": ["tellAgent"]
     },
     {
-      "from": ["submitted"],
-      "on": "NEWER_SUBMITTED",
-      "to": "closed"
+      "from": ["submitted", "rejected"],
+      "on": "LATER_APPROVED",
+      "to": "dropped",
+      "do": ["forget"]
     },
     {
       "from": ["current"],

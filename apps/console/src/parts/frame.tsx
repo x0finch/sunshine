@@ -191,6 +191,8 @@ export function Thing(p: {
   more?: ReactNode;
   /** In place of `more`: what is done with it opens elsewhere, such as in a sheet. */
   onMore?: () => void;
+  /** What is said of the whole page: a line across it under the way back, before its title. */
+  above?: ReactNode;
   children: ReactNode;
 }) {
   const head = useRef<HTMLDivElement>(null);
@@ -234,6 +236,7 @@ export function Thing(p: {
           </GlassButton>
         )}
       </Top>
+      {p.above}
       <div ref={head} className="px-5">
         <p className="text-[0.8125rem] text-dim">
           <Tag of={p.of} />
@@ -415,20 +418,38 @@ export const Facts = ({ list }: { list: ([string, ReactNode] | false)[] }) => (
   </dl>
 );
 /** What happened, under the page's only line. Of each sentence only what counts is bright. */
+/** What happened to a thing, the last first: what is new is what is looked for. */
 export const Steps = ({ children }: { children: ReactNode }) => (
   <section className="mt-8 border-t pt-5">
     <h2 className="px-5 text-[0.9375rem] text-muted-foreground">动态</h2>
     <ol className="px-5 pt-4">{children}</ol>
   </section>
 );
-export const Step = (p: { who: string; did?: string; what: string; at?: string }) => (
+export const Step = (p: {
+  who: string;
+  did?: string;
+  what: string;
+  /** Where `what` leads, when it is another thing. */
+  to?: string;
+  /** A line of its own under it, in somebody's words. */
+  note?: string;
+  at?: string;
+}) => (
   <li className="group/step flex gap-3">
     <span className="flex w-2 shrink-0 flex-col items-center pt-2">
       <i className="size-2 rounded-full border-[1.5px] border-muted-foreground" />
       <i className="mt-1.5 -mb-0.5 w-px flex-1 bg-border group-last/step:invisible" />
     </span>
     <p className="pb-5 text-sm leading-6 text-muted-foreground">
-      {p.who} {p.did} <span className="font-medium text-foreground">{p.what}</span>
+      {p.who} {p.did}{" "}
+      {p.to ? (
+        <Link to={p.to} className="font-medium text-foreground underline underline-offset-4">
+          {p.what}
+        </Link>
+      ) : (
+        <span className="font-medium text-foreground">{p.what}</span>
+      )}
+      {p.note && <span className="block wrap-anywhere">{p.note}</span>}
       {p.at && <span className="block text-xs leading-5 text-faint">{ago(p.at)}</span>}
     </p>
   </li>

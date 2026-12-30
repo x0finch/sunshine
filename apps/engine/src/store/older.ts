@@ -62,3 +62,14 @@ export function carryOver(db: Database): void {
     }
   })();
 }
+
+/** A draft was closed when a newer one came in, while drafts may now wait side by side. What an
+ * engine of that time closed is forgotten, as a draft is that was passed over: its author has it. */
+export function forgetClosed(db: Database): void {
+  const closed = "SELECT id FROM things WHERE machine = 'packageVersion' AND state = 'closed'";
+  db.transaction(() => {
+    db.run(`DELETE FROM packages WHERE id IN (${closed})`);
+    db.run(`DELETE FROM history WHERE machine = 'packageVersion' AND id IN (${closed})`);
+    db.run("DELETE FROM things WHERE machine = 'packageVersion' AND state = 'closed'");
+  })();
+}

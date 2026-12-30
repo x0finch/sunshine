@@ -25,6 +25,8 @@ function sound(upload: unknown): upload is Upload {
 }
 /** No further package goes into an answer that already holds this much; the next call brings it. */
 const PACKAGE_CHARACTERS = 100_000;
+/** The state of a draft of which nothing is kept. */
+const FORGOTTEN = "dropped";
 
 /**
  * The engine's one call: what happened there, for what was asked here. Sent again after a lost
@@ -67,9 +69,10 @@ export async function sync(
       db
         .prepare(
           `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result,
-             display = COALESCE(u.display, versions.display), rev = u.rev
+             display = COALESCE(u.display, versions.display), release = u.release, rev = u.rev
            FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked, j.value -> '$.data.dropped' dropped,
-                   ${f("result")} result, ${f("display")} display, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
+                   ${f("result")} result, ${f("display")} display, ${f("release")} release,
+                   MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
            WHERE versions.id = u.id AND u.rev > versions.rev`,
         )
         .bind(list),
@@ -95,6 +98,12 @@ export async function sync(
         )
         .bind(list),
       // One point an hour, its last: a strategy says a figure at every tick, and a chart reads months.
+      // Of a draft the engine forgot nothing is kept here either: it comes after what was said of it.
+      db.prepare(
+        `DELETE FROM transitions WHERE machine = 'packageVersion'
+             AND id IN (SELECT id FROM versions WHERE state = '${FORGOTTEN}')`,
+      ),
+      db.prepare(`DELETE FROM versions WHERE state = '${FORGOTTEN}'`),
       db
         .prepare(
           `INSERT INTO metrics SELECT ${f("strategy")}, ${f("name")}, strftime('%Y-%m-%dT%H:00:00.000Z', ${f("at")}), ${f("value")}
