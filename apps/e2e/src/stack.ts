@@ -74,6 +74,10 @@ export class Stack {
   readonly setupCode = randomBytes(32).toString("hex");
   private readonly engineToken = randomBytes(32).toString("hex");
   private readonly children = new Map<string, ChildProcess>();
+  /** How each of them was started, to start it again. */
+  private readonly again = new Map<string, () => void>();
+  /** When the console or a strategy's page was last asked for. */
+  asked = Date.now();
   private proxy: Server | undefined;
   ownerKeys = "[]";
   /** Chromium takes the certificate made here by its key, and no other. */
@@ -100,6 +104,16 @@ export class Stack {
     child.stdout.pipe(log);
     child.stderr.pipe(log);
     this.children.set(name, child);
+    this.again.set(name, () => this.run(name, command, args, cwd, env));
+  }
+  /** Starts again whatever of it has ended by itself, as it was started; says which. A drill ends
+   * parts of it on purpose and never asks for this. */
+  revive(): string[] {
+    const ended = [...this.children].filter(
+      ([, c]) => c.exitCode !== null || c.signalCode !== null,
+    );
+    for (const [name] of ended) this.again.get(name)!();
+    return ended.map(([name]) => name);
   }
   async kill(name: string, signal: NodeJS.Signals = "SIGKILL"): Promise<void> {
     const child = this.children.get(name);
@@ -233,6 +247,7 @@ export class Stack {
     ) as Record<string, string>;
     const page = readFileSync(join(shell, "index.html"));
     this.proxy = createServer({ key: readFileSync(key), cert: readFileSync(cert) }, (req, res) => {
+      this.asked = Date.now();
       if (req.headers.host === new URL(this.names.pages).host)
         return void res.writeHead(200, { "content-type": "text/html", ...headers }).end(page);
       if (this.consoleDown) return void res.writeHead(503).end();

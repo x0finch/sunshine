@@ -40,6 +40,8 @@ export interface Tailnet {
   host: string;
   /** Hands what is asked of `https://host:port` to `to` on this machine. */
   serve(port: 443 | 8443, to: string): void;
+  /** Whether it is still on the tailnet: its program may have ended, or the machine been signed out. */
+  on(): boolean;
   /** Signs this machine out: its key is good for nothing from then on, whatever the tailnet's
    * own time for a key is. */
   leave(): void;
@@ -101,6 +103,7 @@ export async function tailnet(name: string, ask: (link: string) => void): Promis
   return {
     host: now.Self.DNSName.replace(/\.$/, ""),
     serve: (port, to) => void run("serve", "--bg", `--https=${port}`, to),
+    on: () => up() && status().BackendState === "Running",
     leave: () => void run("logout"),
   };
 }

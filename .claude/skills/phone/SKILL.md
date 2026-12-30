@@ -59,10 +59,14 @@ From then on: change the code, it builds the console again in a few seconds (the
   on the tailnet. A machine that is gone stays listed there, and the next one is then called
   `sunshine-dev-1`: the owner removes the old one in Tailscale's admin console before the next
   time, or sets it up once more.
-- **It does not last.** A cloud machine is taken away when it lies idle, and after three hours the
-  stack stops by itself and signs the machine out of the tailnet (`HOURS` in `phone.ts`). How long
-  a key is good for on a tailnet is the tailnet's own setting, which nothing here can change.
-  Stopped by hand it stays signed in, so that it can be started again under the same name.
+- **It keeps itself up, while it is used.** Every quarter of a minute it starts again whatever of
+  it has ended by itself, the engine, the Worker, the stand-in, and joins the tailnet again when
+  Tailscale's program is gone. Three hours after it was last opened (`IDLE_HOURS` in `phone.ts`) it
+  stops and signs the machine out of the tailnet. How long a key is good for on a tailnet is the
+  tailnet's own setting, which nothing here can change. Stopped by hand it stays signed in, so
+  that it can be started again under the same name.
+- **The machine itself does not last.** A cloud machine is taken away when its session lies idle,
+  and nothing running on it prevents that. Then start at step 1.
 - Only a change to the console is built again. For one to the engine or the Worker, stop it and
   start it; the data is gone with it.
 

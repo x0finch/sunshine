@@ -16,9 +16,11 @@ import { Stack, TLS } from "./stack.ts";
 import { POINTER, tailnet, type Running } from "./tailnet.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
-const net = await tailnet("sunshine-dev", (link) =>
-  console.log(`Sign this machine in to your tailnet:\n  ${link}\n`),
-);
+const join0 = () =>
+  tailnet("sunshine-dev", (link) =>
+    console.log(`Sign this machine in to your tailnet:\n  ${link}\n`),
+  );
+let net = await join0();
 const names = { rp: net.host, console: `https://${net.host}`, pages: `https://${net.host}:8443` };
 const s = new Stack(names);
 s.build();
@@ -40,8 +42,11 @@ s.ownerKeys = known0;
 s.startEngine();
 // One door for both: the stack tells the console from the strategies' pages by the name asked for.
 // Its certificate is its own; Tailscale's is what the phone sees.
-net.serve(443, `https+insecure://127.0.0.1:${TLS}`);
-net.serve(8443, `https+insecure://127.0.0.1:${TLS}`);
+const serve = (): void => {
+  net.serve(443, `https+insecure://127.0.0.1:${TLS}`);
+  net.serve(8443, `https+insecure://127.0.0.1:${TLS}`);
+};
+serve();
 const running: Running = {
   dir: s.dir,
   host: net.host,
@@ -68,6 +73,7 @@ if (kept) {
 
 // The engine takes the owner's keys when it starts.
 let known = known0;
+let restarting = false;
 watch(s.dir, (_, file) => {
   if (file !== "owner-keys.json" || !existsSync(keys)) return;
   const now = readFileSync(keys, "utf8").trim() || "[]";
@@ -79,7 +85,12 @@ watch(s.dir, (_, file) => {
   }
   known = now;
   s.ownerKeys = now;
-  void s.kill("engine").then(() => s.startEngine());
+  // Nothing starts it a second time meanwhile.
+  restarting = true;
+  void s
+    .kill("engine")
+    .then(() => s.startEngine())
+    .finally(() => (restarting = false));
   console.log("the engine starts again with the owner's keys");
 });
 
@@ -110,10 +121,11 @@ for (const dir of ["apps/console/src", "packages", "contracts"])
     due = setTimeout(build, 300);
   });
 
-// It is not left standing: after a while it stops by itself and signs this machine out of the
-// owner's tailnet, whatever the tailnet's own time for a key is. Stopped by hand it stays signed in,
-// so that the next one, started for a change to the engine or the Worker, has the same name.
-const HOURS = 3;
+// It is kept up for as long as it is used: a part of it that has ended by itself is started again,
+// and so is Tailscale. It is not left standing: once nobody has opened it for a while it stops and
+// signs this machine out of the owner's tailnet, whatever the tailnet's own time for a key is.
+// Stopped by hand it stays signed in, so that the next one has the same name.
+const IDLE_HOURS = 3;
 async function stop(leave: boolean): Promise<void> {
   try {
     if (leave) net.leave();
@@ -123,7 +135,31 @@ async function stop(leave: boolean): Promise<void> {
   await s.stop();
   process.exit();
 }
-setTimeout(() => void stop(true), HOURS * 3_600_000);
-console.log(`It stops by itself in ${HOURS} hours, and signs this machine out of the tailnet.`);
+let looking = false;
+async function look(): Promise<void> {
+  if (looking || restarting) return;
+  looking = true;
+  try {
+    if (Date.now() - s.asked > IDLE_HOURS * 3_600_000) {
+      console.log(`nobody opened it for ${IDLE_HOURS} hours: it stops`);
+      return await stop(true);
+    }
+    const ended = s.revive();
+    if (ended.length) console.log(`started again: ${ended.join(", ")}`);
+    if (!net.on()) {
+      console.log("Tailscale is not there: joining again");
+      net = await join0();
+      serve();
+    }
+  } catch (e) {
+    console.log(`not kept up this time: ${String(e)}`);
+  } finally {
+    looking = false;
+  }
+}
+setInterval(() => void look(), 15_000);
+console.log(
+  `It is kept up while it is used, and stops ${IDLE_HOURS} hours after it was last opened.`,
+);
 process.on("SIGINT", () => void stop(false));
 process.on("SIGTERM", () => void stop(false));
