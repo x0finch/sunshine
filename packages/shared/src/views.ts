@@ -47,6 +47,10 @@ export interface VersionPage {
   files: Record<string, string>;
   against: { id: string; files: Record<string, string> } | null;
   steps: Transition[];
+  /** Why the engine did not take the last approval of it; empty when there was none or it took it. */
+  failed: string;
+  /** What the owner said when rejecting it. */
+  reason: string;
 }
 
 export interface People {

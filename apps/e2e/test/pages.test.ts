@@ -88,9 +88,13 @@ it("a version that changes only what is shown says so, and is shown without a re
   await d.owner.sees("能请你签订单");
   await d.owner.sees("不只是读");
   await d.owner.sees("策略说：买入和卖出看涨期权");
-  await d.owner.page.getByRole("region", { name: "代码" }).getByText("现在拿着的").waitFor();
+  // It is looked at first as it would stand there, drawn from what the strategy has now.
+  await d.owner.own().getByText("现在拿着的").waitFor();
   await d.shot(d.owner, "phone-version-display");
-  await d.owner.done("批准并切换", "批准");
+  await d.owner.tab("代码");
+  await d.owner.page.getByRole("region", { name: "代码" }).getByText("现在拿着的").waitFor();
+  await d.shot(d.owner, "phone-version-code");
+  await d.owner.putOn();
   await d.owner.go("/strategies/call-buyer");
   await d.owner.own().getByText("现在拿着的").waitFor();
   await d.owner.sees("持仓中");

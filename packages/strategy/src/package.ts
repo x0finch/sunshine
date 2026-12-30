@@ -164,8 +164,23 @@ function manifestProblems(m: Manifest): string[] {
 
 export const CODE = "strategy.ts";
 export const PAGE = "page.html";
+export const SAMPLES = "samples.json";
 export const MAX_PACKAGE_BYTES = 128 * 1024;
-const FILES = [CODE, "manifest.json", PAGE];
+const FILES = [CODE, "manifest.json", PAGE, SAMPLES];
+/** States its author made up, each under a name: what a reviewer sees the page drawn from before the
+ * strategy has run, and for what it rarely comes to. No code reads them. */
+const Samples = z
+  .array(z.strictObject({ name: z.string().min(1).max(20), state: z.record(z.string(), z.json()) }))
+  .max(8);
+export type Sample = z.infer<typeof Samples>[number];
+/** Those a package brings; none when it has no such file or one that cannot be read. */
+export function samplesIn(files: Record<string, string>): Sample[] {
+  try {
+    return Samples.parse(JSON.parse(files[SAMPLES] ?? "[]"));
+  } catch {
+    return [];
+  }
+}
 const bytesOf = (s: string): number => new TextEncoder().encode(s).length;
 
 /** The files of a package read and checked; every problem at once, so an agent fixes them in one go. */
@@ -175,7 +190,7 @@ export function readPackage(
   const no = (...problems: string[]) => ({ ok: false as const, problems });
   const { [PAGE]: page, ...rest } = files;
   if (Object.values(rest).reduce((n, f) => n + bytesOf(f), 0) > MAX_PACKAGE_BYTES)
-    return no(`${CODE} and manifest.json are larger than 128 KB`);
+    return no(`${CODE}, manifest.json and ${SAMPLES} are larger than 128 KB`);
   if (page !== undefined && bytesOf(page) > MAX_PAGE_BYTES)
     return no(`${PAGE} is larger than 256 KB`);
   const parse = (name: string): unknown => {
@@ -201,6 +216,13 @@ export function readPackage(
     if (!files[CODE]?.trim()) problems.push(`${CODE} is missing`);
     for (const f of Object.keys(files))
       if (!FILES.includes(f)) problems.push(`${f} is not part of a package`);
+    if (files[SAMPLES] !== undefined) {
+      const samples = Samples.safeParse(parse(SAMPLES));
+      if (!samples.success)
+        problems.push(
+          `${SAMPLES} is a list of at most 8 of {name, state}, a name of at most 20 characters`,
+        );
+    }
     if (!page?.trim()) problems.push(`${PAGE} is missing`);
     else problems.push(...webPageProblems(page));
     return problems.length ? { ok: false, problems } : { ok: true, manifest: m.data };

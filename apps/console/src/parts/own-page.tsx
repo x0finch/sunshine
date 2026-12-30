@@ -52,42 +52,63 @@ export function OwnPage(p: Given) {
   );
 }
 
-function Framed(p: Given & { html: string }) {
-  const { s, manifest, html } = p;
+/** The course of a strategy's figures, as its page asks for it; of none there is none. */
+export function useHistory(strategy: string | null, manifest: Manifest): Hosted["history"] {
   const client = useQueryClient();
-  const box = useRef<HTMLDivElement>(null);
-  const host = useRef<Sandbox | null>(null);
-  const [view] = useState(() => new Running("strategyView"));
-  const at = useStateOf(view);
-  const [height, setHeight] = useState(0);
-  const said = JSON.stringify({ ...s.report, ...s.params });
-  const state = useMemo(() => JSON.parse(said) as Record<string, unknown>, [said]);
-  const look = useSyncExternalStore(watchLook, drawnLook);
+  return async (field, days) => {
+    if (strategy === null || !manifest.state[field]?.history) return [];
+    const line = (await client.fetchQuery(queries.metrics(strategy, days)))[field];
+    return line ? line.at.map((at, i) => ({ at, value: line.value[i]! })) : [];
+  };
+}
 
-  const now = useRef<Pick<Hosted, "dispatch" | "history" | "state">>(null!);
-  useLayoutEffect(() => {
-    now.current = {
-      state,
-      history: async (field, days) => {
-        if (!manifest.state[field]?.history) return [];
-        const line = (await client.fetchQuery(queries.metrics(s.id, days)))[field];
-        return line ? line.at.map((at, i) => ({ at, value: line.value[i]! })) : [];
-      },
-      dispatch: (name, input) => {
+/** What a strategy's page may ask the console for, as the strategy that runs has it. */
+function Framed(p: Given & { html: string }) {
+  const { s, manifest } = p;
+  const history = useHistory(s.id, manifest);
+  return (
+    <PageFrame
+      id={s.id}
+      html={p.html}
+      state={{ ...s.report, ...s.params }}
+      history={history}
+      dispatch={(name, input) => {
         if (p.readOnly || p.covered) return;
         const of = name === "set" ? paramsOf(manifest) : buttonsOf(manifest)[name]?.input;
         const given = Object.entries(input);
         if (!of || !given.every(([k, v]) => Object.hasOwn(of, k) && inRange(of[k]!, v))) return;
         if (name !== "set") p.press(name, input);
         else if (given.length) p.set(input);
-      },
-    };
+      }}
+    />
+  );
+}
+
+/** A page of a strategy's in its frame, drawn from the state it is given. `id`: under which name it
+ * is remembered that the page hung; null where nobody is to know, as for one only looked at. */
+export function PageFrame(
+  p: Pick<Hosted, "id" | "history" | "dispatch"> & { html: string; state: object },
+) {
+  const { id, html } = p;
+  const box = useRef<HTMLDivElement>(null);
+  const host = useRef<Sandbox | null>(null);
+  const [view] = useState(() => new Running("strategyView"));
+  const at = useStateOf(view);
+  const [height, setHeight] = useState(0);
+  // The same object for as long as it says the same: the page is told only of what changed.
+  const said = JSON.stringify(p.state);
+  const state = useMemo(() => JSON.parse(said) as Record<string, unknown>, [said]);
+  const look = useSyncExternalStore(watchLook, drawnLook);
+
+  const now = useRef<Pick<Hosted, "dispatch" | "history" | "state">>(null!);
+  useLayoutEffect(() => {
+    now.current = { state, history: p.history, dispatch: p.dispatch };
   });
   useEffect(() => {
     const it = new Sandbox(
       box.current!,
       {
-        id: s.id,
+        id,
         page: html,
         state: now.current.state,
         height: setHeight,
@@ -98,7 +119,7 @@ function Framed(p: Given & { html: string }) {
     );
     host.current = it;
     return () => it.leave();
-  }, [s.id, html, view]);
+  }, [id, html, view]);
   useEffect(() => host.current?.shows(state), [state]);
   useEffect(() => host.current?.redraw(), [look]);
 

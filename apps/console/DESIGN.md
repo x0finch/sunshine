@@ -87,6 +87,10 @@ column in the middle.
 - **Glass** is for what is pressed and what opens over the page, never for what is read: no list, no
   figures and no code lie on it. It looks as the library has it. Only a sheet is made denser
   (`Pane`), since it is read over a page of words.
+- **Liquid Glass comes first, always.** Before anything that is pressed, chosen, slid, typed into or
+  opened is drawn, look for it in the library, and use what is there: tabs, lists, menus, buttons,
+  fields, dialogs, messages, the slide. This holds for a mock-up as for a page: it is made of the
+  same components, never of look-alikes. One of our own is written only where the library has none.
 - **Components** come from liquid-glass (https://github.com/bilalgursen/liquid-glass), copied into
   `src/glass` as they are and never changed there; its newer files replace them whole. A control it has
   is never written here, also one no page uses yet, such as its `Checkbox`: copy its file.

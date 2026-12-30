@@ -174,7 +174,7 @@ export function doer({
 const read = (dir: string): Files =>
   Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => ["strategy.ts", "manifest.json", "page.html"].includes(f))
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html", "samples.json"].includes(f))
       .map((f) => [f, readFileSync(join(dir, f), "utf8")]),
   );
 export const folder = (name: string): Files => read(join(PACKAGES, name));

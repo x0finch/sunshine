@@ -30,7 +30,7 @@ it("a trading strategy needs its keys, which are added without leaving its page"
   await d.owner.press("先不起名");
   await d.owner.sees("OKX 账户@5518");
   await d.owner.sees(/^日常查询$/);
-  const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
+  const no = d.owner.slider("还缺交易密钥");
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
@@ -47,7 +47,7 @@ it("a trading strategy needs its keys, which are added without leaving its page"
   await d.owner.sees(/^手机下单$/);
   await d.owner.sees(/^日常查询$/);
   expect(new URL(d.owner.page.url()).pathname).toMatch(/^\/versions\//);
-  await d.owner.done("批准并切换", "批准");
+  await d.owner.putOn();
 });
 
 it("a key that may do too much, is mistyped or is here already does not come in", async () => {

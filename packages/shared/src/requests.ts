@@ -65,7 +65,13 @@ const Signed = z.discriminatedUnion("kind", [
 ]);
 const Plain = z.discriminatedUnion("kind", [
   z.strictObject({ ...base, kind: z.literal("rejectOrder"), target: name }),
-  z.strictObject({ ...base, kind: z.literal("rejectVersion"), target: name }),
+  z.strictObject({
+    ...base,
+    kind: z.literal("rejectVersion"),
+    target: name,
+    /** Why, for whoever submitted it; it may be left empty. */
+    reason: z.string().max(200).default(""),
+  }),
   z.strictObject({ ...base, kind: z.literal("ban"), target: name }),
   z.strictObject({ ...base, kind: z.literal("stop"), target: z.literal("engine") }),
   z.strictObject({ ...base, kind: z.literal("rename"), target: name, name: label }),
