@@ -49,7 +49,7 @@
       "from": ["pending"],
       "on": "REPEATED",
       "to": "merged",
-      "do": ["count_repeat"]
+      "do": ["countRepeat"]
     },
     {
       "from": ["pending"],
@@ -60,7 +60,7 @@
       "from": ["pending"],
       "on": "TAKEN",
       "to": "sending",
-      "do": ["send", "push_to_phones"]
+      "do": ["send", "pushToPhones"]
     },
     {
       "from": ["retrying"],
@@ -76,15 +76,15 @@
     {
       "from": ["sending"],
       "on": "ERROR",
-      "when": "tries_left",
+      "when": "triesLeft",
       "to": "retrying",
-      "do": ["send_later"]
+      "do": ["sendLater"]
     },
     {
       "from": ["sending"],
       "on": "ERROR",
       "to": "failed",
-      "do": ["show_on_console"]
+      "do": ["showOnConsole"]
     }
   ]
 }

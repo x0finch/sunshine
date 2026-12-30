@@ -12,7 +12,7 @@
 #   ENGINE_TOKEN                 the text whose SHA-256 is the Worker's ENGINE_HASH
 #   OWNER_KEYS                   copied from the console's page 用户
 #   HEARTBEAT_URL                a dead-man's switch such as healthchecks.io
-#   DRY_RUN, TRADING_ENABLED     fly.toml turns both to real trading; without them neither is
+#   TRADING_ENABLED              fly.toml turns it on; without it no order is sent
 FROM oven/bun:1.4.5-slim
 
 ENV DATA_DIR=/data
@@ -25,14 +25,18 @@ COPY apps/api/package.json apps/api/
 COPY apps/console/package.json apps/console/
 COPY apps/e2e/package.json apps/e2e/
 COPY apps/engine/package.json apps/engine/
+COPY apps/page/package.json apps/page/
 COPY packages/kit/package.json packages/kit/
 COPY packages/shared/package.json packages/shared/
-COPY packages/venues/package.json packages/venues/
+COPY packages/capabilities/package.json packages/capabilities/
+COPY packages/strategy/package.json packages/strategy/
+COPY packages/signing/package.json packages/signing/
 RUN bun install --frozen-lockfile --production --filter @sunshine/engine
 
 COPY contracts contracts
 COPY packages/shared/src packages/shared/src
-COPY packages/venues/src packages/venues/src
+COPY packages/capabilities/src packages/capabilities/src
+COPY packages/strategy/src packages/strategy/src
 COPY apps/engine/src apps/engine/src
 
 # Orphans of package code (it may fork) are reparented to pid 1, which must reap them.

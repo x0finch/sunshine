@@ -1,0 +1,21 @@
+{
+  "description": "The sheet a key is added on. Once a key of an account nobody named yet is in, the same sheet asks what to call that account.",
+  "owner": "frontend",
+  "scope": "one per opening of the sheet",
+  "initial": "typing",
+  "states": {
+    "typing": {
+      "label": "填密钥",
+      "meaning": "The key is typed and confirmed; `confirmDialog` says how far that is."
+    },
+    "naming": {
+      "label": "起名字",
+      "meaning": "The key is added and nothing typed is kept; its account is asked a name.",
+      "final": true
+    }
+  },
+  "events": {
+    "ADDED_UNNAMED": "The engine took the key, and its account has no name yet."
+  },
+  "transitions": [{ "from": ["typing"], "on": "ADDED_UNNAMED", "to": "naming" }]
+}

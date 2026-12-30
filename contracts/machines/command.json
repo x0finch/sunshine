@@ -1,5 +1,5 @@
 {
-  "description": "What became of a command the owner confirmed. Its confirmation on the page is another machine (confirm_dialog).",
+  "description": "What became of a command the owner confirmed. Its confirmation on the page is another machine (confirmDialog).",
   "owner": "engine",
   "scope": "one per command",
   "initial": "received",
@@ -30,7 +30,7 @@
       "from": ["received"],
       "on": "DONE",
       "to": "applied",
-      "do": ["withdraw_orders_of_old_parameters", "notify"]
+      "do": ["withdrawOrdersOfOldParameters", "notify"]
     },
     {
       "from": ["received"],
@@ -47,7 +47,7 @@
     {
       "from": ["received"],
       "on": "RESTARTED",
-      "do": ["run_command"]
+      "do": ["runCommand"]
     }
   ]
 }

@@ -35,8 +35,8 @@ export function Shell({ children }: { children: ReactNode }) {
       // Without the board nobody knows what waits: the overview says that the service is away.
       if (launched && !board && !noBoard) return;
       start.send("ANSWERED", {
-        page_named: !launched,
-        work_waits: role === "owner" && waiting > 0,
+        pageNamed: !launched,
+        workWaits: role === "owner" && waiting > 0,
       });
     } else if (me.isError && state === "asking") start.send("NO_ANSWER");
   }, [state, role, known, board, noBoard, waiting, path, me.isError]);
@@ -85,7 +85,7 @@ function Whole({ owner }: { owner: boolean }) {
     setConnect("first");
   }, []);
   const [about, setAbout] = useState(false);
-  const seen = data?.link.last_seen;
+  const seen = data?.link.lastSeen;
   const state =
     data?.engine?.stop === "stopped" ? (
       <State icon={CircleStop} bad onClick={owner ? () => ask(LIFT) : undefined}>
@@ -97,7 +97,7 @@ function Whole({ owner }: { owner: boolean }) {
       </State>
     ) : error ? (
       <State icon={Radio}>连不上服务</State>
-    ) : owner && data && !data.knows_owner ? (
+    ) : owner && data && !data.knowsOwner ? (
       <Act whole icon={KeyRound} onClick={() => setConnect("again")}>
         连接引擎
       </Act>

@@ -64,7 +64,8 @@ it("a sheet grows to what comes into it, and shrinks to what is left, without a 
   // Why it failed comes under the question, and goes when it is asked again.
   await d.owner.go("/strategies/call-buyer");
   await d.owner.finger(false);
-  await d.owner.menu("暂停开仓");
+  // What the strategy's own page asks for is asked in the platform's question, over the page.
+  await d.owner.own().getByRole("button", { name: "全部平仓" }).click();
   await dialog().getByRole("button", { name: "确定" }).click();
   await d.owner.sees("什么都没改");
   await page.waitForTimeout(800);
@@ -94,6 +95,12 @@ it("the signing sheet goes through every state it has", async () => {
   d.s.consoleDown = false;
   await d.owner.slider().waitFor();
   seen.add("ready");
+  // What it cannot read again for a while it holds, and lets go once it can.
+  d.s.consoleDown = true;
+  await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor();
+  seen.add("held");
+  d.s.consoleDown = false;
+  await dialog().getByRole("status").filter({ hasText: "服务" }).waitFor({ state: "detached" });
 
   await d.owner.page.evaluate(() => {
     navigator.credentials.get = () =>
@@ -124,7 +131,7 @@ it("the signing sheet goes through every state it has", async () => {
 
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   const close = await d.next();
   await d.owner.toSign(close);
   await d.owner.slider().waitFor();
@@ -148,7 +155,7 @@ it("the signing sheet goes through every state it has", async () => {
 it("an order that runs out while it is read can no longer be signed", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  await d.owner.done("立即平仓", "确定");
+  await d.owner.chosen("平仓", "确定");
   await d.owner.toSign(await d.next());
   await d.owner.slider().waitFor();
   await d.owner.page.clock.install();
@@ -161,5 +168,5 @@ it("an order that runs out while it is read can no longer be signed", async () =
 });
 
 it("no state was left out", () => {
-  expect([...seen].sort()).toEqual(Object.keys(MACHINES.signing_page.states).sort());
+  expect([...seen].sort()).toEqual(Object.keys(MACHINES.signingPage.states).sort());
 });

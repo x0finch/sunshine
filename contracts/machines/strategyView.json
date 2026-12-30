@@ -1,0 +1,64 @@
+{
+  "description": "A strategy's own page on the console, in its frame. It is somebody else's code: it may hang or never come, and it is gone before a trade key is opened.",
+  "owner": "frontend",
+  "scope": "one per page shown",
+  "initial": "closed",
+  "states": {
+    "closed": { "label": "没有打开", "meaning": "There is no frame." },
+    "opening": { "label": "正在打开", "meaning": "The shell is on its way." },
+    "starting": {
+      "label": "正在打开",
+      "meaning": "The shell has the page and has not answered since."
+    },
+    "running": { "label": "已打开", "meaning": "It answers." },
+    "held": {
+      "label": "这个页面上次卡住了",
+      "meaning": "It hung the last time, perhaps the whole console with it: only a tap opens it again."
+    },
+    "failed": {
+      "label": "这个页面打不开",
+      "meaning": "The shell did not come, or the page stopped answering."
+    },
+    "aside": {
+      "label": "用密钥时先收起了这个页面",
+      "meaning": "A trade key was about to be typed or opened."
+    }
+  },
+  "events": {
+    "SHOW": "The console shows the strategy.",
+    "READY": "The shell says it is up. Said again, the page has loaded itself anew.",
+    "ANSWERED": "The page answered.",
+    "SILENT": "No answer came in time, or the shell will not run here.",
+    "OPEN": "Somebody tapped to open it.",
+    "KEY": "A trade key is about to be typed or opened.",
+    "LEAVE": "The console shows something else."
+  },
+  "transitions": [
+    { "from": ["closed"], "on": "SHOW", "when": "keyOpen", "to": "aside" },
+    { "from": ["closed"], "on": "SHOW", "when": "hungBefore", "to": "held" },
+    { "from": ["closed"], "on": "SHOW", "to": "opening", "do": ["load"] },
+    { "from": ["opening"], "on": "READY", "to": "starting", "do": ["handOver"] },
+    { "from": ["starting", "running"], "on": "READY", "to": "failed", "do": ["remove"] },
+    { "from": ["starting"], "on": "ANSWERED", "to": "running" },
+    {
+      "from": ["opening", "starting", "running"],
+      "on": "SILENT",
+      "to": "failed",
+      "do": ["remove"]
+    },
+    { "from": ["held", "failed", "aside"], "on": "OPEN", "when": "keyOpen", "to": "aside" },
+    { "from": ["held", "failed", "aside"], "on": "OPEN", "to": "opening", "do": ["load"] },
+    {
+      "from": ["opening", "starting", "running"],
+      "on": "KEY",
+      "to": "aside",
+      "do": ["remove"]
+    },
+    {
+      "from": ["opening", "starting", "running", "held", "failed", "aside"],
+      "on": "LEAVE",
+      "to": "closed",
+      "do": ["remove"]
+    }
+  ]
+}

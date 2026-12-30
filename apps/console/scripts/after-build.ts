@@ -23,6 +23,8 @@ const policy = [
   "manifest-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
+  // A strategy's own page, and no other frame.
+  `frame-src ${process.env.VITE_PAGE_ORIGIN || "'none'"}`,
   "frame-ancestors 'none'",
 ].join("; ");
 writeFileSync(

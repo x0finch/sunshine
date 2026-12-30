@@ -65,7 +65,7 @@
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
-    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "name": { "type": "string", "pattern": "^[a-z][a-zA-Z0-9]*$" },
     "event": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
   }
 }

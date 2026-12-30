@@ -31,7 +31,7 @@ async function answered(env: Env, clientDataJson: string, purpose: string): Prom
     throw new Refusal(400, "看不懂这个通行密钥的回应");
   }
   const found = await env.DB.prepare(
-    "DELETE FROM challenges WHERE challenge = ? AND purpose = ? AND expires_at > ? RETURNING challenge",
+    "DELETE FROM challenges WHERE challenge = ? AND purpose = ? AND expiresAt > ? RETURNING challenge",
   )
     .bind(String(challenge), purpose, iso())
     .first();
@@ -93,10 +93,10 @@ export async function signer(
   origin: string,
 ): Promise<{ user: string; role: string; name: string } | null> {
   const key = await env.DB.prepare(
-    "SELECT p.public_key, u.id AS user, u.role, u.name FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND u.state = 'active'",
+    "SELECT p.publicKey, u.id AS user, u.role, u.name FROM passkeys p JOIN users u ON u.id = p.userId WHERE p.id = ? AND u.state = 'active'",
   )
     .bind(a.credentialId)
-    .first<{ public_key: string; user: string; role: string; name: string }>();
+    .first<{ publicKey: string; user: string; role: string; name: string }>();
   if (key === null) return null;
   const r = await verifyAuthenticationResponse({
     response: {
@@ -114,7 +114,7 @@ export async function signer(
     expectedOrigin: origin,
     expectedRPID: env.RP_ID,
     requireUserVerification: true,
-    credential: { id: a.credentialId, publicKey: fromBase64Url(key.public_key), counter: 0 },
+    credential: { id: a.credentialId, publicKey: fromBase64Url(key.publicKey), counter: 0 },
   }).catch(() => null);
   return r?.verified ? { user: key.user, role: key.role, name: key.name } : null;
 }

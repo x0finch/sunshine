@@ -14,13 +14,13 @@ const APP = ["app", "looks", "moves", "opening"];
 const KEYS = ["keys", "rekeyed"];
 const MACHINES = ["questions", "signing"];
 const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
-const STRATEGIES = ["agents", "strategies"];
+const STRATEGIES = ["agents", "asks", "hung", "pages", "strategies"];
 
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
   [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
-  // The stand-in for OKX that every drill trades with.
-  [/^apps\/engine\/test\/okx\.ts$/, ALL],
+  // The stand-in for OKX that every drill trades with, and the engine as the drills start it.
+  [/^apps\/engine\/test\/(okx|main)\.ts$/, ALL],
   [/\.md$|^\.claude\/|^apps\/[^/]+\/test\/|^packages\/[^/]+\/test\//, []],
   [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
   [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],
@@ -29,7 +29,7 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/console\/src\/(routes\/keys|parts\/keys)/, [...KEYS, "versions", ...APP]],
   [/^apps\/console\/src\/(routes\/orders|parts\/rows)/, [...ORDERS, ...APP]],
   [
-    /^apps\/console\/src\/(routes\/strategies|parts\/(strategy-ui|charts|areas))/,
+    /^apps\/console\/src\/(routes\/strategies|parts\/(own-page|sandbox|value|areas|strategy-menu))/,
     [...STRATEGIES, ...APP],
   ],
   [
@@ -38,6 +38,8 @@ const NEEDS: [RegExp, string[]][] = [
   ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
   [/^apps\/console\/src\/parts\/push/, ["pushed"]],
+  [/^apps\/page\/|^packages\/signing\/src\/alone/, ["asks", "hung", "pages"]],
+  [/^packages\/signing\//, [...MACHINES, ...ORDERS, ...KEYS]],
   [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
   [
     /^apps\/console\/src\/(moves|places|begin|machine|launch|offline\/)|^apps\/console\/src\/parts\/(opening|away)/,
@@ -50,18 +52,16 @@ const NEEDS: [RegExp, string[]][] = [
   [/^apps\/api\/src\/(mcp|guide|example)\.ts$/, [...STRATEGIES, "people"]],
   [/^apps\/api\/src\/push\.ts$/, ["pushed"]],
   [/^apps\/api\/src\/passkeys\.ts$/, ["people", ...MACHINES]],
-  [/^apps\/engine\/src\/(orders|venue)\.ts$/, [...ORDERS, ...KEYS]],
-  [/^packages\/venues\/src\//, [...ORDERS, ...KEYS]],
-  [/^apps\/engine\/src\/keys\.ts$/, [...KEYS, ...ORDERS]],
-  [/^apps\/engine\/src\/(versions|syntax)\.ts$/, ["versions"]],
-  [/^apps\/engine\/src\/(runs\.ts|box\.ts|inside\.ts|confine\.sh)$/, [...STRATEGIES, ...ORDERS]],
+  [/^apps\/engine\/src\/(orders\/|door\.ts)/, [...ORDERS, ...KEYS]],
+  [/^packages\/capabilities\/src\/okx\//, [...ORDERS, ...KEYS]],
+  [/^apps\/engine\/src\/keys\//, [...KEYS, ...ORDERS]],
+  [/^apps\/engine\/src\/versions\//, ["versions"]],
+  [/^apps\/engine\/src\/(runs|box)\//, [...STRATEGIES, ...ORDERS]],
   [
     /^apps\/(engine\/src\/notify|api\/src\/(tell|messages))\.ts$/,
     [...APP, ...STRATEGIES, "pushed"],
   ],
   [/^apps\/engine\/src\/watchdog\.ts$/, APP],
-  // No drill runs it; the engine's own tests do.
-  [/^apps\/engine\/packages\/sma-strike\//, []],
   [/^apps\/engine\/packages\//, STRATEGIES],
 ];
 

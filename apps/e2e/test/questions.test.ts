@@ -22,8 +22,9 @@ it("the question before a command goes through every state it has", async () => 
   };
   await ask();
   seen.add("asking");
-  await d.owner.press("取消");
-  await dialog().waitFor({ state: "hidden" });
+  // Back from it, the list it was chosen from is there again.
+  await d.owner.press("返回");
+  await dialog().getByRole("button", { name: "暂停开仓" }).waitFor();
   seen.add("canceled");
 
   await ask();
@@ -32,21 +33,22 @@ it("the question before a command goes through every state it has", async () => 
       new Promise((_, no) => setTimeout(() => no(new DOMException("", "NotAllowedError")), 1500));
   });
   await dialog().getByRole("button", { name: "确定" }).click();
-  await dialog().getByText("签名中").waitFor();
+  // The button says how far it is; glass writes a word twice, once to be seen and once to be read out.
+  await dialog().getByRole("button", { name: "签名中" }).waitFor();
   seen.add("signing");
   await d.owner.sees("什么都没改");
   await d.owner.finger(true);
 
   say("waiting");
   await dialog().getByRole("button", { name: "确定" }).click();
-  await dialog().getByText("等引擎收到").waitFor();
+  await dialog().getByRole("button", { name: "等引擎收到" }).waitFor();
   seen.add("sending");
   say("expired");
   await d.owner.sees("引擎没有回复。先别再点");
   seen.add("undelivered");
   d.s.tamper = undefined;
   await d.owner.press("知道了");
-  await dialog().waitFor({ state: "hidden" });
+  await d.owner.away();
 
   // The engine had it all the same: only the browser was told otherwise.
   await d.owner.chosen("恢复开仓", "确定");
@@ -57,7 +59,7 @@ it("the question before a command goes through every state it has", async () => 
   say("waiting");
   await dialog().getByRole("button", { name: "确定" }).click();
   await d.owner.press("不等了");
-  await dialog().waitFor({ state: "hidden" });
+  await d.owner.away();
   seen.add("left");
   d.s.tamper = undefined;
   await d.owner.sees("已执行“暂停开仓”");
@@ -66,27 +68,37 @@ it("the question before a command goes through every state it has", async () => 
 
 it("an answer that never came is said, after the question was left, in words that can be read", async () => {
   const page = d.owner.page;
-  /** How far the advice stands off its ground, as WCAG counts it: 4.5 is what small text needs. */
-  const contrast = () =>
-    page.evaluate(() => {
-      const toast = document.querySelector("[data-slot=toast]")!;
-      const pen = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
-      const light = (...colors: string[]) => {
-        for (const c of colors) {
-          pen.fillStyle = c;
-          pen.fillRect(0, 0, 1, 1);
+  /** How far the advice stands off its ground, as WCAG counts it: 4.5 is what small text needs.
+   * Counted from the picture of it: the toast is glass, and its ground is what is drawn, not a
+   * colour its style names. */
+  const contrast = async () => {
+    const advice = page.locator("[data-slot=toast] [data-slot=toast-description]").first();
+    const picture = await advice.screenshot();
+    return page.evaluate(
+      async (bytes) => {
+        const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
+        const bitmap = await createImageBitmap(blob);
+        const pen = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        pen.drawImage(bitmap, 0, 0);
+        const dots = pen.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        const lights: number[] = [];
+        for (let i = 0; i < dots.length; i += 4) {
+          const [r, g, b] = [dots[i]!, dots[i + 1]!, dots[i + 2]!].map((v) => {
+            const s = v / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          lights.push(0.2126 * r! + 0.7152 * g! + 0.0722 * b!);
         }
-        const [r, g, b] = [...pen.getImageData(0, 0, 1, 1).data].map((v) => {
-          const s = v / 255;
-          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-      };
-      const ground = getComputedStyle(toast).backgroundColor;
-      const words = getComputedStyle(toast.querySelector("[data-slot=toast-description]")!).color;
-      const [a, b] = [light(ground), light(ground, words)];
-      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    });
+        lights.sort((a, b) => a - b);
+        // Most of it is ground; the words are what stands farthest off that, a stray dot aside.
+        const share = (of: number) => lights[Math.floor((lights.length - 1) * of)]!;
+        const ground = share(0.5);
+        const words = ground > share(0.02) + share(0.98) - ground ? share(0.02) : share(0.98);
+        return (Math.max(ground, words) + 0.05) / (Math.min(ground, words) + 0.05);
+      },
+      [...picture],
+    );
+  };
   for (const look of ["dark", "light"]) {
     await page.evaluate((l) => localStorage.setItem("look", l), look);
     await d.owner.go("/strategies/call-buyer");
@@ -94,10 +106,11 @@ it("an answer that never came is said, after the question was left, in words tha
     say("waiting");
     await dialog().getByRole("button", { name: "确定" }).click();
     await d.owner.press("不等了");
-    await dialog().waitFor({ state: "hidden" });
+    await d.owner.away();
     say("expired");
     await d.owner.sees("先别再点，等它恢复后看一下结果");
-    expect(await contrast()).toBeGreaterThan(4.5);
+    // The glass takes a moment to draw, and the words take its tone then.
+    await expect.poll(contrast, { timeout: 5000, interval: 100 }).toBeGreaterThan(4.5);
     await d.shot(d.owner, `phone-${look}-no-answer`);
     d.s.tamper = undefined;
     // The engine had it all the same.
@@ -109,5 +122,5 @@ it("an answer that never came is said, after the question was left, in words tha
 });
 
 it("no state was left out", () => {
-  expect([...seen].sort()).toEqual(Object.keys(MACHINES.confirm_dialog.states).sort());
+  expect([...seen].sort()).toEqual(Object.keys(MACHINES.confirmDialog.states).sort());
 });

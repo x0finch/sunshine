@@ -1,57 +1,61 @@
 {
-  "type": "strategy",
   "id": "call-buyer",
   "name": "BTC 看涨期权",
-  "kind": "code",
-  "keys": ["trade"],
-  "venue": "okx",
-  "every": 30,
-  "params": {
+  "use": [
+    { "tool": "okx.readMarket", "why": "看期权报价和波动率" },
+    { "tool": "okx.proposeOrder", "why": "买入和卖出看涨期权" },
+    { "tool": "okx.followOrder", "why": "重启后接着跟自己提过的单" }
+  ],
+  "state": {
     "capital": {
       "label": "给它的资金",
       "unit": " BTC",
       "default": 0.02,
-      "options": [0.01, 0.02, 0.05, 0.1]
+      "options": [0.01, 0.02, 0.05, 0.1],
+      "edit": "owner"
     },
     "budget": {
       "label": "一次最多花",
       "unit": " BTC",
       "default": 0.001,
-      "options": [0.0005, 0.001, 0.002]
+      "options": [0.0005, 0.001, 0.002],
+      "edit": "owner"
     },
-    "buy_below": {
+    "buyBelow": {
       "label": "波动率低于多少才买",
       "unit": "%",
       "default": 55,
-      "options": [40, 45, 50, 55, 60, 65, 70]
+      "min": 20,
+      "max": 100,
+      "step": 5,
+      "edit": "owner"
     },
-    "take_profit": { "label": "止盈", "unit": "%", "default": 50, "options": [30, 50, 100] }
-  },
-  "commands": {
-    "close_now": { "label": "立即平仓", "danger": true }
-  },
-  "states": {
-    "initial": "watching",
-    "labels": {
-      "watching": "等机会",
-      "opening": "等开仓",
-      "holding": "持仓中",
-      "closing": "等平仓"
+    "takeProfit": {
+      "label": "止盈",
+      "unit": "%",
+      "default": 50,
+      "options": [30, 50, 100],
+      "edit": "owner"
     },
-    "transitions": [
-      { "from": ["watching"], "on": "proposed", "to": "opening" },
-      { "from": ["opening"], "on": "bought", "to": "holding" },
-      { "from": ["opening"], "on": "gave_up", "to": "watching" },
-      { "from": ["holding"], "on": "proposed_close", "to": "closing" },
-      { "from": ["closing"], "on": "sold", "to": "watching" },
-      { "from": ["closing"], "on": "kept", "to": "holding" },
-      { "from": ["holding"], "on": "expired", "to": "watching" }
-    ]
+    "funds": { "label": "资金", "unit": "BTC", "history": true, "overview": true },
+    "summary": { "label": "现状", "overview": true },
+    "iv": { "label": "平值波动率", "unit": "%", "history": true }
   },
-  "carries": {
-    "watching": "watching",
-    "opening": "opening",
-    "holding": "holding",
-    "closing": "closing"
+  "actions": {
+    "look": { "every": "30s" },
+    "close": {
+      "label": "平仓",
+      "danger": true,
+      "input": {
+        "share": {
+          "label": "平掉多少",
+          "unit": "%",
+          "default": 100,
+          "min": 10,
+          "max": 100,
+          "step": 10
+        }
+      }
+    }
   }
 }

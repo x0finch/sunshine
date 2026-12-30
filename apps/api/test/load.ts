@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
-import { MAX_PACKAGE_BYTES } from "@sunshine/shared/package";
+import { MAX_PACKAGE_BYTES } from "@sunshine/strategy/package";
+import { MAX_PAGE_BYTES } from "@sunshine/strategy/page";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import { SoftPhone } from "../../../packages/shared/test/phone.ts";
 import * as h from "./worker.ts";
@@ -16,7 +17,7 @@ export interface Case {
 
 const example = (id: string) =>
   Object.fromEntries(
-    ["strategy.ts", "manifest.json", "ui.json"].flatMap((f) => {
+    ["strategy.ts", "manifest.json", "page.html"].flatMap((f) => {
       try {
         const at = new URL(`../../engine/packages/${id}/${f}`, import.meta.url);
         return [[f, readFileSync(fileURLToPath(at.href), "utf8")]];
@@ -25,13 +26,17 @@ const example = (id: string) =>
       }
     }),
   );
-/** A strategy's package of a given size; the example is about 10 KB, the most is 128 KB. */
+/** A strategy's package of a given size; the example is about 10 KB, the most is 128 KB of code and 256 KB of page. */
 const sized = (id: string, name: string, bytes: number, salt: string) => {
   const f = example("call-buyer");
   f["manifest.json"] = JSON.stringify({ ...JSON.parse(f["manifest.json"]!), id, name });
   const line = `// ${salt} "why" \\ ${"x".repeat(60)}\n`;
-  const left = bytes - Object.values(f).reduce((n, t) => n + t.length, 0) - 1000;
-  if (left > 0) f["strategy.ts"] += line.repeat(Math.floor(left / line.length));
+  f["strategy.ts"] += line;
+  if (!bytes) return f;
+  const fill = (name: string, to: number) =>
+    (f[name] += line.repeat(Math.floor((to - f[name]!.length - 4000) / line.length)));
+  fill("strategy.ts", bytes);
+  fill("page.html", MAX_PAGE_BYTES);
   return f;
 };
 
@@ -55,20 +60,20 @@ async function phone(): Promise<Record<string, string>> {
   ])) as CryptoKeyPair;
   const raw = (await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer;
   const { d } = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
-  const public_key = toBase64Url(new Uint8Array(raw));
-  return { endpoint, ...keys, public_key, private_key: d! };
+  const publicKey = toBase64Url(new Uint8Array(raw));
+  return { endpoint, ...keys, publicKey, privateKey: d! };
 }
 
 export async function fill(w: h.Worker) {
   const owner = await h.setUp(w);
-  const agent = await h.add(w, owner, "add_agent", "claude");
+  const agent = await h.add(w, owner, "addAgent", "claude");
   await h.tool(w, agent, "list_strategies");
   const put = async (sql: string, rows: unknown[][]) => {
     for (let i = 0; i < rows.length; i += 50)
       await w.db.batch(rows.slice(i, i + 50).map((r) => w.db.prepare(sql).bind(...r)) as never);
   };
   const V =
-    "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, created_at, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
+    "INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state) VALUES (?,?,?,?,?,'claude',?,?,?,?,?)";
   // Ten strategies with a hundred versions each; one of them as large as a package may be.
   for (let s = 0; s < 10; s++) {
     const id = `strategy-${s}`;
@@ -91,7 +96,6 @@ export async function fill(w: h.Worker) {
     await put(V, rows);
   }
   const R = "INSERT INTO records VALUES (?,?,?,?,?,?,?)";
-  const manifest = JSON.parse(example("call-buyer")["manifest.json"]!) as { params: object };
   await put(
     R,
     Array.from({ length: 10 }, (_, s) => [
@@ -105,13 +109,14 @@ export async function fill(w: h.Worker) {
         id: `strategy-${s}`,
         name: `策略 ${s}`,
         state: "running",
-        own: "holding",
         version: `strategy-${s}@99`,
         funds: { metric: "funds", coin: "BTC", now: 0.03 },
-        params: manifest.params,
+        params: { capital: 0.02, budget: 0.001, buyBelow: 55, takeProfit: 50 },
+        overview: [{ label: "资金", value: 0.03, unit: "BTC" }],
         keys: { trade: crypto.randomUUID(), read: crypto.randomUUID() },
         report: Object.fromEntries(
-          Array.from({ length: 30 }, (_, i) => [
+          // One of them holds as much as a state may.
+          Array.from({ length: s === 1 ? 2000 : 30 }, (_, i) => [
             `k${i}`,
             Array.from({ length: 20 }, (_, j) => j * 1.5),
           ]),
@@ -136,7 +141,7 @@ export async function fill(w: h.Worker) {
         kind: "open",
         why: "平值波动率低于门槛，买入看涨期权。".repeat(5),
         shown: {
-          venue: "okx",
+          capability: "okx",
           position: "开仓",
           estimate: [["折合", "0.02 BTC"]],
           request: {
@@ -146,10 +151,10 @@ export async function fill(w: h.Worker) {
           },
         },
         hash: "f".repeat(64),
-        created_at: ago((1000 - i) * HOUR),
+        createdAt: ago((1000 - i) * HOUR),
         note: "",
         fill: "2 张，均价 0.05 BTC",
-        window_ends: ago(0),
+        windowEnds: ago(0),
       }),
     ]),
   );
@@ -180,8 +185,9 @@ export async function fill(w: h.Worker) {
       JSON.stringify({
         id,
         name: `密钥 ${i}`,
-        role: i % 2 ? "read" : "trade",
-        venue: "okx",
+        secret: i % 2 ? "read" : "trade",
+        signing: i % 2 ? "auto" : "manual",
+        capability: "okx",
         account: String(i >> 1),
         state: "usable",
         label: "x",
@@ -198,7 +204,7 @@ export async function fill(w: h.Worker) {
       {
         rev: 5000,
         kind: "engine",
-        data: { stop: "running", demo: false, seal_key: "k".repeat(88), version: "3" },
+        data: { stop: "running", sealKey: "k".repeat(88), version: "3" },
       },
     ],
     1e6,
@@ -215,8 +221,8 @@ export async function fill(w: h.Worker) {
         .run();
   for (const [machine, id] of [
     ["order", "1995"],
-    ["strategy_run", "strategy-0"],
-    ["package_version", "strategy-1@99"],
+    ["strategyRun", "strategy-0"],
+    ["packageVersion", "strategy-1@99"],
   ])
     await put(
       "INSERT INTO transitions VALUES (?,?,?,?,?,?,?)",
@@ -243,7 +249,7 @@ export async function fill(w: h.Worker) {
     ]),
   );
   await put(
-    "INSERT INTO requests (id, kind, target, request, state, deadline, created_at) VALUES (?,'set_params','strategy-0',?,'applied',?,?)",
+    "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?,'setParams','strategy-0',?,'applied',?,?)",
     Array.from({ length: 60 }, () => [
       crypto.randomUUID(),
       JSON.stringify({ params: { size: 2, iv: 50 } }),
@@ -271,8 +277,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
   const request = (kind: never, target: (i: number) => string, more: object = {}) =>
     each(`POST /api/requests ${kind as string}`, "/api/requests", async (i) => {
       const r = h.request(kind, target(i), more, 100);
-      const signs = !["stop", "rename", "remove_agent"].includes(kind);
-      const seals = ["sign_order", "add_key"].includes(kind);
+      const signs = !["stop", "rename", "removeAgent"].includes(kind);
+      const seals = ["signOrder", "addKey"].includes(kind);
       return {
         ...h.post({
           request: r,
@@ -382,20 +388,21 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/orders"),
     get("/api/orders/1995"),
     get("/api/strategies/strategy-0"),
-    get("/api/strategies/strategy-1", ", 128 KB"),
+    get("/api/strategies/strategy-1", ", 384 KB"),
     get("/api/strategies/strategy-0/metrics?days=30"),
     get("/api/strategies/strategy-0/metrics?days=90", ", 90 days"),
     get("/api/versions"),
     get("/api/versions/strategy-0@100"),
-    get("/api/versions/strategy-1@100", ", 2 × 128 KB"),
+    get("/api/versions/strategy-1@100", ", 2 × 384 KB"),
+    get("/api/versions/strategy-1@99/page", ", 256 KB"),
     get("/api/notices"),
     get("/api/logs/strategy-0"),
     get("/api/logs/strategy-1", ", 200 traces"),
     get("/api/keys"),
     get(`/api/keys/${o.key}/locked`),
     get("/api/people"),
-    request("sign_order" as never, () => "1995", { hash: "f".repeat(64), signed_at: ago(0) }),
-    request("add_agent" as never, (i) => `agent-${rev++}-${i}`),
+    request("signOrder" as never, () => "1995", { hash: "f".repeat(64), signedAt: ago(0) }),
+    request("addAgent" as never, (i) => `agent-${rev++}-${i}`),
     request("stop" as never, () => "engine"),
     get("/api/requests/none"),
     get("/api/phones"),
@@ -410,7 +417,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     engine("10 reports", 1e6, 10),
     engine("300 reports, 700 KB", 1e6, 300, 230_000),
     engine("5 packages of 10 KB", 1, 0),
-    engine("5 packages, 3 of 128 KB", 199, 0),
+    engine("5 packages, 3 of 384 KB", 199, 0),
     each("MCP tools/list", "/mcp", async () => ({
       ...h.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       as: o.agent,
@@ -423,7 +430,8 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp("list_strategies", () => ({})),
     mcp("read_strategy", () => ({ strategy: "strategy-0", days: 90 })),
     mcp("read_version", () => ({ version: "strategy-0@100" })),
-    mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 128 KB"),
+    mcp("read_version", () => ({ version: "strategy-1@100" }), ", 2 × 384 KB"),
+    mcp("read_version", () => ({ version: "strategy-1@100", page: true }), ", 256 KB page"),
     mcp("read_orders", () => ({})),
     mcp("read_logs", () => ({ strategy: "strategy-0" })),
     mcp("read_logs", () => ({ strategy: "strategy-1" }), ", 200 traces"),
@@ -431,7 +439,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     mcp(
       "check_package",
       (i) => ({ files: sized("new-one", "新的", MAX_PACKAGE_BYTES - 2000, `c${i}`) }),
-      ", 128 KB",
+      ", 384 KB",
     ),
     mcp("submit_package", (i) => ({
       files: sized("new-one", "新的", 0, `s${rev++}${i}`),
@@ -443,7 +451,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
         files: sized("new-big", "大的", MAX_PACKAGE_BYTES - 2000, `s${rev++}${i}`),
         note: "多等一会儿再买",
       }),
-      ", 128 KB",
+      ", 384 KB",
     ),
   ];
 }

@@ -1,0 +1,32 @@
+{
+  "description": "What the owner was told of a strategy whose process ends by itself. Said when it first falls and once more when it keeps falling, not at every fall.",
+  "owner": "engine",
+  "scope": "one per strategy",
+  "initial": "steady",
+  "states": {
+    "steady": { "label": "稳定", "meaning": "It stays up, or nothing was said since it last did." },
+    "fell": {
+      "label": "挂过",
+      "meaning": "The owner was told that it fell and is being started again."
+    },
+    "keepsFalling": {
+      "label": "一直挂",
+      "meaning": "The owner was told that starting it again does not help."
+    }
+  },
+  "events": {
+    "FELL": "Its process ended or went silent, and it is started again.",
+    "STEADY": "It stayed up for a while, or another version took over."
+  },
+  "transitions": [
+    { "from": ["steady"], "on": "FELL", "to": "fell", "do": ["notify"] },
+    {
+      "from": ["fell"],
+      "on": "FELL",
+      "when": "againAndAgain",
+      "to": "keepsFalling",
+      "do": ["notify"]
+    },
+    { "from": ["fell", "keepsFalling"], "on": "STEADY", "to": "steady" }
+  ]
+}

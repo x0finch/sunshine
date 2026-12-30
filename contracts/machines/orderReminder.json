@@ -1,0 +1,18 @@
+{
+  "description": "Whether the owner was told that an order signed a while ago still has no result. Said once for each order, however long it goes on.",
+  "owner": "engine",
+  "scope": "one per order",
+  "initial": "quiet",
+  "states": {
+    "quiet": { "label": "没提醒过", "meaning": "Nothing was said of it yet." },
+    "told": {
+      "label": "提醒过",
+      "meaning": "The owner was told to look at the exchange.",
+      "final": true
+    }
+  },
+  "events": {
+    "OVERDUE": "It was signed a while ago and has not ended."
+  },
+  "transitions": [{ "from": ["quiet"], "on": "OVERDUE", "to": "told", "do": ["tellOwnerLate"] }]
+}

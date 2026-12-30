@@ -9,13 +9,39 @@ import { Stack } from "./stack.ts";
 const SHOTS = process.env.SHOTS;
 export const fast =
   (every: number, more: object = {}) =>
-  (m: object) => ({ ...m, every, ...more });
+  (m: { actions: Record<string, object> }) => ({
+    ...m,
+    ...more,
+    actions: Object.fromEntries(
+      Object.entries(m.actions).map(([name, a]) => [
+        name,
+        "every" in a ? { ...a, every: `${every}s` } : a,
+      ]),
+    ),
+  });
+/** Buttons on its own page. A strategy has none there, for what the owner does is in the menu; a page
+ * may ask all the same, and the drills hold the platform to what it does with that. */
+const ASKS = `
+<div class="actions">
+  <button id="half">平一半</button>
+  <button id="all" class="danger">全部平仓</button>
+</div>
+<script>
+  document.getElementById("half").addEventListener("click", () => sunshine.dispatch("close", { share: 50 }));
+  document.getElementById("all").addEventListener("click", () => sunshine.dispatch("close", { share: 100 }));
+</script>
+`;
 /** A trader that looks for the next chance at once, so a drill never waits for an order. */
-export const eager = (more: object = {}): Record<string, string> => {
-  const files = example("call-buyer", fast(1, more));
-  const quiet = "(ctx.memory.quiet_until ?? 0)";
+export const eager = (more: object = {}, every = 1): Record<string, string> => {
+  const files = example("call-buyer", fast(every, more));
+  const quiet = "ctx.now.getTime() < state.quietUntil";
   expect(files["strategy.ts"]).toContain(quiet);
-  return { ...files, "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "0") };
+  const page = files["page.html"]! + ASKS;
+  return {
+    ...files,
+    "page.html": page,
+    "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "false"),
+  };
 };
 
 export class Drill {
@@ -71,16 +97,20 @@ export class Drill {
     await this.owner.approve("vol-watch@1");
     await this.owner.sign(await this.next());
     await this.owner.status("已成交");
-    await this.agent.submit(eager({ every: 2 }), "慢一点再看机会", "call-buyer@1");
+    await this.agent.submit(eager({}, 2), "慢一点再看机会", "call-buyer@1");
   }
 }
 
 /** Starts it before a file's drills and ends it after them. */
-export function drill(prepare: (d: Drill) => Promise<void> = async () => {}): Drill {
+export function drill(
+  prepare: (d: Drill) => Promise<void> = async () => {},
+  /** What its database holds from before, as SQL. */
+  before?: () => Promise<string>,
+): Drill {
   const d = new Drill();
   if (SHOTS) mkdirSync(SHOTS, { recursive: true });
   beforeAll(async () => {
-    await d.s.start();
+    await d.s.start(await before?.());
     d.browser = await launch(d.s);
     d.owner = await d.open();
     await d.owner.setUp(d.s);

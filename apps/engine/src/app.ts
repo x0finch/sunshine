@@ -1,20 +1,24 @@
 // The engine put together: one process, one thread, connecting out and opening no port.
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { capabilityOf } from "@sunshine/capabilities/tools";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
+import { Box, type StartBox } from "./box/box.ts";
 import type { Config } from "./config.ts";
-import { Desk } from "./desk.ts";
-import { Keys } from "./keys.ts";
+import { Desk } from "./owner/desk.ts";
+import { Keys } from "./keys/keys.ts";
 import { Notices } from "./notify.ts";
-import { Orders } from "./orders.ts";
-import { checkOwner } from "./owner.ts";
-import { Runs } from "./runs.ts";
-import { Seal } from "./seal.ts";
-import { Store } from "./store.ts";
-import type { CommandData } from "./things.ts";
+import { Orders } from "./orders/orders.ts";
+import { checkOwner } from "./owner/owner.ts";
+import { Runs } from "./runs/runs.ts";
+import { Seal } from "./keys/seal.ts";
+import { Store } from "./store/store.ts";
+import type { CommandData } from "./store/things.ts";
 import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
-import { PublicVenue, Venue, venuesFor, type Http, type Venues } from "./venue.ts";
-import { Versions } from "./versions.ts";
+import { Capabilities } from "./capabilities/capabilities.ts";
+import { Door, resolve, type Http, type Resolve } from "./door.ts";
+import { listen } from "./listeners.ts";
+import { Versions } from "./versions/versions.ts";
 import { markOf } from "./watchdog.ts";
 
 const log = logger("engine");
@@ -25,7 +29,6 @@ export class Engine {
   readonly config: Config;
   readonly store: Store;
   readonly notices: Notices;
-  readonly venues: Venues;
   readonly keys: Keys;
   readonly versions: Versions;
   readonly orders: Orders;
@@ -39,18 +42,27 @@ export class Engine {
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
 
-  constructor(config: Config, http: Http = fetch, now: () => Date = () => new Date()) {
+  constructor(
+    config: Config,
+    http: Http = fetch,
+    now: () => Date = () => new Date(),
+    find: Resolve = resolve,
+    /** Only a test on a machine that refuses the kernel's confinement runs package code without it. */
+    confined = true,
+  ) {
     const data = config.prepare();
     this.config = config;
     this.#http = http;
     this.store = new Store(join(data, "engine.db"), now);
     this.#seal = new Seal(join(data, "seal.key"));
-    this.venues = venuesFor((id) => new Venue(id, config, http, now, this.#tasks.signal));
-    const { store, venues } = this;
+    const { signal } = this.#tasks;
+    const { store } = this;
+    const door = new Door(http, now, signal, find);
+    const start: StartBox = (files) => Box.start(files, config, confined);
     this.notices = new Notices(store);
-    this.keys = new Keys(store, this.#seal, this.notices, venues);
-    this.versions = new Versions(store, this.keys);
-    this.orders = new Orders(store, config, this.#seal, this.notices, this.keys, venues);
+    this.keys = new Keys(store, this.#seal, door);
+    this.versions = new Versions(store, config, this.keys, start);
+    this.orders = new Orders(store, config, this.#seal, this.keys);
     this.runs = new Runs(
       store,
       config,
@@ -58,42 +70,21 @@ export class Engine {
       this.orders,
       this.notices,
       this.keys,
-      venues,
-      new PublicVenue(config, http, this.#tasks.signal),
+      new Capabilities(door, this.keys),
+      start,
     );
-    this.desk = new Desk(
-      store,
-      config,
-      this.versions,
-      this.runs,
-      this.orders,
-      this.notices,
-      this.keys,
-      () => this.report(),
-    );
-    this.versions.switched = (id) => this.runs.switched(id);
-    this.versions.submitted = (id, what, author, note) =>
-      this.notices.say("code", {
-        ...{ tone: "review", what: "待审核", of: what, lines: [] },
-        quote: { from: `${author} 的说明`, text: note },
-        open: { label: "去审核", path: `/versions/${id}` },
-      });
-    this.versions.withdrawn = (name) => {
-      this.orders.withdraw({ strategy: name }, "策略换了版本");
-    };
+    this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);
     this.keys.used = (id, going) => this.#keyUsed(id, going);
-    this.keys.changed = (id) => this.runs.keyChanged(id);
-    this.orders.ended = (id, order) => this.runs.orderEnded(id, order);
-    this.orders.changed = () => this.report();
+    listen(this);
   }
 
   #keyUsed(id: string, going: Set<string>): string {
     const names = this.runs.withKey(id);
     if (names.length) return `${names.join("、")} 还在用它，先给它换一把`;
-    // An open order was made for this trade key; to look one up, any key of its account will do.
-    const k = this.store.get("exchange_key", id);
+    // An open order is to be signed with this very key; to look one up, any of its sort and account will do.
+    const k = this.store.get("exchangeKey", id);
     if (k === null || k.state === "dead" || !this.orders.needsKey(id)) return "";
-    if (k.data.role === "read" && this.keys.another(id, going)) return "";
+    if (this.keys.signing(k) === "auto" && this.keys.another(id, going)) return "";
     return "还有订单或持仓要用它查询，等它们结束";
   }
 
@@ -101,11 +92,10 @@ export class Engine {
 
   report(): void {
     this.store.report("engine", {
-      stop: this.store.the("emergency_stop", "engine").state,
-      demo: this.config.demo,
-      seal_key: this.#seal.public,
+      stop: this.store.the("emergencyStop", "engine").state,
+      sealKey: this.#seal.public,
       version: "3",
-      owner: this.config.owner.map((k) => k.credential_id),
+      owner: this.config.owner.map((k) => k.credentialId),
     });
   }
 
@@ -138,12 +128,22 @@ export class Engine {
       return false;
     }
     this.store.uploads("CONFIRMED");
+    // What cannot be taken holds up nothing else: a request may be the emergency stop.
     for (const p of answer.packages) {
-      await this.versions.receive(p);
+      try {
+        await this.versions.receive(p);
+      } catch (e) {
+        log.error("a version could not be taken, and those after it wait", e);
+        break;
+      }
       this.turned();
     }
     for (const r of answer.requests) {
-      await this.desk.take(r as Omit<CommandData, "answer">);
+      try {
+        await this.desk.take(r as Omit<CommandData, "answer">);
+      } catch (e) {
+        log.error("a request could not be taken", e);
+      }
       this.turned();
     }
     return true;
@@ -163,11 +163,11 @@ export class Engine {
       });
       rmSync(mark);
     }
-    if (this.store.get("emergency_stop", "engine") === null)
-      this.store.create("emergency_stop", "engine", {});
+    if (this.store.get("emergencyStop", "engine") === null)
+      this.store.create("emergencyStop", "engine", {});
     this.report();
-    this.orders.restarted();
     this.keys.restarted();
+    this.orders.restarted((capability) => capabilityOf(capability) !== null);
     this.versions.restarted();
     this.runs.restarted();
     await this.desk.restarted(() => this.turned());
@@ -218,9 +218,11 @@ export class Engine {
     await this.begin();
     void this.#tasks.run("sync", () => this.#keepSyncing());
     this.#every(1, "expire", () => this.orders.expire());
+    this.#every(1, "late", () => this.orders.remind());
     this.#every(300, "remind", () => this.keys.remind());
     this.#every(300, "recheck", () => this.keys.recheck());
     this.#every(60, "beat", () => this.beat());
+    this.#every(60, "quieten", () => this.runs.quieten());
   }
 
   /** Ends it as a power cut would: from the first line on nothing more is stored or said. */

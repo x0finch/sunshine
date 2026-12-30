@@ -14,8 +14,9 @@
     "@block65/webcrypto-web-push": "^2.0.0",
     "@modelcontextprotocol/server": "^2.5.0",
     "@simplewebauthn/server": "^14.2.1",
+    "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
-    "@sunshine/venues": "workspace:*",
+    "@sunshine/strategy": "workspace:*",
     "hono": "^5.0.4",
     "zod": "catalog:"
   },

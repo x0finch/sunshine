@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 
 /** The owner's passkey, as the console's page 用户 shows it. */
 export interface OwnerKey {
-  credential_id: string;
+  credentialId: string;
   spki: string;
 }
 
@@ -15,6 +15,7 @@ export const PACE = {
   poll: 2,
   /** The longest a strategy may take over one call. */
   call: 60,
+  load: 60,
   /** How long the owner is kept waiting for what a command came to. */
   command: 15,
 };
@@ -26,13 +27,8 @@ interface Settings {
   owner: OwnerKey[];
   rpId: string;
   origin: string;
-  demo?: boolean;
   trading?: boolean;
-  /** Where a venue is really found; only a rehearsal points it at a stand-in. */
-  venueUrls?: Record<string, string>;
   heartbeatUrl?: string;
-  /** Package code without the kernel's confinement: for a test on a machine that refuses it. */
-  unconfined?: boolean;
   /** The most memory a package's process may take. */
   packageBytes?: number;
   pace?: typeof PACE;
@@ -45,11 +41,8 @@ export class Config {
   readonly owner: readonly OwnerKey[];
   readonly rpId: string;
   readonly origin: string;
-  readonly demo: boolean;
   readonly trading: boolean;
-  readonly venueUrls: Record<string, string>;
   readonly heartbeatUrl: string;
-  readonly unconfined: boolean;
   readonly packageBytes: number;
   readonly pace: typeof PACE;
 
@@ -60,17 +53,10 @@ export class Config {
     this.owner = s.owner;
     this.rpId = s.rpId;
     this.origin = s.origin;
-    this.demo = s.demo ?? true;
     this.trading = s.trading ?? false;
-    this.venueUrls = s.venueUrls ?? {};
     this.heartbeatUrl = s.heartbeatUrl ?? "";
-    this.unconfined = s.unconfined ?? false;
     this.packageBytes = s.packageBytes ?? 1 << 30;
     this.pace = s.pace ?? PACE;
-    if (!this.demo && this.unconfined)
-      throw new Error("live trading never runs package code unconfined");
-    if (!this.demo && Object.keys(this.venueUrls).length)
-      throw new Error("live trading never talks to a stand-in for the venue");
   }
 
   /** Where the engine keeps what it knows, made when it is not there yet. */
@@ -88,6 +74,15 @@ export class Config {
   [inspect.custom](): object {
     return this.toJSON();
   }
+}
+
+/** One copied from the console before these names were written in camelCase says `credential_id`. */
+function ownerKeys(written: string): OwnerKey[] {
+  const keys = JSON.parse(written) as (Partial<OwnerKey> & {
+    credential_id?: string;
+    spki: string;
+  })[];
+  return keys.map((k) => ({ credentialId: k.credentialId ?? k.credential_id ?? "", spki: k.spki }));
 }
 
 export function fromEnv(env: Record<string, string | undefined> = process.env): Config {
@@ -108,15 +103,12 @@ export function fromEnv(env: Record<string, string | undefined> = process.env): 
     data: need("DATA_DIR"),
     url: need("CONSOLE_URL").replace(/\/+$/, ""),
     token: need("ENGINE_TOKEN"),
-    // [{"credential_id": "...", "spki": "..."}], copied from the console by a human.
-    owner: JSON.parse(env.OWNER_KEYS ?? "[]") as OwnerKey[],
+    // [{"credentialId": "...", "spki": "..."}], copied from the console by a human.
+    owner: ownerKeys(env.OWNER_KEYS ?? "[]"),
     rpId: need("RP_ID"),
     origin: need("CONSOLE_ORIGIN"),
-    demo: on("DRY_RUN", true),
     trading: on("TRADING_ENABLED", false),
-    venueUrls: JSON.parse(env.VENUE_URLS ?? "{}") as Record<string, string>,
     heartbeatUrl: env.HEARTBEAT_URL ?? "",
-    unconfined: on("UNCONFINED", false),
     packageBytes: bytes,
   });
 }

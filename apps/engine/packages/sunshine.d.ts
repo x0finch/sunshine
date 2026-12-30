@@ -1,42 +1,53 @@
-// What a strategy is given. Its types alone: `import type { Context } from "sunshine"`.
+/** What a strategy's code works with. What Owned, Actions and Granted hold is written from its
+ * manifest.json; check_package gives it. */
 declare module "sunshine" {
-  export interface EndedOrder {
-    id: string;
-    state: "filled" | "unfilled" | "rejected" | "void";
-    kind: "open" | "close";
-    order: any;
-    /** What the venue said of the fill, in words. */
-    fill: string;
-  }
-  export interface Context {
-    /** Parameters as the owner set them. */
-    readonly params: Record<string, any>;
+  /** The fields of the state that only the owner changes. */
+  export interface Owned {}
+  /** What comes with each action. */
+  export interface Actions {}
+  /** The tools the owner approved, by capability: each takes and gives what types.d.ts says, which is
+   * written from the capability's own schemas. A call throws when it did not work or was refused, as an
+   * order that opens while the owner paused opening. */
+  export interface Granted {}
+
+  export type Action = { [K in keyof Actions]: { type: K } & Actions[K] }[keyof Actions];
+
+  /** The one function the engine calls. It changes the state it is given; S is what the strategy
+   * keeps, in values JSON has. What it did is stored whole when it returns, and none of it when it
+   * throws. */
+  export type Reducer<S> = (
+    state: S & Readonly<Owned>,
+    action: Action,
+    ctx: Context,
+  ) => Promise<void>;
+
+  /** The tools the owner approved, and these four: a strategy knows the capabilities it uses and nothing
+   * else of the platform. */
+  export interface Context extends Granted {
     readonly now: Date;
-    /** JSON values, kept across restarts and versions. */
-    memory: Record<string, any>;
-    /** The strategy's own state. */
-    readonly state: string;
-    /** False while the owner paused opening. */
-    readonly opens: boolean;
-    /** Its orders that have not ended, by id. */
-    readonly orders: Record<string, { state: string; kind: string; order: any }>;
-    /** Follows a declared transition; false when there is none from here. */
-    move(event: string): boolean;
-    /** The answer to a GET, parsed: with the venue okx OKX's own, to a path a strategy may read; with
-     * the venue public that of an address in the manifest's urls. */
-    read(path: string, query?: Record<string, unknown>): any;
-    /** What the page shows under /report/name. */
-    report(values: Record<string, unknown>): void;
-    /** A point of a metric that ui.json shows; the last of each hour is kept. */
-    metric(name: string, value: unknown): void;
-    /** A message to the owner: what became of the strategy, at most 40 characters, read after its
-     * name as one line, and the details beneath. Web addresses are taken out. */
+    /** A Telegram message to the owner; `what` is read right after the strategy's name. */
     notify(what: string, more?: string): void;
-    /** A line the agent can read back with read_logs. */
+    /** Of a field with history: true, the oldest first. */
+    history(field: string, since: Date): Promise<{ at: Date; value: number }[]>;
     log(text: string): void;
-    /** Asks for one order and returns its id; throws with why when it cannot be proposed. */
-    propose(kind: "open" | "close", order: object, why: string, minutes?: number): string;
-    /** Takes back a proposal that is not signed yet. */
-    withdraw(id: string): void;
+  }
+
+  /** Comes with orderEnded: how the order ended. */
+  export type EndedOrder = { id: string; kind: "open" | "close" } &
+    /** In part counts too: `size` is what was filled, `price` what it came to on average. */
+    (
+      | { result: "filled"; size: string; price: string }
+      /** It was at the exchange and nobody took it. */
+      | { result: "unfilled" }
+      /** The exchange did not take it. */
+      | { result: "rejected"; reason: string }
+      /** It never got there, and why: the owner rejected it, it was not signed in time, or the platform
+       * took it back, as when the owner pauses opening or changes a setting. */
+      | { result: "void"; why: "rejected" | "expired" | "withdrawn" }
+    );
+  /** Comes with an action that is for an agent. */
+  export interface Told {
+    from: string;
+    message: Record<string, unknown>;
   }
 }

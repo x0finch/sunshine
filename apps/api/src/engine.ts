@@ -1,4 +1,4 @@
-import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
+import type { SyncAnswer, SyncBody, Upload } from "@sunshine/shared/records";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
 import { initial } from "@sunshine/shared/machine";
@@ -6,6 +6,23 @@ import { BEAT_MS, move, sweep } from "./state.ts";
 import { anyDue, tell } from "./tell.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
+/** What of each kind of upload is stored where nothing may be missing. */
+const NEEDS: Record<string, string[]> = {
+  ...{ order: [], strategy: [], engine: [], key: [], version: ["id"] },
+  ...{ notice: ["id", "topic", "asks", "at"], answer: ["id", "ok", "text"] },
+  transition: ["machine", "id", "seq", "event", "from", "to", "at"],
+  metric: ["strategy", "name", "at", "value"],
+  log: ["strategy", "version", "at", "level", "text"],
+};
+/** Whether an upload can be stored. One that cannot would fail all that came with it, and with them
+ * the answer, which may carry the emergency stop to the engine. */
+function sound(upload: unknown): upload is Upload {
+  const { kind, rev, data } = Object(upload) as { kind?: unknown; rev?: unknown; data?: unknown };
+  const needs = typeof kind === "string" ? NEEDS[kind] : undefined;
+  if (needs === undefined || !Number.isInteger(rev)) return false;
+  if (typeof data !== "object" || data === null) return false;
+  return needs.every((field) => (data as Record<string, unknown>)[field] != null);
+}
 /** No further package goes into an answer that already holds this much; the next call brings it. */
 const PACKAGE_CHARACTERS = 100_000;
 
@@ -29,16 +46,19 @@ export async function sync(
   if (!Array.isArray(body.uploads) || !Number.isInteger(body.after))
     throw new Refusal(400, "not a sync body");
   const db = env.DB;
-  if (body.uploads.length) {
+  const uploads = body.uploads.filter(sound);
+  const left = body.uploads.length - uploads.length;
+  if (left) console.error(`sync: ${left} uploads cannot be stored and are left out`);
+  if (uploads.length) {
     // SQLite takes the list apart, so a large batch costs the Worker little CPU.
-    const list = JSON.stringify(body.uploads);
+    const list = JSON.stringify(uploads);
     const from = "FROM json_each(?1) j WHERE j.value ->> '$.kind'";
     const f = (path: string) => `j.value ->> '$.data.${path}'`;
     await db.batch([
       db
         .prepare(
           `INSERT INTO records SELECT j.value ->> '$.kind', COALESCE(${f("id")}, 'engine'), j.value ->> '$.rev',
-             ${f("strategy")}, ${f("state")}, COALESCE(${f("created_at")}, ${f("at")}), j.value -> '$.data'
+             ${f("strategy")}, ${f("state")}, COALESCE(${f("createdAt")}, ${f("at")}), j.value -> '$.data'
            ${from} IN ('order', 'strategy', 'engine', 'key')
            ON CONFLICT DO UPDATE SET rev = excluded.rev, strategy = excluded.strategy, state = excluded.state,
              at = excluded.at, data = excluded.data WHERE excluded.rev > records.rev`,
@@ -46,9 +66,10 @@ export async function sync(
         .bind(list),
       db
         .prepare(
-          `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result, rev = u.rev
+          `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result,
+             display = COALESCE(u.display, versions.display), rev = u.rev
            FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked, j.value -> '$.data.dropped' dropped,
-                   ${f("result")} result, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
+                   ${f("result")} result, ${f("display")} display, MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
            WHERE versions.id = u.id AND u.rev > versions.rev`,
         )
         .bind(list),
@@ -87,28 +108,28 @@ export async function sync(
         )
         .bind(list),
     ]);
-    for (const u of body.uploads)
+    for (const u of uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
   // D1 counts every row written, and the engine calls every second or two.
   await db
-    .prepare("UPDATE engine_link SET last_seen = ?1 WHERE id = 'engine' AND last_seen < ?2")
+    .prepare("UPDATE engineLink SET lastSeen = ?1 WHERE id = 'engine' AND lastSeen < ?2")
     .bind(iso(), iso(Date.now() - BEAT_MS / 3))
     .run();
-  if ((await db.prepare("SELECT state FROM engine_link").first<string>("state")) === "offline")
-    await move(db, "engine_link", "engine", "HEARTBEAT");
+  if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
+    await move(db, "engineLink", "engine", "HEARTBEAT");
   await sweep(db);
   // A few requests at a time, for each answer is stored with several questions of its own. A stop
   // goes before whatever else waits.
   const [requests, packages, due] = await db.batch<Record<string, string | null>>([
     db
       .prepare(
-        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, created_at LIMIT 5",
+        "SELECT request, assertion, sealed FROM requests WHERE state = 'waiting' AND deadline > ? ORDER BY kind = 'stop' DESC, createdAt LIMIT 5",
       )
       .bind(iso()),
     db
       .prepare(
-        `SELECT seq, id, package, n, hash, author, base, note, created_at, files FROM (
+        `SELECT seq, id, package, n, hash, author, base, note, createdAt, files FROM (
            SELECT *, SUM(length(files)) OVER (ORDER BY seq) - length(files) before
            FROM (SELECT * FROM versions WHERE seq > ?1 ORDER BY seq LIMIT 5)) WHERE before < ?2`,
       )

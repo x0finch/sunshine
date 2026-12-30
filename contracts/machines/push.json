@@ -29,9 +29,9 @@
     {
       "from": ["sending"],
       "on": "ERROR",
-      "when": "tries_left",
+      "when": "triesLeft",
       "to": "waiting",
-      "do": ["send_later"]
+      "do": ["sendLater"]
     },
     { "from": ["sending"], "on": "ERROR", "to": "failed" },
     { "from": ["waiting", "sending"], "on": "NO_PHONE", "to": "dropped" }

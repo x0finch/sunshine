@@ -39,7 +39,12 @@ function next(e: KeyboardEvent<HTMLInputElement>) {
   const fields = [...(form?.querySelectorAll("input") ?? [])];
   fields[fields.indexOf(e.currentTarget) + 1]?.focus();
 }
-export const Input = ({ className, ...p }: Omit<ComponentProps<typeof GlassInput>, "size">) => (
+/** A field whose text is the page's own takes each change by `onValueChange`. By `onChange` the field
+ * under it takes the first change back, so that is not offered. */
+export const Input = ({
+  className,
+  ...p
+}: Omit<ComponentProps<typeof GlassInput>, "size" | "onChange">) => (
   <GlassInput
     enterKeyHint="done"
     onKeyDown={next}
@@ -62,7 +67,9 @@ export function Pick<T extends string | number>(p: {
   return (
     // A press in the list is never the start of pulling down the sheet around it.
     <div
-      className="flex w-fit max-w-56 min-w-0 shrink-0 flex-col"
+      // As wide as its longest value where there is room, and narrower where what it stands beside
+      // leaves less: a long name is cut short, never pushed off the screen.
+      className="flex w-fit max-w-56 min-w-0 flex-col"
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}
@@ -80,7 +87,11 @@ export function Pick<T extends string | number>(p: {
         label={p.label}
         placeholder="选择"
         value={p.value === null ? null : String(p.value)}
-        options={p.items.map(([v, text]) => ({ value: String(v), label: text }))}
+        // One line each: a long one is cut short in the list as on the button.
+        options={p.items.map(([v, text]) => ({
+          value: String(v),
+          label: <span className="block min-w-0 truncate">{text}</span>,
+        }))}
         onValueChange={(v) => {
           const to = p.items.find(([x]) => String(x) === v)?.[0];
           if (to !== undefined && to !== p.value) p.set(to);

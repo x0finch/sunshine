@@ -1,0 +1,27 @@
+{
+  "description": "How one page of a sheet gives way to another, as a list gives way to what was chosen from it. Which page it shows is the page's that opened it; this is only how it moves.",
+  "owner": "frontend",
+  "scope": "one per sheet",
+  "initial": "still",
+  "states": {
+    "still": { "label": "停着", "meaning": "One page of it stands." },
+    "deeper": {
+      "label": "进入",
+      "meaning": "A page under this one comes in from the right, and this one gives way to the left."
+    },
+    "shallower": {
+      "label": "返回",
+      "meaning": "The page before comes back from the left, and this one leaves to the right."
+    }
+  },
+  "events": {
+    "WENT_DEEPER": "A page under the one shown was asked for.",
+    "WENT_BACK": "A page above the one shown was asked for.",
+    "ARRIVED": "The page asked for has come in."
+  },
+  "transitions": [
+    { "from": ["still", "deeper", "shallower"], "on": "WENT_DEEPER", "to": "deeper" },
+    { "from": ["still", "deeper", "shallower"], "on": "WENT_BACK", "to": "shallower" },
+    { "from": ["deeper", "shallower"], "on": "ARRIVED", "to": "still" }
+  ]
+}

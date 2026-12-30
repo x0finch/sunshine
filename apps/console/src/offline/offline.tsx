@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { Running, useStateOf } from "@/machine";
 import { Away } from "@/parts/away";
 
-const start = new Running("app_start", {
+const start = new Running("appStart", {
   ask: () => void look().then((there) => !there && start.send("NO_ANSWER")),
 });
 /** A phone says that it is online before anything can be reached, so a file is asked for. */
@@ -15,7 +15,7 @@ async function look(): Promise<boolean> {
     () => false,
   );
   if (there && start.state !== "shown") {
-    start.send("ANSWERED", { page_named: true });
+    start.send("ANSWERED", { pageNamed: true });
     location.reload();
   }
   return there;

@@ -4,8 +4,8 @@ import { Database } from "bun:sqlite";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
-import { Store } from "../src/store.ts";
-import type { Kind } from "../src/things.ts";
+import { Store } from "../src/store/store.ts";
+import type { Kind } from "../src/store/things.ts";
 import { besides, scene } from "./made.ts";
 import { temporary } from "./stage.ts";
 

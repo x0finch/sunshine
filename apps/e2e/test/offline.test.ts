@@ -15,7 +15,7 @@ it("with the engine gone nothing can be signed, and a command says what will bec
   await d.owner.go("/strategies/call-buyer");
   await d.owner.menu("暂停开仓");
   await d.owner.status("分钟内恢复就生效");
-  await d.owner.press("取消");
+  await d.owner.away();
   d.s.startEngine();
   await d.owner.go(`/orders/${id}?sign=true`);
   await expect.poll(() => sign.isEnabled(), { timeout: 60_000 }).toBe(true);

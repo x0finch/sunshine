@@ -1,0 +1,10 @@
+{
+  // Where a strategy's own page runs: one file, on a domain that is not the console's, so that a
+  // browser takes the two for strangers. It must stay on workers.dev or on another domain of its own,
+  // never on a host beside the console's.
+  "name": "sunshine-page",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": { "directory": "dist" },
+}

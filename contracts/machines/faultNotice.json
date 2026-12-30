@@ -1,0 +1,18 @@
+{
+  "description": "Whether the owner was told lately that a strategy's code fails. Its health may change with every call; of that the owner hears at most once an hour.",
+  "owner": "engine",
+  "scope": "one per strategy",
+  "initial": "quiet",
+  "states": {
+    "quiet": { "label": "没说过", "meaning": "The next failure is said." },
+    "told": { "label": "刚说过", "meaning": "It was said within the hour; another failure is not." }
+  },
+  "events": {
+    "FAILED": "Its health went from well to failing.",
+    "HOUR_PASSED": "An hour has passed since the owner was told."
+  },
+  "transitions": [
+    { "from": ["quiet"], "on": "FAILED", "to": "told", "do": ["notify"] },
+    { "from": ["told"], "on": "HOUR_PASSED", "to": "quiet" }
+  ]
+}

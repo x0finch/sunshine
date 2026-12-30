@@ -1,0 +1,40 @@
+{
+  "description": "One exchange key of the library. The engine holds a read-only key; of a trade key it knows only what the exchange said about it.",
+  "owner": "engine",
+  "scope": "one per key",
+  "initial": "checking",
+  "states": {
+    "checking": {
+      "label": "检查中",
+      "meaning": "The exchange is being asked whose key it is and what it may do."
+    },
+    "usable": {
+      "label": "可用",
+      "meaning": "The exchange confirmed it and it may do what its role allows, no more."
+    },
+    "refused": {
+      "label": "未通过",
+      "meaning": "It may not enter the library; the reason was given.",
+      "final": true
+    },
+    "dead": {
+      "label": "不能用了",
+      "meaning": "The exchange accepts it no more, or the engine cannot read what is stored of it."
+    },
+    "removed": { "label": "已移除", "meaning": "The administrator removed it.", "final": true }
+  },
+  "events": {
+    "CONFIRMED": "The exchange said whose it is, and its permissions fit what it is for.",
+    "REFUSED": "The exchange refused it, did not answer, or it may do too much or too little.",
+    "EXCHANGE_REFUSED": "A later check: the exchange accepts it no more.",
+    "UNREADABLE": "At a start: it is stored in a form this engine no longer reads.",
+    "REMOVED": "The administrator removed it."
+  },
+  "transitions": [
+    { "from": ["checking"], "on": "CONFIRMED", "to": "usable" },
+    { "from": ["checking"], "on": "REFUSED", "to": "refused", "do": ["forgetKey"] },
+    { "from": ["usable"], "on": "EXCHANGE_REFUSED", "to": "dead", "do": ["notify"] },
+    { "from": ["usable"], "on": "UNREADABLE", "to": "dead", "do": ["notify"] },
+    { "from": ["usable", "dead"], "on": "REMOVED", "to": "removed", "do": ["forgetKey"] }
+  ]
+}

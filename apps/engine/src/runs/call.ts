@@ -1,0 +1,209 @@
+// One call into a strategy: it sees a snapshot, and what it did is stored whole or not at all.
+import { paramsOf, type Manifest } from "@sunshine/strategy/package";
+import { granted } from "@sunshine/strategy/use";
+import type { Said } from "../box/box.ts";
+import type { Capabilities } from "../capabilities/capabilities.ts";
+import type { Orders } from "../orders/orders.ts";
+import type { Action } from "../store/things.ts";
+import { iso, NoAnswer, Refused, unless, object } from "../util.ts";
+import type { Health } from "./health.ts";
+import type { Held, Live, Run } from "./held.ts";
+import type { Todos } from "./todos.ts";
+
+const MOST_BYTES = 200_000;
+/** Of what a strategy does in one call. */
+const MOST_DID = 500;
+/** Characters of what a strategy says that are told in the first line. */
+const FIRST_LINE = 40;
+/** How often a strategy may read in a minute. The four it had so far take 20 at most, and one that
+ * reads years of prices once a day some 60; what OKX allows is shared with the orders. */
+export const MOST_READS = 300;
+/** Points of its history a strategy gets at once. */
+const MOST_POINTS = 10_000;
+export const FAULTY = "它的代码出错了，日志里有详情";
+
+const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
+
+export type Store = Calls["store"];
+
+export class Calls {
+  readonly #held: Held;
+  readonly #todos: Todos;
+  readonly #health: Health;
+  readonly #capabilities: Capabilities;
+  /** Stores what a call did: this part's own `store`, as whoever put the parts together hands it in. */
+  readonly #store: Store;
+  /** When each strategy read something, within the last minute. */
+  readonly #read = new Map<string, number[]>();
+
+  constructor(
+    ...[held, todos, health, capabilities, store]: [Held, Todos, Health, Capabilities, Store]
+  ) {
+    this.#held = held;
+    this.#todos = todos;
+    this.#health = health;
+    this.#capabilities = capabilities;
+    this.#store = store;
+  }
+
+  #context(run: Run): object {
+    const d = run.data;
+    const m = d.manifest;
+    const now = iso(this.#held.store.now());
+    const tools = granted(m.use).map((g) => g.path);
+    return { now, state: { ...d.memory, ...d.params }, tools };
+  }
+
+  /** `first`: this is the first thing of the strategy's list, crossed off with the answer. */
+  async call(id: string, live: Live, action: Action, first = false): Promise<void> {
+    const held = this.#held;
+    const run = held.the(id);
+    const { manifest } = run.data;
+    // The owner may change one while it works: it is held to what it was given.
+    const given = { ...run.data.params };
+    const orders = held.orders.call(id);
+
+    const answers = async (what: string, given: unknown[]): Promise<unknown> => {
+      try {
+        if (what === "use") {
+          this.#counted(id);
+          const { keys } = held.the(id).data;
+          const caller = { keys, orders };
+          return await this.#capabilities.use(manifest.use, given[0], given[1], caller);
+        }
+        if (what === "history") {
+          const [field, since] = given;
+          if (typeof field !== "string" || !manifest.state[field]?.history)
+            throw new Refused(`manifest 的 state 没有写要记 ${String(field)} 的历史`);
+          return held.store.points(id, field, String(since), MOST_POINTS);
+        }
+      } catch (e) {
+        if (e instanceof NoAnswer) throw new Refused(e.message);
+        throw e;
+      }
+      throw new Refused(`no such thing to ask: ${what}`);
+    };
+
+    const said = await unless(
+      live.end.signal,
+      live.box!.call("reduce", [action], {
+        context: this.#context(run),
+        answers,
+        seconds: held.config.pace.call,
+      }),
+    );
+    try {
+      this.#store(id, said, orders, first, given);
+      for (const ended of orders.follow()) this.#todos.heard(id, ended);
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e;
+      held.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
+      this.#health.faulty(id);
+      if (first) this.#todos.failFirst(id, FAULTY);
+    }
+  }
+
+  #counted(id: string): void {
+    const now = performance.now();
+    const last = (this.#read.get(id) ?? []).filter((t) => t > now - 60_000);
+    if (last.length >= MOST_READS) throw new Refused(`一分钟里最多读 ${MOST_READS} 次`);
+    last.push(now);
+    this.#read.set(id, last);
+  }
+
+  /** Stores all of what one call did. Raises Refused and stores none of it when any part is not to
+   * be. */
+  store(
+    id: string,
+    said: Said,
+    order: ReturnType<Orders["call"]>,
+    first: boolean,
+    given: Run["data"]["params"],
+  ): void {
+    const held = this.#held;
+    const { store } = held;
+    const run = held.the(id);
+    const d = run.data;
+    if (!object(said.memory) || bytes(said.memory) > MOST_BYTES)
+      throw new Refused(`the state is an object of at most ${MOST_BYTES} bytes`);
+    if (!Array.isArray(said.did) || !said.did.every(Array.isArray))
+      throw new Refused("what it did is no list");
+    const m = d.manifest;
+    const memory = this.#mine(m, said.memory, given);
+    store.tx(() => {
+      d.memory = memory;
+      d.workedAt = iso(store.now());
+      if (first) {
+        const made = order.made();
+        this.#todos.ended(run, true, made ? `已提出 #${made}，还要你签名` : "");
+      }
+      order.store();
+      for (const did of said.did.slice(0, MOST_DID)) this.#do(run, did);
+      this.#keep(run, m);
+      store.save(run);
+      const health = store.get("strategyHealth", id);
+      if (health?.state === "failing") store.move(health, "WORKED");
+      if (d.began !== null && d.has !== null) {
+        const version = store.the("packageVersion", d.version);
+        const result = Number((d.has - d.began).toFixed(8));
+        if (version.data.result !== result) {
+          version.data.result = result;
+          store.save(version);
+          held.versions.report(version);
+        }
+      }
+      held.report(run);
+    });
+  }
+
+  /** What is left of its state without what only the owner changes. */
+  #mine(
+    m: Manifest,
+    state: Record<string, unknown>,
+    given: Run["data"]["params"],
+  ): Record<string, unknown> {
+    const rest = { ...state };
+    for (const [name, { label }] of Object.entries(paramsOf(m))) {
+      if (rest[name] !== given[name]) throw new Refused(`“${label}”只有管理员能改，这次做的都不算`);
+      delete rest[name];
+    }
+    return rest;
+  }
+
+  /** Notes every figure whose history is kept, when it changed. Null means that it is not known now. */
+  #keep(run: Run, m: Manifest): void {
+    const d = run.data;
+    for (const [name, { history }] of Object.entries(m.state)) {
+      const value = d.memory[name];
+      if (!history || typeof value !== "number") continue;
+      if (this.#held.store.addPoint(run.id, name, value)) this.#figure(run, name, value);
+      else if (name === d.funds?.metric) d.has = value;
+    }
+  }
+  #figure(run: Run, name: string, value: number): void {
+    const d = run.data;
+    if (name === d.funds?.metric) {
+      d.has = value;
+      d.began ??= value;
+    }
+    const at = iso(this.#held.store.now());
+    this.#held.store.report("metric", { strategy: run.id, name, at, value });
+  }
+
+  /** One thing a strategy did. */
+  #do(run: Run, did: unknown[]): void {
+    const d = run.data;
+    const [what, a, b] = did;
+    if (what === "notify" && typeof a === "string") {
+      const more = typeof b === "string" ? b : "";
+      // One that says it all in one long text has no first line.
+      const [first, rest] = more || a.length <= FIRST_LINE ? [a, more] : ["有消息", a];
+      this.#held.notices.say("alert", {
+        ...{ tone: "says", what: first.slice(0, FIRST_LINE), of: d.manifest.name, lines: [] },
+        quote: { from: "策略说的，平台没有核对", text: rest.slice(0, 500) },
+        open: { label: "看策略", path: `/strategies/${run.id}` },
+      });
+    } else if (what === "log" && typeof a === "string") this.#held.write(run.id, "info", a);
+    else throw new Refused(`nothing the platform knows: ${JSON.stringify(did).slice(0, 100)}`);
+  }
+}

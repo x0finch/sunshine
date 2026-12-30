@@ -1,202 +1,36 @@
 # Sunshine
 
-A light trading platform that strategies extend, all of it in TypeScript. Strategies carry their own
-states, parameters, commands and pages; the platform only hosts them. The owner signs every
-trade on their phone and the engine sends it; neither can trade without the other. The old app
-(`sunshine-live`, its built-in seller and the validation app) lives on the `main` branch and
-deploys from there.
+A trading platform in TypeScript: agents submit strategies as packages, the owner signs every trade
+on his phone, the engine sends it.
 
-```
-data, orders, commands:  human <-> frontend <-> engine <-> venue
-notifications:           engine -> frontend -> Telegram -> human
-```
+## Design
 
-The plan and what is still open are in issue #108.
+Hold every change against these five, before it is written and again when it is done.
 
-## Hard rules (override everything else)
+- **Low coupling.** Depend on interfaces, never internals. Dependencies are few, one-way and acyclic.
+  No shared mutable state.
+- **High cohesion.** One module, one responsibility. What changes together lives together.
+- **High reuse.** Each piece of knowledge has one place. Extend by adding, not editing. Use what
+  exists before building.
+- **Robustness.** Validate at every boundary. Never fail silently. Contain a failure where it
+  happened. Recover to a known state without doing anything twice.
+- **Explicit state.** No implicit state machines.
 
-1. **TypeScript only.** No Python, by the owner's decision: not in an app, a package, a script or a
-   workflow. A dependency is installed at the version in `bun.lock` and its source is never modified.
-2. **Never touch secrets.** Do not read, print or commit API keys or passphrases. A trade key is
-   opened only on the owner's phone. It is stored locked under a secret that only the owner's
-   passkey gives out (the passkey syncs through iCloud Keychain or Google's), so Cloudflare keeps it
-   and cannot open it, and the engine never gets it. It may not withdraw; the engine refuses one
-   that may. It need not be bound to an IP, by the owner's decision: OKX stops one that is not after
-   14 days without use, so the engine tells the owner in time and one signed question renews it. The
-   engine holds read-only keys, sealed to it by the page a human typed them on. An agent never
-   enters, reads or replaces a key. `.env` stays in `.gitignore`.
-3. **A human signs every trade.** There is no exception and no setting for one. The phone signs
-   the exact request, and what it shows of the order it reads out of that request itself: with a
-   field in it that it does not know, it does not sign. The engine checks that it equals the proposal, records it, then sends it
-   once. No answer from the venue never causes a resend: the engine looks the
-   order up, and asks for a new signature only once the old request can no longer be accepted
-   and the order is not there. A strategy never calls a trading client; it proposes.
-4. **Risk is between the strategy and the owner.** The platform shows exactly what will be sent and
-   works out no maximum loss; what an order risks is said by the strategy in its reason, which the
-   pages mark as not checked by the platform.
-   A close never trades more than the position the venue holds. The platform sets no limit of its
-   own, by the owner's decision: he signs every order and keeps little money at the venue.
-   Everything else about risk belongs to the strategy. Every amount is in the strategy's own coin
-   and the platform converts none. It defines no strategy settings and hard-codes no strategy type:
-   agents add strategies over MCP, as packages. OKX is built into the engine, by the owner's
-   decision, and released with it; another exchange would be too.
-5. **The owner controls what runs.** There are three roles: one owner, viewers who only read, and
-   agents, who come in over MCP, read, and submit packages. Every endpoint and MCP tool names the
-   roles it serves; one that names none serves the owner only, whatever a page shows. Each agent
-   has its own name and credential, stored only as a hash and removable on its own. A strategy
-   proposes orders with its own identity, never with an agent's.
-   What lets more happen needs the owner's passkey: signing an order, putting a package version
-   live, rolling one back, adding a key, using a trade key to keep it alive, changing a strategy's
-   keys, changing its parameters, sending a command, lifting an emergency stop, adding an agent or a
-   viewer. What only stops something does not, so stopping is never held up: rejecting an order or a
-   version, banning a version, the emergency stop, removing an agent, a viewer or a key. The engine
-   itself checks the passkey, against a public key in its own configuration.
-   Package code runs only after the owner has approved that exact
-   version. Every release needs a human's approval of the GitHub environment `release`; an agent
-   never approves one.
-6. **Follow the official docs, not memory.** Read the docs of the installed version first. The
-   installed `.d.ts` files are the ground truth for signatures.
-7. **No merge with failing tests.** Never skip, delete or loosen a test to get green.
-8. **Stop and ask when unsure.** List every assumption in the pull request description.
-9. **No hard-coded contract numbers.** Multiplier, minimum size and price tick come from
-   the venue's instrument definition.
-10. **Reuse before you build.** Before writing any component, check what already exists,
-    in this order: Bun and the web platform, then a mature, maintained library. Build your own only when
-    nothing fits, and say in the pull request what you checked and why it did not fit.
-    Never claim something is "best practice" without a source; say when the docs are
-    silent.
+## Hard rules
 
-11. **Every state is explicit.** Anything that changes over time is a state machine defined in
-    `contracts/machines/`, and every app reads that file.
-    - One owner per machine: only it changes the state, the others show what it stored.
-    - One stored `state` field, written in one transaction with the log of the transition. Never
-      piece a state together from booleans, timestamps or missing rows.
-    - Restarts, timeouts and lost answers are events. An event with no transition changes
-      nothing and is logged.
-    - Store the state before running its effect.
-    - Two things that vary independently are two machines.
-    - The pages are no exception: how the app starts, moves between pages, opens a sheet or takes a
-      new version is a machine there too, never an implicit one spread over `useState` flags,
-      effects, refs or the browser's history. What is drawn follows from its `state`.
-    - Test every state with every event, the ignored ones included.
+1. TypeScript only. Never modify a dependency.
+2. Never read, print, enter or commit a key.
+3. A human signs every trade. A signed request is sent once and never resent.
+4. The platform holds no strategy logic and sets no risk limit.
+5. Only the owner lets more happen. Only a human approves a release or lifts an emergency stop.
+6. Follow the docs of the installed version, not memory.
+7. Never skip, delete or loosen a test.
+8. Stop and ask when unsure. List every assumption in the pull request.
+9. Never edit this file without the owner's permission.
 
-## Language
+## Working
 
-- Talk to the maintainer in Chinese, every reply: plain words, one thing per sentence.
-- Everything in the repository is English: code, comments, docs, test names, commits.
-- Everything the maintainer is shown or sent is Chinese: the console, every Telegram message
-  from the platform or a strategy, a strategy's report, its commands and
-  their replies, a template's title and description. A test asserts the Chinese text.
-- What happened is told as one would say it: who first, then what became of it, in one line with
-  no mark between them (`均线卖期权 开仓已成交`); the details go beneath. Nothing shown to the
-  maintainer has a middle dot in it, replies to him included.
-- What code can say gets no comment. A comment says only what the code cannot: the reason
-  behind a non-obvious choice, beside the line that depends on it.
-- What a comment can say gets no document. There is no `docs/` directory.
-- A step only a human can take is written where the human meets it: a script's output, a
-  config file's comment, a page or a message.
-- What a change fixed goes in its pull request, never in a file.
-
-## Layout
-
-```
-apps/api/        the whole back end: Hono on Workers, D1, sign-in, roles, MCP
-apps/console/    the console: TanStack Start built to static files, no server functions
-  src/sign/      where a trade key is typed, opened and used; it never leaves the phone unlocked
-apps/engine/     the engine, on Bun
-  src/           app.ts puts it together; orders.ts and venue.ts are the path of an order
-    confine.sh   the kernel's confinement of package code; inside.ts runs in there with it
-  packages/      four strategies an agent could have written
-apps/e2e/        the whole system locally (`stack`) and the drills in a browser (`test`)
-packages/shared/ what the TypeScript apps share: machines, requests, packages, records
-packages/venues/ the exchanges, one folder each (OKX so far) behind two entries:
-  request.ts     reads a request out and signs it, for the phone and the engine
-  trading.ts     writes requests and reads answers, for the engine alone
-packages/kit/    shadcn/ui components and the theme
-contracts/       what all of them must agree on: state machines
-```
-
-A strategy is never added to the platform's code. An agent submits it over MCP (the tool
-`guide` says how), the owner approves that exact version, and it runs in a process of its own with
-no network, no files and nothing of the engine in sight. The engine reads for it, from the one venue its
-manifest names: an exchange, or `public`, which reads the whole addresses the manifest lists, without a
-key, and knows none of those sites itself. What a strategy does during one call is
-stored whole or not at all. The packages in `packages/` are examples and test material; they too
-are submitted and approved like any other.
-
-## Design rules
-
-- The platform holds no strategy logic. Anything of its own that can be tested without
-  starting the engine must be.
-- Test behaviour, not units for their own sake. A test drives the code from the outside
-  the way production does and asserts what an outsider can observe (an order, a receipt,
-  a message, what a restart recovers), and is named for that behaviour. Fakes stand in
-  only for the outside world: venue, network, clock. Do not write a test that only
-  restates an internal function or a mock's own wiring.
-- A strategy is independent: it keeps its own memory and state and decides by itself. What it
-  holds and earns is shown as its own report; what a close may trade comes from the venue.
-- A venue's folder in `packages/venues` alone knows how that exchange writes things, and the
-  engine's `venue.ts` alone talks to it. The phone loads `request.ts` and nothing of `trading.ts` or
-  of another library, since it opens the trade key there; a test holds it to that. Nothing outside
-  the package imports a venue's folder. They say what a request or an answer means; `orders.ts` decides what follows, the same for
-  every exchange. What is written for each product, and how it reads, is kept in tests. How each answer of
-  OKX is read is tested against answers it really gave or documents (`test/answers/`); one that was
-  read wrongly is added there with its fix.
-- All drills are done within two minutes, from the first machine's start to the last
-  one's end, by the owner's decision. Each file has a machine of its own, so the slowest decides:
-  none takes more than 70 seconds there. A drill shows what only the whole in a browser can; what a
-  test of the engine, the back end or `packages/shared` can show goes there. Where a file grows
-  past that, cut it up by subject and add the new one to `.github/workflows/drills.yml` and
-  `scripts/drills_for.ts`; let time pass on the page's own clock where only the page looks at it.
-  Never get there by leaving a drill out or by loosening it.
-- Only a human lifts an emergency stop.
-- The frontend, its database and Telegram sit off the path of an order already signed: a failure
-  there is reported and never blocks, repeats or breaks it. The engine opens no port; it connects
-  out to the frontend.
-- One live order at a time. A reprice is cancel, wait for the confirmation, resubmit.
-- `DRY_RUN` defaults to true and `TRADING_ENABLED` to false in the code; `apps/engine/fly.toml`
-  turns both to real trading, by the owner's decision. There is no demo stage: the first order is
-  real.
-- One engine, on one machine.
-
-## Commands
-
-Everything runs from the repository root. Bun installs, and runs the engine and its tests; the rest
-is on the Vite+ toolchain (`vp`: Vite 8, Rolldown, Vitest, Oxlint, Oxfmt) with Node 26. TypeScript 7
-checks types; Bun and Node run `.ts` files directly, so only erasable syntax is allowed.
-
-```
-bun install                                    install
-bunx vp check                                  format, lint, types (`--fix` to fix)
-bun run --filter @sunshine/engine test         the engine; as root it confines package code as in
-                                               production
-bun run --filter @sunshine/shared test         what the apps share, and that every machine is whole
-bun run --filter @sunshine/api test            the back end, on the real Workers runtime
-bun run --filter @sunshine/e2e stack           everything locally, with a stand-in for OKX
-bun run --filter @sunshine/e2e test [file]     the drills in a browser, as root; scripts/drills_for.ts names
-                                               those a change touches
-```
-
-Front end: the controls are Liquid Glass, from the library liquid-glass, copied as it is into
-`apps/console/src/glass`: use what it has before anything else and never write a control it has. What it
-lacks is shadcn/ui's `base-vega` on Base UI. The look comes
-from theme variables only; page code holds no colour value. Compare every page side by side, in
-screenshots, with its reference, list the differences and fix them before calling it done. The
-rules are in `apps/console/DESIGN.md`.
-
-## Git
-
-- Work on v3 branches from `v3` and is merged into it by the owner. Never push to `main`. Small
-  commits, conventional-commit messages.
-- `v2` is given up and its apps are stopped. The old apps live on `main`, and its `sandbox` and
-  `live` branches keep deploying them.
-- `v3` is merged into `release` to ship it. A push to `release` starts the **Release** workflow:
-  a human's approval, then the console and the engine, live.
-- The drills run only on a pull request with the label `rehearsal`, and not before a release, by the
-  owner's decision. An agent does not run them, here or by that label, before a commit or a pull
-  request either, unless there is a real need: something only they can show, that is likely to be
-  broken. Then it runs the one file that shows it, and says why.
-- A human approves every deployment in the run; an agent never does. Say which merged pull
-  requests a release ships before starting it.
-- Each commit passes tests, lint and types. A new feature brings its drill, and a new file its line in
-  `scripts/drills_for.ts`.
+- Chinese to the maintainer, one thing per sentence. The repository is English.
+- Names are camelCase. Use explaining variables: one step to a line, no `await` inside an expression.
+- `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
+- This file never exceeds 50 lines.

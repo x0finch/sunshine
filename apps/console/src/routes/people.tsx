@@ -31,11 +31,11 @@ function People() {
   const owner = useOwner();
   const { data } = useQuery({ ...queries.people, enabled: owner });
   const ask = useAsk();
-  const [adding, setAdding] = useState<"add_agent" | "invite" | null>(null);
+  const [adding, setAdding] = useState<"addAgent" | "invite" | null>(null);
   const [name, setName] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [made, setMade] = useState<{
-    kind: "add_agent" | "invite";
+    kind: "addAgent" | "invite";
     name: string;
     secret: string;
   } | null>(null);
@@ -57,10 +57,10 @@ function People() {
     if (!n) return void toast.error("先写名字");
     setAdding(null);
     ask({
-      title: kind === "add_agent" ? `添加 Agent：${n}` : `邀请只读用户：${n}`,
+      title: kind === "addAgent" ? `添加 Agent：${n}` : `邀请只读用户：${n}`,
       button: "添加",
       wish: { kind, target: n },
-      done: `${n} ${kind === "add_agent" ? "已添加" : "已邀请"}`,
+      done: `${n} ${kind === "addAgent" ? "已添加" : "已邀请"}`,
       asked: true,
       then: (r) => {
         setName("");
@@ -69,7 +69,7 @@ function People() {
     });
   };
   const line = (
-    kind: "remove_agent" | "remove_viewer",
+    kind: "removeAgent" | "removeViewer",
     u: { id: string; name: string; state: string },
     note?: string,
   ) => {
@@ -78,11 +78,11 @@ function People() {
       <Row
         key={u.id}
         dim={!there}
-        face={<Emblem icon={kind === "remove_agent" ? Bot : Eye} />}
+        face={<Emblem icon={kind === "removeAgent" ? Bot : Eye} />}
         title={u.name}
         under={
           <Parts>
-            <span>{label(kind === "remove_agent" ? "agent" : "viewer", u.state)}</span>
+            <span>{label(kind === "removeAgent" ? "agent" : "viewer", u.state)}</span>
             {note && <span>{note}</span>}
           </Parts>
         }
@@ -120,16 +120,16 @@ function People() {
         }
       />
       {data.agents.length > 0 && <Label>Agent</Label>}
-      {data.agents.map((a) => line("remove_agent", a, `提交过 ${a.submitted} 个版本`))}
+      {data.agents.map((a) => line("removeAgent", a, `提交过 ${a.submitted} 个版本`))}
       {data.viewers.length > 0 && <Label>只读用户</Label>}
-      {data.viewers.map((v) => line("remove_viewer", v))}
+      {data.viewers.map((v) => line("removeViewer", v))}
       <Beside>
         <GlassMenu tempo="quick">
           <GlassMenuTrigger aria-label="添加" className={beside}>
             <Plus />
           </GlassMenuTrigger>
           <GlassMenuContent align="end" side="top" sideOffset={-60} className="rounded-3xl! p-2!">
-            <Item icon={Bot} onSelect={() => setAdding("add_agent")}>
+            <Item icon={Bot} onSelect={() => setAdding("addAgent")}>
               添加 Agent
             </Item>
             <Item icon={Eye} onSelect={() => setAdding("invite")}>
@@ -162,7 +162,7 @@ function People() {
             aria-label="名字"
             placeholder={adding === "invite" ? "名字" : "名字，比如 claude"}
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onValueChange={setName}
           />
         </form>
       </Sheet>
@@ -173,7 +173,7 @@ function People() {
         title={`${made?.name ?? ""} 已添加，下面只显示这一次`}
         foot={<Do onClick={() => setMade(null)}>我已经存好了</Do>}
       >
-        {made?.kind === "add_agent" ? (
+        {made?.kind === "addAgent" ? (
           <>
             <Secret name="地址" value={`${location.origin}/mcp`} />
             <Secret name="凭证" value={made.secret} />

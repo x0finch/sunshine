@@ -6,7 +6,7 @@ const TABLE = {
   viewer: "users",
   agent: "agents",
   request: "requests",
-  engine_link: "engine_link",
+  engineLink: "engineLink",
   notice: "notices",
   phone: "phones",
   push: "pushes",
@@ -47,9 +47,9 @@ export async function move(
       )
       .bind(machine, id, event, now, next.state, iso()),
     ...(and ? [and] : []),
-    ...(next.effects.includes("say_gone") ? [say(db, "gone", GONE, GONE_MS)] : []),
-    ...(next.effects.includes("say_back") ? [say(db, "back", BACK, 0)] : []),
-    ...(next.effects.includes("push_to_phones")
+    ...(next.effects.includes("sayGone") ? [say(db, "gone", GONE, GONE_MS)] : []),
+    ...(next.effects.includes("sayBack") ? [say(db, "back", BACK, 0)] : []),
+    ...(next.effects.includes("pushToPhones")
       ? [
           db
             .prepare(
@@ -61,11 +61,11 @@ export async function move(
       : []),
   ]);
   if (!changed?.meta.changes) return null;
-  if (next.effects.includes("end_sessions"))
-    await db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(id).run();
-  if (next.effects.includes("revoke_credential"))
+  if (next.effects.includes("endSessions"))
+    await db.prepare("DELETE FROM sessions WHERE userId = ?").bind(id).run();
+  if (next.effects.includes("revokeCredential"))
     await db
-      .prepare("UPDATE agents SET credential_hash = 'revoked:' || id WHERE id = ?")
+      .prepare("UPDATE agents SET credentialHash = 'revoked:' || id WHERE id = ?")
       .bind(id)
       .run();
   return next.state;
@@ -84,7 +84,7 @@ const say = (db: D1Database, what: string, message: Message, wait: number): D1Pr
   db
     .prepare(
       `INSERT INTO notices (id, topic, asks, text, message, about, state, at, due)
-       SELECT ?1 || '-' || ?2, 'alert', 0, '', ?3, 'engine_link', ?4, ?2, ?5 WHERE changes() > 0
+       SELECT ?1 || '-' || ?2, 'alert', 0, '', ?3, 'engineLink', ?4, ?2, ?5 WHERE changes() > 0
          AND NOT EXISTS (SELECT 1 FROM notices WHERE state = 'pending' AND id LIKE 'gone-%')`,
     )
     .bind(what, iso(), JSON.stringify(message), initial("notice"), iso(Date.now() + wait));
@@ -109,20 +109,20 @@ export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
       .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 1")
       .bind(iso(at)),
     db
-      .prepare("SELECT id FROM engine_link WHERE state = 'online' AND last_seen < ?")
+      .prepare("SELECT id FROM engineLink WHERE state = 'online' AND lastSeen < ?")
       .bind(iso(at - BEAT_MS)),
   ]);
   for (const r of requests!.results) await move(db, "request", r.id, "DEADLINE");
   for (const r of invites!.results) await move(db, "viewer", r.id, "INVITE_EXPIRED");
   for (const r of credentials!.results) await move(db, "agent", r.id, "CREDENTIAL_EXPIRED");
-  if (beat!.results.length) await move(db, "engine_link", "engine", "BEAT_LOST");
+  if (beat!.results.length) await move(db, "engineLink", "engine", "BEAT_LOST");
 }
 
 /** What nobody reads any more. */
 export async function prune(db: D1Database, at = Date.now()): Promise<void> {
   await db.batch([
-    db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(iso(at)),
-    db.prepare("DELETE FROM challenges WHERE expires_at < ?").bind(iso(at)),
+    db.prepare("DELETE FROM sessions WHERE expiresAt < ?").bind(iso(at)),
+    db.prepare("DELETE FROM challenges WHERE expiresAt < ?").bind(iso(at)),
     db
       .prepare(
         "DELETE FROM logs WHERE rev IN (SELECT rev FROM logs WHERE at < ? ORDER BY rev LIMIT 500)",
