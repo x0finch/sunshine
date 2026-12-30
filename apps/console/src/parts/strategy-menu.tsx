@@ -50,9 +50,10 @@ export function StrategyMenu(p: Given) {
   const s = data.strategy;
   const question = useQuestion();
   const asked = useQuestionPage(question);
+  // Not while the passkey is asked for. With nothing asked there is nothing to take back.
+  const free = (): boolean => question.ask === null || question.close();
   const close = () => {
-    // Not while the passkey is asked for.
-    if (question.ask === null || question.close()) to();
+    if (free()) to();
   };
   // A question chosen from the list is a page under it; one asked where it was chosen stays there.
   const under = question.ask !== null && !question.ask.asked ? asked : null;
@@ -214,7 +215,7 @@ export function StrategyMenu(p: Given) {
       onClose={close}
       title={NAMES[page] || manifest.name}
       page={{ name: page, depth: page === "menu" ? 0 : 1 }}
-      back={page === "menu" ? undefined : () => question.close() !== false && to("menu")}
+      back={page === "menu" ? undefined : () => free() && to("menu")}
       {...pages[page]}
     />
   );
