@@ -174,7 +174,8 @@ function Shown({ data }: { data: VersionPage }) {
   const had = strategy?.keys ?? NO_KEYS;
   const { keys, missing } = needed(manifest, useUsable(chosen ?? had, owner));
   // Those it runs with go on with it; they are chosen where it has none yet, or one is gone.
-  const picks = chosen !== null || needed(manifest, useUsable(had, owner)).missing !== "";
+  const kept = needed(manifest, useUsable(had, owner));
+  const picks = chosen !== null || kept.missing !== "";
   const name = manifest.name;
   const submitted = v.state === "submitted";
   const mine = owner && (submitted || v.state === "retired");
