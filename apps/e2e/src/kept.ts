@@ -2,7 +2,7 @@
 // his passkey, as the Worker and the engine know one, and the trade key he typed, as his signer locked
 // it. Neither is a secret: the one is a public key, the other can be opened by that passkey alone and
 // holds the stand-in's key, which the drills spell out. It is his own, though, and belongs to the name
-// the stack had: so it lies wherever he keeps it and never in this repository. `keep.ts` writes it.
+// the stack had: so it lies with whoever brings people to the stack, and not among the code. `keep.ts` writes it.
 import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

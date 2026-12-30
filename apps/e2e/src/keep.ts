@@ -1,6 +1,6 @@
 // Keeps what the owner set up on a stack that runs away from the drills, so that the next one starts
 // with it: `bun run --filter @sunshine/e2e keep`, once he has set it up and added a trade key. It is
-// written to the file the stack was started with, which is his and lies outside this repository.
+// written to the file the stack was started with, which is his.
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
