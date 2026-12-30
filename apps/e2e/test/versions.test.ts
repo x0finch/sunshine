@@ -42,7 +42,10 @@ it("a version is read in the editor: its changes, its other files, and the list 
   await d.owner.press("展开目录");
   await d.owner.press("收起目录");
   expect(await files.count()).toBe(0);
+  // On a desk it starts closed as well.
   await d.owner.page.setViewportSize(DESK.viewport!);
+  expect(await files.count()).toBe(0);
+  await d.owner.press("展开目录");
   await files.getByRole("button", { name: "page.html" }).click();
   await code.getByText('id="payoff"').waitFor();
   await d.owner.page.setViewportSize(PHONE.viewport!);
