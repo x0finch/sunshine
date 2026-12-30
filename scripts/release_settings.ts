@@ -39,7 +39,10 @@ const wanted = ["credentialId", "spki"];
 try {
   const found: unknown = JSON.parse(keys);
   for (const item of Array.isArray(found) ? found : [found]) {
-    const o = (item ?? {}) as Record<string, unknown>;
+    // What was set before names were camelCase stays as it is: the engine reads both.
+    const { credential_id: older, ...rest } = (item ?? {}) as Record<string, unknown>;
+    const o: Record<string, unknown> =
+      older === undefined ? rest : { ...rest, credentialId: older };
     if (Object.keys(o).sort().join() !== wanted.join() || !Object.values(o).every(Boolean))
       problems.push(`OWNER_KEYS 要正好有这几项：${wanted.join("、")}`);
   }
