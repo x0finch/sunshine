@@ -8,6 +8,7 @@ import {
   kindOf,
   paramsOf,
   readPackage,
+  samplesIn,
   type Manifest,
 } from "../src/package.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
@@ -216,4 +217,15 @@ it("a manifest of a time with other rules has its name and may do nothing", () =
   expect(manifestIn(null).name).toBe("");
   const r = readPackage({ ...looker(), "manifest.json": JSON.stringify(old) });
   expect(r.ok).toBe(false);
+});
+
+it("states its author made up come with it, and one that cannot be read is said", () => {
+  const files = looker();
+  const made = [{ name: "有持仓", state: { status: "holding", held: [1] } }];
+  expect(readPackage({ ...files, "samples.json": JSON.stringify(made) }).ok).toBe(true);
+  expect(samplesIn({ "samples.json": JSON.stringify(made) })).toEqual(made);
+  expect(samplesIn(files)).toEqual([]);
+  const wrong = readPackage({ ...files, "samples.json": '[{"name": "", "state": 1}]' });
+  expect(wrong).toMatchObject({ ok: false, problems: [expect.stringContaining("samples.json")] });
+  expect(samplesIn({ "samples.json": "{" })).toEqual([]);
 });

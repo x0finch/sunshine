@@ -21,7 +21,8 @@ interface Line {
 }
 const WORD = { added: "新增", changed: "已修改", same: "" };
 const TONE = { added: "text-success", changed: "text-warning", same: "text-muted-foreground" };
-// Below this width the list covers the code while it is open, and starts closed.
+const TINT = { add: "bg-gain/10", remove: "bg-loss/10", same: "" };
+// Below this width the list covers the code while it is open.
 const WIDE = 600;
 
 /** Every line of both versions in order, each change where it was made. */
@@ -78,27 +79,26 @@ function Lines({ file }: { file: File }) {
           // A file's lines never move: the index is the line's place.
           key={i}
           data-change={l.kind === "same" ? undefined : ""}
-          className={cn(
-            "flex pr-6",
-            l.kind === "add" && "bg-gain/10",
-            l.kind === "remove" && "bg-loss/10",
-          )}
+          className={cn("flex", TINT[l.kind])}
         >
-          <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 tabular-nums select-none">
-            {l.n}
-          </span>
-          {file.state === "changed" && (
-            <span
-              aria-hidden
-              className={cn(
-                "w-4 shrink-0 select-none",
-                l.kind === "add" ? "text-gain" : "text-loss",
+          {/* Stays as the line is moved sideways, so the words go under it: the ground first, and what
+              the line is coloured with over that. */}
+          <span className="sticky left-0 z-1 shrink-0 bg-card select-none">
+            <span className={cn("flex h-full", TINT[l.kind])}>
+              <span className="w-12 shrink-0 pr-3 text-right text-muted-foreground/60 tabular-nums">
+                {l.n}
+              </span>
+              {file.state === "changed" && (
+                <span
+                  aria-hidden
+                  className={cn("w-4 shrink-0", l.kind === "add" ? "text-gain" : "text-loss")}
+                >
+                  {l.kind === "add" ? "+" : l.kind === "remove" ? "−" : ""}
+                </span>
               )}
-            >
-              {l.kind === "add" ? "+" : l.kind === "remove" ? "−" : ""}
             </span>
-          )}
-          <code className="whitespace-pre">
+          </span>
+          <code className="pr-6 whitespace-pre">
             {tokens?.[i]?.map((t, k) => (
               <span key={k} style={t.style as CSSProperties}>
                 {t.text}
@@ -128,17 +128,9 @@ export function Code(p: { files: Files; before: Files | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const [path, setPath] = useState("");
   const [wide, setWide] = useState(true);
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? wide;
+  const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
-    let was: boolean | null = null;
-    // Across that width the list follows the new size again, whatever was chosen before.
-    const measure = () => {
-      const is = ref.current!.getBoundingClientRect().width >= WIDE;
-      if (was !== null && was !== is) setChosen(null);
-      was = is;
-      setWide(is);
-    };
+    const measure = () => setWide(ref.current!.getBoundingClientRect().width >= WIDE);
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(ref.current!);
@@ -166,7 +158,7 @@ export function Code(p: { files: Files; before: Files | null }) {
               aria-current={f === file ? "true" : undefined}
               onClick={() => {
                 setPath(f.path);
-                if (!wide) setChosen(false);
+                if (!wide) setOpen(false);
               }}
               className="flex h-9 shrink-0 items-center gap-2 rounded-full px-3 text-left text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring aria-current:bg-accent"
             >
@@ -182,15 +174,15 @@ export function Code(p: { files: Files; before: Files | null }) {
             type="button"
             aria-label={open ? "收起目录" : "展开目录"}
             aria-expanded={open}
-            onClick={() => setChosen(!open)}
+            onClick={() => setOpen(!open)}
             className={cn(
               "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
-              wide && "w-8 justify-center px-0",
+              wide && open && "w-8 justify-center px-0",
             )}
           >
             <PanelLeft />
-            {/* On a phone the list is closed, and that more than this file changed must show. */}
-            {!wide && (changed > 1 ? `改了 ${changed} 个文件` : `${files.length} 个文件`)}
+            {/* While the list is closed, that more than this file changed must show. */}
+            {!(wide && open) && (changed > 1 ? `改了 ${changed} 个文件` : `${files.length} 个文件`)}
           </button>
           <span className="truncate font-mono">{file.path}</span>
           <span className={cn("shrink-0", TONE[file.state])}>{WORD[file.state]}</span>

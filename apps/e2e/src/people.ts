@@ -32,6 +32,8 @@ export const launch = (s: Stack): Promise<Browser> =>
     ],
   });
 
+/** What the slide says that puts a version on. */
+const PUT_ON = "滑动批准";
 export class Person {
   readonly page: Page;
   /** What the browser complained about; a drill ends with none it did not expect. */
@@ -209,11 +211,17 @@ export class Person {
   }
   async approve(version: string, account?: string): Promise<void> {
     await this.go(`/versions/${version}`);
-    await this.sees("待审核");
+    // Until its keys are chosen the slide says which one is missing.
+    await this.page.getByRole("slider").waitFor();
     if (account) {
       await this.pick("交易密钥", account);
     }
-    await this.done("批准并切换", "批准");
+    await this.putOn();
+  }
+  /** Slides to put on the version that is shown, which leads to the strategy that then runs. */
+  async putOn(name: string | RegExp = PUT_ON): Promise<void> {
+    await this.slide(1, undefined, name);
+    await this.page.waitForURL("**/strategies/*");
   }
   private dialog = () => this.page.getByRole("dialog");
   private gone = () => this.dialog().waitFor({ state: "hidden", timeout: 60_000 });
@@ -270,14 +278,14 @@ export class Person {
       }),
     );
   }
-  slider = () => this.page.getByRole("slider", { name: "滑动签名并发送" });
-  thumb = () => this.dialog().locator("[data-glass-slide=thumb]");
+  slider = (name: string | RegExp = "滑动签名并发送") => this.page.getByRole("slider", { name });
+  thumb = () => this.page.locator("[data-glass-slide=thumb]");
   /** Slides a finger over what signs, all the way or a share of it, and lets go. `held` is while it
    * is there still. */
-  async slide(share = 1, held?: () => Promise<void>): Promise<void> {
+  async slide(share = 1, held?: () => Promise<void>, name?: string | RegExp): Promise<void> {
     const thumb = this.thumb();
     // The sheet has come to rest, and it can be signed.
-    await this.slider().and(this.page.locator(":enabled")).waitFor();
+    await this.slider(name).and(this.page.locator(":enabled")).waitFor();
     await thumb.click({ trial: true });
     const at = (await thumb.boundingBox())!;
     const track = (await thumb.locator("..").boundingBox())!;
@@ -347,7 +355,7 @@ export function example(
   const dir = fileURLToPath(new URL(`../../engine/packages/${name}/`, import.meta.url).href);
   const files = Object.fromEntries(
     readdirSync(dir)
-      .filter((f) => ["strategy.ts", "manifest.json", "page.html"].includes(f))
+      .filter((f) => ["strategy.ts", "manifest.json", "page.html", "samples.json"].includes(f))
       .map((f) => [f, readFileSync(dir + f, "utf8")]),
   );
   return {
