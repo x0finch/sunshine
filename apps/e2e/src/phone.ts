@@ -110,19 +110,20 @@ for (const dir of ["apps/console/src", "packages", "contracts"])
     due = setTimeout(build, 300);
   });
 
-// It is not left standing: a machine on the owner's tailnet that nobody looks at is signed out of
-// it. How long a key lasts there is the tailnet's own setting; this is how long this one is used.
+// It is not left standing: after a while it stops by itself and signs this machine out of the
+// owner's tailnet, whatever the tailnet's own time for a key is. Stopped by hand it stays signed in,
+// so that the next one, started for a change to the engine or the Worker, has the same name.
 const HOURS = 3;
-async function stop(): Promise<void> {
+async function stop(leave: boolean): Promise<void> {
   try {
-    net.leave();
+    if (leave) net.leave();
   } catch (e) {
     console.log(`not signed out of the tailnet: ${String(e)}`);
   }
   await s.stop();
   process.exit();
 }
-setTimeout(() => void stop(), HOURS * 3_600_000);
+setTimeout(() => void stop(true), HOURS * 3_600_000);
 console.log(`It stops by itself in ${HOURS} hours, and signs this machine out of the tailnet.`);
-process.on("SIGINT", () => void stop());
-process.on("SIGTERM", () => void stop());
+process.on("SIGINT", () => void stop(false));
+process.on("SIGTERM", () => void stop(false));

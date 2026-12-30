@@ -16,17 +16,28 @@ the deployed platform and moves no money.
    `bun run --filter @sunshine/e2e phone > "$SCRATCH/phone.log" 2>&1 &`
 2. Read the log. The first time on a machine it prints a link to sign in by: give the owner that
    link and wait. He signs in himself; no key is asked for and none is handled.
-3. Then it prints the address and a setup code. Give the owner both, and tell him to turn Tailscale
-   on on the phone first: the phone is on the tailnet only while its switch is on.
-4. He sets it up on the phone with the code, which makes a passkey for this stack alone, and the
-   console shows him the owner's public key as JSON. He sends it. Write exactly that to the
-   `owner-keys.json` the log names: the engine starts again with it. A public key is no secret.
-5. `bun run --filter @sunshine/e2e seed` fills it: a read key, an agent, the example strategies,
-   one of them approved and running. It signs with a second passkey of the owner's that is software
-   and known to this stack alone; tell the owner that it is there.
-6. The strategies that trade wait for the owner. A trade key is locked with the phone's own passkey,
-   so only the phone can add one: he types the stand-in's (`KEYS` in `stack.ts`: `trade-key`,
-   `trade-secret`, `trade-pass`) and approves them himself.
+3. Then it prints the address. Give it to the owner, and tell him to turn Tailscale on on the phone
+   first: the phone is on the tailnet only while its switch is on.
+
+**Where the log says `The owner is known`, that is all.** `apps/e2e/phone.json` holds what he set up
+before, for this name: his passkey's public key, and the trade key as his phone locked it. The stack
+starts knowing him and fills itself (`filled:` in the log, a minute later): both keys, an agent, the
+four example strategies approved and running, an order waiting to be signed. He opens the address
+and signs in with the passkey his phone has.
+
+**Where it prints a setup code instead**, nothing was kept for this name (the first time, or the
+machine got another name: see below). Then once:
+
+4. Give him the code. He sets it up on the phone, which makes a passkey for this name.
+5. Write the owner's public key to the `owner-keys.json` the log names, as
+   `[{"credentialId": ..., "spki": ...}]`: the console shows it to him after the setup, and it is the
+   first row of `passkeys` in the stack's D1. The engine starts again with it. It is no secret.
+6. `bun run --filter @sunshine/e2e seed` fills it. It signs with a second passkey of the owner's that
+   is software and known to this stack alone; tell the owner that it is there.
+7. He adds a trade key on the phone, the stand-in's (`KEYS` in `stack.ts`: `trade-key`,
+   `trade-secret`, `trade-pass`). Only the phone can: it is locked with the phone's own passkey.
+8. `bun run --filter @sunshine/e2e keep` writes `phone.json`. Commit it, so that the next time is
+   the short way above.
 
 From then on: change the code, it builds the console again in a few seconds (the log says
 `built in`), and the owner reloads the page on the phone.
@@ -44,10 +55,14 @@ From then on: change the code, it builds the console again in a few seconds (the
   host asked for.
 - **The engine takes the owner's keys when it starts.** A passkey it does not know signs nothing:
   every request ends as refused until `owner-keys.json` holds its public key.
-- **It does not last.** A cloud machine is taken away when it lies idle, and the stack signs the
-  machine out of the tailnet by itself after three hours (`HOURS` in `phone.ts`). How long a key is
-  good for on a tailnet is the tailnet's own setting, which nothing here can change. After either,
-  start at step 1: the owner signs in again and sets it up again.
+- **A passkey belongs to a name.** What was kept holds only while the machine is called the same
+  on the tailnet. A machine that is gone stays listed there, and the next one is then called
+  `sunshine-dev-1`: the owner removes the old one in Tailscale's admin console before the next
+  time, or sets it up once more.
+- **It does not last.** A cloud machine is taken away when it lies idle, and after three hours the
+  stack stops by itself and signs the machine out of the tailnet (`HOURS` in `phone.ts`). How long
+  a key is good for on a tailnet is the tailnet's own setting, which nothing here can change.
+  Stopped by hand it stays signed in, so that it can be started again under the same name.
 - Only a change to the console is built again. For one to the engine or the Worker, stop it and
   start it; the data is gone with it.
 
