@@ -82,6 +82,23 @@ play(
   },
 );
 
+play(
+  "a restart while it is looked up for want of an answer finds it and sends nothing again",
+  async (s) => {
+    await s.trading();
+    Object.assign(s.okx, { mode: "lostFilled", lookupsFail: true });
+    const o = await s.buy();
+    await s.sign(o);
+    await s.order("checking");
+    await s.restart();
+    s.okx.lookupsFail = false;
+    await s.order("filled");
+    await s.until(() => s.trader.report.ended.length);
+    expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
+    expect(s.okx.sent).toHaveLength(1);
+  },
+);
+
 play("an order is signed while the engine only just starts again", async (s) => {
   await s.trading();
   const o = await s.buy();

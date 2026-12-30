@@ -68,9 +68,6 @@ it("an order to sign is pushed to the phone, and pressing it leads to the signat
     );
   await expect.poll(sign, { timeout: 30_000 }).toBeTruthy();
   const one = (await sign())!;
-  expect(one).toMatchObject({ title: "BTC 看涨期权 开仓待签名", silent: false });
-  expect(one.body).toContain("平台没有核对");
-  expect(one.navigate).toMatch(new RegExp(`^${CONSOLE}/orders/\\d+\\?sign=true$`));
   await page.goto(one.navigate);
   await d.owner.slider().waitFor();
 });

@@ -105,6 +105,8 @@ play("an order that ended while the engine was down reaches the strategy", async
   await s.until(() => s.trader.report.ended?.length);
   expect(s.trader.report.ended).toEqual([[o.id, "filled"]]);
   expect(s.trader.report.status).toBe("holding");
+  // Looked up, not sent again.
+  expect(s.okx.sent).toHaveLength(1);
 });
 
 play("versions switch, roll back and keep the state", async (s) => {

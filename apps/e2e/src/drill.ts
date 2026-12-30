@@ -1,10 +1,12 @@
 // What every file of drills starts from: the whole system, the owner on a phone, an agent, and as
 // much of a day's work done as the file needs.
 import { mkdirSync } from "node:fs";
+import { basename } from "node:path";
 import type { Browser } from "playwright";
 import { afterAll, afterEach, beforeAll, expect, it } from "vite-plus/test";
-import { Agent, example, launch, Person, PHONE } from "./people.ts";
-import { Stack } from "./stack.ts";
+import { readFileSync } from "node:fs";
+import { Agent, example, launch, Person, PHONE, type Known } from "./people.ts";
+import { Stack, type Saved } from "./stack.ts";
 
 const SHOTS = process.env.SHOTS;
 export const fast =
@@ -44,8 +46,14 @@ export const eager = (more: object = {}, every = 1): Record<string, string> => {
   };
 };
 
+/** Seconds that are let pass on the system's clocks (`Stack.later`), not waited for: longer than the
+ * console takes the engine's silence for, and longer than an exchange takes a signature for with what
+ * the engine adds to be sure. */
+export const SILENT = 31;
+export const STALE = 40;
+
 export class Drill {
-  s = new Stack();
+  s!: Stack;
   browser!: Browser;
   owner!: Person;
   agent!: Agent;
@@ -101,34 +109,28 @@ export class Drill {
   }
 }
 
-/** Starts it before a file's drills and ends it after them. */
-export function drill(
-  prepare: (d: Drill) => Promise<void> = async () => {},
-  /** What its database holds from before, as SQL. */
-  before?: () => Promise<string>,
-): Drill {
-  const d = new Drill();
-  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
-  beforeAll(async () => {
-    await d.s.start(await before?.());
-    d.browser = await launch(d.s);
-    d.owner = await d.open();
-    await d.owner.setUp(d.s);
-    d.s.startEngine();
-    d.agent = new Agent(await d.owner.addAgent("claude"));
-    await prepare(d);
-  });
+/** What a failed drill says, and how a file ends: with no complaint of a browser it did not expect. */
+function ends(d: Drill): void {
   afterEach(async (t) => {
     if (t.task.result?.state !== "fail") return;
-    await d.shot(d.owner, "failed");
-    const page = await d.owner.page.locator("body").ariaSnapshot();
+    // What needs no answer of the page comes first: a page that is held up gives no picture and no
+    // words, and that it gives none is then all that says so.
     console.log(
-      page.slice(0, 6000),
       d.owner.page.url(),
       d.owner.errors.slice(-5),
       d.owner.toasts.slice(-5),
       d.s.log("engine").slice(-3000),
     );
+    const said = await d.owner.page
+      .locator("body")
+      .ariaSnapshot({ timeout: 5000 })
+      .catch((e: Error) => `the page does not say: ${e.message.split("\n")[0]}`);
+    console.log(said.slice(0, 6000));
+    // By its file: several run on one machine and leave their pictures in one place.
+    const file = basename(t.task.file.name, ".test.ts");
+    await d
+      .shot(d.owner, `failed-${file}`)
+      .catch((e: Error) => console.log(`no picture: ${e.message}`));
     // What it held back would hold up every drill after it.
     await d.owner.page.unrouteAll({ behavior: "ignoreErrors" });
   });
@@ -146,6 +148,61 @@ export function drill(
     await d.s.stop();
     expect(unexpected).toEqual([]);
   });
+}
+
+/** How far a day's work has come where a file of drills begins. */
+export type Stage = "fresh" | "trading" | "holding" | "busy";
+/** What was left at a stage for files that only look: the system, its owner and its agent. */
+export interface Left {
+  system: Saved;
+  owner: Known;
+  agent: string;
+}
+/** Where `src/build.ts` says what it left, by stage. */
+export const LEFT = "SUNSHINE_LEFT";
+
+/**
+ * For drills of what a page shows and how it moves: the pages and the Worker, on what the whole
+ * system left at that stage (`src/build.ts` prepares it once for all such files). There is no engine
+ * and no exchange here, so nothing is signed, approved or commanded: a drill of that takes `drill`.
+ */
+export function pages(stage: Stage): Drill {
+  const d = new Drill();
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  beforeAll(async () => {
+    const all = JSON.parse(readFileSync(process.env[LEFT]!, "utf8")) as Record<Stage, Left>;
+    const left = all[stage];
+    if (!left) throw new Error(`nothing was left at "${stage}": is it named in a file that runs?`);
+    d.s = new Stack(undefined, left.system);
+    await d.s.resume(left.system);
+    d.browser = await launch(d.s);
+    d.owner = await d.open();
+    await d.owner.become(left.owner);
+    d.agent = new Agent(left.agent);
+  });
+  ends(d);
+  return d;
+}
+
+/** Starts it before a file's drills and ends it after them. */
+export function drill(
+  prepare: (d: Drill) => Promise<void> = async () => {},
+  /** What its database holds from before, as SQL. */
+  before?: () => Promise<string>,
+): Drill {
+  const d = new Drill();
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+  beforeAll(async () => {
+    d.s = new Stack();
+    await d.s.start(await before?.());
+    d.browser = await launch(d.s);
+    d.owner = await d.open();
+    await d.owner.setUp(d.s);
+    d.s.startEngine();
+    d.agent = new Agent(await d.owner.addAgent("claude"));
+    await prepare(d);
+  });
+  ends(d);
   return d;
 }
 

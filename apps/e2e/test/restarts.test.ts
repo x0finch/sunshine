@@ -3,20 +3,40 @@ import { drill, everyFillWasSigned } from "../src/drill.ts";
 
 const d = drill((d) => d.holding());
 
-it("the engine dies with an order out: after the restart it finds the fill and sends nothing", async () => {
-  await d.owner.go("/strategies/call-buyer");
-  await d.owner.chosen("平仓", "确定");
-  const id = await d.next();
-  const { sent } = await d.s.okx({ mode: "lostFilled", lookupsFail: true });
-  await d.owner.sign(id);
-  await d.owner.status("只查询，不重发");
+it("the owner is led to give the engine his public key, and sees when it knows him", async () => {
+  const connect = d.owner.page.getByRole("button", { name: "连接引擎" });
+  const test = (says: string) =>
+    d.owner.page.getByRole("dialog").getByRole("button", { name: says, exact: true });
   await d.s.kill("engine");
-  await d.owner.sees("引擎离线", 60);
-  await d.shot(d.owner, "phone-offline");
-  await d.s.okx({ mode: "fill", lookupsFail: false });
+  d.s.startEngine({ OWNER_KEYS: "[]" });
+  await d.owner.go("/orders");
+  await connect.click();
+  await d.owner.knownToEngine(false);
+  await expect
+    .poll(
+      async () => {
+        await test("测试连接")
+          .or(test("引擎没连上，再试一次"))
+          .click({ timeout: 1000 })
+          .catch(() => {});
+        return test("引擎还没认出你，再试一次").count();
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(1);
+  expect(await test("进入").count()).toBe(0);
+  await d.shot(d.owner, "phone-connect");
+  await d.s.kill("engine");
   d.s.startEngine();
-  await d.owner.status("已成交");
-  expect((await d.s.okx()).sent).toBe(sent + 1);
+  await d.owner.knownToEngine(true);
+  await test("引擎还没认出你，再试一次").click();
+  await test("引擎已经认出你").waitFor();
+  await d.shot(d.owner, "phone-connected");
+  await d.owner.go("/people");
+  await d.owner.sees("管理员");
+  await expect.poll(() => connect.count()).toBe(1);
+  await connect.click();
+  await d.owner.knownToEngine(true);
 });
 
-everyFillWasSigned(d, 2);
+everyFillWasSigned(d, 1);

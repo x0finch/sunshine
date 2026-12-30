@@ -1,19 +1,20 @@
-import { expect, it } from "vite-plus/test";
-import { drill, everyFillWasSigned } from "../src/drill.ts";
+import { it } from "vite-plus/test";
+import { drill, everyFillWasSigned, STALE } from "../src/drill.ts";
 
 const d = drill((d) => d.trading());
 
-it("no answer from the exchange: it looks, does not send again, then asks for a new signature", async () => {
+// That it is looked up and never sent again is held in apps/engine/test/orders.test.ts.
+it("no answer from the exchange: the order says it is looked up, then is signed a second time", async () => {
   const id = await d.next();
-  const { sent } = await d.s.okx({ mode: "lostAbsent" });
+  await d.s.okx({ mode: "lostAbsent" });
   await d.owner.sign(id);
   await d.owner.status("只查询，不重发");
   await d.shot(d.owner, "phone-checking");
+  await d.s.later(STALE);
   await d.owner.page.getByRole("button", { name: "再签一次" }).waitFor({ timeout: 60_000 });
-  expect((await d.s.okx({ mode: "fill" })).sent).toBe(sent + 1);
+  await d.s.okx({ mode: "fill" });
   await d.owner.sign(id);
   await d.owner.status("已成交");
-  expect((await d.s.okx()).sent).toBe(sent + 2);
 });
 
 everyFillWasSigned(d, 1);

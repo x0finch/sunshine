@@ -1,8 +1,8 @@
 import { expect, it } from "vite-plus/test";
-import { drill } from "../src/drill.ts";
+import { pages } from "../src/drill.ts";
 import type { Person } from "../src/people.ts";
 
-const d = drill((d) => d.busy());
+const d = pages("busy");
 const path = () => new URL(d.owner.page.url()).pathname;
 const top = () => d.owner.page.evaluate(() => Math.round(scrollY));
 /** A phone so low that even a short page can be scrolled. */
@@ -130,7 +130,7 @@ it("what a list said of a thing stands on its page before the rest is read", asy
   await reading.waitFor();
   await back();
   await page
-    .getByRole("link", { name: /^代码.*v1/ })
+    .getByRole("link", { name: /^代码.*第 1 版/ })
     .first()
     .click();
   await heading(/./);

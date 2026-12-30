@@ -69,7 +69,9 @@ export function Pick<T extends string | number>(p: {
     <div
       // As wide as its longest value where there is room, and narrower where what it stands beside
       // leaves less: a long name is cut short, never pushed off the screen.
-      className="flex w-fit max-w-56 min-w-0 flex-col"
+      // The list is held to the button's width here as well: the glass sets it only once it has drawn,
+      // and until then one long name made the list wider than the screen.
+      className="flex w-fit max-w-56 min-w-0 flex-col [&>[data-slot=select-content]]:w-(--anchor-width)!"
       onPointerDown={(e) => e.stopPropagation()}
       onTouchStart={(e) => e.stopPropagation()}
       onTouchMove={(e) => e.stopPropagation()}

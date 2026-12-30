@@ -1,14 +1,24 @@
 // The engine as main.ts starts it, in a world of stand-ins: every address a capability has of its own is
 // answered at STAND_IN. Nothing of this is in the engine itself, so one that trades cannot be pointed
 // anywhere but at the exchange.
+import { readFileSync } from "node:fs";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { Engine } from "../src/app.ts";
-import { fromEnv } from "../src/config.ts";
+import { Config, fromEnv, PACE } from "../src/config.ts";
 import type { Http } from "../src/door.ts";
 import { serve } from "../src/serve.ts";
 
 const standIn = process.env.STAND_IN;
 if (!standIn) throw new Error("STAND_IN is not set");
+// A drill puts every clock of its system forward together, so that what takes half a minute is not
+// waited for. It says how many milliseconds in this file, which is there before the engine starts.
+const aheadFile = process.env.AHEAD_FILE;
+if (!aheadFile) throw new Error("AHEAD_FILE is not set");
+const now = (): Date => {
+  const ahead = Number(readFileSync(aheadFile, "utf8"));
+  if (!Number.isFinite(ahead)) throw new Error(`${aheadFile} holds no number`);
+  return new Date(Date.now() + ahead);
+};
 const own = Object.values(CAPABILITIES).flatMap(({ origins }) =>
   origins === "public" ? [] : origins,
 );
@@ -17,4 +27,11 @@ const http: Http = (url, init) => {
   return fetch(own.includes(origin) ? standIn + url.slice(origin.length) : url, init);
 };
 
-await serve(new Engine(fromEnv(), http));
+// A drill waits for every answer of the engine, so it asks the console as often here as in its own
+// tests. What it does does not depend on that.
+const pace = { ...PACE, sync: 0.1, poll: 0.5 };
+const set = fromEnv();
+// oxlint-disable-next-line typescript/no-misused-spread
+const config = new Config({ ...set, owner: [...set.owner], pace });
+
+await serve(new Engine(config, http, now));

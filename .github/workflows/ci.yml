@@ -23,17 +23,23 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm install --global "$(jq -r .packageManager package.json)"
-      - run: bash scripts/check.sh
-
-  builds:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v5
-        with:
-          node-version-file: .node-version
-      - run: npm install --global "$(jq -r .packageManager package.json)"
       - run: bun install --frozen-lockfile
+      # Each says for itself whether it passed, also after one that did not. The engine's tests have a
+      # machine of their own below.
+      - run: bunx vp check
+      - if: ${{ !cancelled() }}
+        run: bun run --filter '*' typecheck
+      - if: ${{ !cancelled() }}
+        run: bun run --filter @sunshine/shared test
+      - if: ${{ !cancelled() }}
+        run: bun run --filter @sunshine/strategy test
+      - if: ${{ !cancelled() }}
+        run: bun run --filter @sunshine/api test
+      - if: ${{ !cancelled() }}
+        run: bun run --filter @sunshine/signing test
+      - if: ${{ !cancelled() }}
+        run: bun run --filter @sunshine/console test
+      # What is deployed must build.
       - run: bun run --filter @sunshine/console build
       # The frame for strategies' own pages, with one in it that tries every way out.
       - run: bunx playwright install --with-deps chromium
@@ -43,6 +49,13 @@ jobs:
 
   engine:
     # As root, so every test runs package code confined, as the engine's own machine does.
+    # On two machines, half of the files each: one machine takes more than three minutes over all of
+    # them. Not side by side on one: every engine numbers the users its packages run as from the same
+    # start, so two engines on a machine would give two packages the same user.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -51,7 +64,7 @@ jobs:
           node-version-file: .node-version
       - run: npm install --global "$(jq -r .packageManager package.json)"
       - run: bun install --frozen-lockfile
-      - run: sudo -E env "PATH=$PATH" bun run test
+      - run: sudo -E env "PATH=$PATH" bun run test --shard=${{ matrix.shard }}/2
         working-directory: apps/engine
 
   image:

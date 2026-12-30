@@ -14,35 +14,19 @@ permissions:
 jobs:
   drills:
     if: github.event.label.name == 'rehearsal'
-    # Each file on a machine of its own, all at once. No file may keep the rest waiting: from the
-    # start to the last one done takes two minutes at most.
+    # Five machines at once, and on each its files side by side: every file is a whole system on
+    # ports of its own (apps/e2e/src/stack.ts). They are put together so that each machine has about
+    # as much to do as the others, and all are done within three minutes.
     strategy:
       fail-fast: false
       matrix:
         # All there are; a test of packages/shared holds it to that.
-        file:
-          - agents
-          - app
-          - asks
-          - hung
-          - keys
-          - looks
-          - moves
-          - opening
-          - offline
-          - orders
-          - pages
-          - people
-          - pushed
-          - questions
-          - rekeyed
-          - restarts
-          - signing
-          - stops
-          - strategies
-          - unanswered
-          - undelivered
-          - versions
+        include:
+          # Those that only look at pages, which begin from what one system left for them all.
+          - { name: pages, files: looks app moves opening people strategyPage waiting }
+          - { name: keys, files: rekeyed keys pushed versions signing questions unanswered }
+          - { name: orders, files: strategies orders ownPage stops agents restarts undelivered }
+    name: drills (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -50,22 +34,30 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      # The machine has all else that Chromium needs, and no Chinese letters.
+      # The machine has all else that Chromium needs, and no Chinese letters. The font and the browser
+      # are kept from run to run: fetched anew they took over a minute at times.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/fonts
+            ~/.cache/ms-playwright
+          key: drills-${{ hashFiles('bun.lock') }}
       - run: |
-          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei &
+          ls ~/fonts/*.deb > /dev/null 2>&1 || (mkdir -p ~/fonts && cd ~/fonts && apt-get download fonts-wqy-zenhei)
+          sudo dpkg -i ~/fonts/*.deb &
           npm install --global "$(jq -r .packageManager package.json)"
           bun install --frozen-lockfile
           (cd apps/e2e && bunx playwright install --only-shell chromium)
           wait $!
       # The engine confines package code, which takes root, as on its own machine.
-      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" bun run test "$FILE"
+      - run: sudo -E env "PATH=$PATH" "HOME=$HOME" "SHOTS=$SHOTS" bun run test $(printf 'test/%s.test.ts ' $FILES)
         working-directory: apps/e2e
         env:
-          FILE: test/${{ matrix.file }}.test.ts
+          FILES: ${{ matrix.files }}
           SHOTS: /tmp/shots
       - if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: screenshots-${{ matrix.file }}
+          name: screenshots-${{ matrix.name }}
           path: /tmp/shots
           if-no-files-found: ignore

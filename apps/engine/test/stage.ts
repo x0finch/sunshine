@@ -1,6 +1,6 @@
 // The engine as it runs, between a stand-in for OKX and one for the frontend. The owner's phone is
 // played by its keys: a passkey, the trade key and the seal.
-import { test } from "bun:test";
+import { expect, test } from "bun:test";
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -585,6 +585,22 @@ export class Stage {
   }
 }
 
+/** Every fill has one signature of the owner behind it, and one more for each time the engine had
+ * made sure that the one before came to nothing. Read from what the frontend was told of each
+ * order's steps, at the end of every scene. */
+function everyFillWasSigned(front: Frontend): void {
+  const steps: Record<string, string[]> = {};
+  for (const t of front.of("transition"))
+    if (t.machine === "order") (steps[t.id] ??= []).push(t.event);
+  for (const [id, events] of Object.entries(steps)) {
+    const count = (...of: string[]): number => events.filter((e) => of.includes(e)).length;
+    if (!count("FILL_FOUND")) continue;
+    const signatures = 1 + count("NOT_FOUND", "REFUSED");
+    const had = { order: id, fills: count("FILL_FOUND"), signatures: count("SIGNED") };
+    expect(had).toEqual({ order: id, fills: 1, signatures });
+  }
+}
+
 export const temporary = (): string => mkdtempSync("/tmp/engine-test-");
 
 /** A scene on a stage of its own; they play side by side. */
@@ -596,6 +612,7 @@ export function play(name: string, scene: (s: Stage) => Promise<void>, config: J
     const s = await new Stage().set({ dir, ...config });
     try {
       await scene(s);
+      everyFillWasSigned(s.front);
     } finally {
       await s.close();
       rmSync(dir, { recursive: true, force: true });

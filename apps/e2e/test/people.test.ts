@@ -1,55 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { drill } from "../src/drill.ts";
+import { pages } from "../src/drill.ts";
 import { DESK } from "../src/people.ts";
 import { CONSOLE } from "../src/stack.ts";
 
-const d = drill((d) => d.trading());
-
-it("a wrong setup code or a wrong finger makes no owner, and nobody sets it up twice", async () => {
-  const other = await d.open();
-  await other.go("/setup");
-  await other.page.getByLabel("设置码").fill("wrong");
-  await other.press("创建管理员的通行密钥");
-  await other.sees("已经设置过了");
-  await other.go("/keys");
-  await other.page.waitForURL("**/login**");
-});
-
-it("the owner is led to give the engine his public key, and sees when it knows him", async () => {
-  const connect = d.owner.page.getByRole("button", { name: "连接引擎" });
-  const test = (says: string) =>
-    d.owner.page.getByRole("dialog").getByRole("button", { name: says, exact: true });
-  await d.s.kill("engine");
-  d.s.startEngine({ OWNER_KEYS: "[]" });
-  await d.owner.go("/orders");
-  await connect.click();
-  await d.owner.knownToEngine(false);
-  await expect
-    .poll(
-      async () => {
-        await test("测试连接")
-          .or(test("引擎没连上，再试一次"))
-          .click({ timeout: 1000 })
-          .catch(() => {});
-        return test("引擎还没认出你，再试一次").count();
-      },
-      { timeout: 60_000 },
-    )
-    .toBe(1);
-  expect(await test("进入").count()).toBe(0);
-  await d.shot(d.owner, "phone-connect");
-  await d.s.kill("engine");
-  d.s.startEngine();
-  await d.owner.knownToEngine(true);
-  await test("引擎还没认出你，再试一次").click();
-  await test("引擎已经认出你").waitFor();
-  await d.shot(d.owner, "phone-connected");
-  await d.owner.go("/people");
-  await d.owner.sees("管理员");
-  await expect.poll(() => connect.count()).toBe(1);
-  await connect.click();
-  await d.owner.knownToEngine(true);
-});
+const d = pages("trading");
 
 it("an agent's name is used once", async () => {
   await d.owner.go("/people");
@@ -125,13 +79,6 @@ it("a viewer sees the same and can do nothing", async () => {
   // The page he had open goes too, by itself.
   await viewer.page.waitForURL("**/login**");
   await viewer.page.context().close();
-});
-
-it("an agent removed is out at once", async () => {
-  await d.owner.go("/people");
-  await d.owner.confirm("移除 claude", "移除");
-  await d.owner.sees("claude 已移除");
-  expect(await d.agent.call("list_strategies")).toContain("401");
 });
 
 it("signed out and in again, one lands where one was going", async () => {

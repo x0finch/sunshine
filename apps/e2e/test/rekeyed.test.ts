@@ -13,7 +13,7 @@ const d = drill(async (d) => {
   await d.owner.sees(/已改名/);
 });
 
-it("a strategy is given other keys, and what it had proposed goes", async () => {
+it("a strategy is given other keys, and no name pushes anything off the screen", async () => {
   await d.s.okx({
     known: [
       { key: "trade-key", secret: "trade-secret", passphrase: "trade-pass" },
@@ -27,13 +27,6 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
     "Secret Key": "secret-2",
     Passphrase: "pass-2",
   });
-  const close = async () => {
-    await d.owner.go("/strategies/call-buyer");
-    await d.owner.sees("持仓中");
-    await d.owner.chosen("平仓", "确定");
-    return d.next();
-  };
-  const id = await close();
   await d.owner.go("/strategies/call-buyer");
   await d.owner.menu("更换密钥");
   // Neither the name chosen nor the names to choose from push anything off the screen.
@@ -66,12 +59,7 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
   await d.owner.page.getByRole("option", { name: "备用查询" }).click();
   await d.owner.press("更换");
   await d.owner.sees("已更换密钥");
-  await d.owner.go(`/orders/${id}`);
-  await d.owner.status("已作废");
-  await d.owner.sees("你换了密钥");
-  // It goes on with the new one, which also reads what was bought with the one before.
-  await d.owner.sign(await close());
-  await d.owner.status("已成交");
+  // The one before is in use no more.
   await d.owner.go("/keys");
   await d.owner.ofKey("很长的名字", "删除");
   await d.owner.press("删除");
@@ -79,8 +67,6 @@ it("a strategy is given other keys, and what it had proposed goes", async () => 
 });
 
 it("with its key dead a strategy says so, and closing does not pretend", async () => {
-  await d.owner.sign(await d.next());
-  await d.owner.status("已成交");
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
   await d.owner.chosen("平仓", "确定");

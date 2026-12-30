@@ -7,6 +7,7 @@
     "./*": "./src/*.ts"
   },
   "scripts": {
+    "test": "vp test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -15,6 +16,8 @@
     "@sunshine/shared": "workspace:*"
   },
   "devDependencies": {
-    "typescript": "catalog:"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite-plus": "^1.9.0"
   }
 }
