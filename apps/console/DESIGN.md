@@ -39,7 +39,7 @@ column in the middle.
   nothing the title says already. An agent hands in drafts (第 n 稿); the one the owner approves is
   a version (第 n 版), and those handed in before it are forgotten. The owner approves the one he
   looks at: a newer one never takes its place by itself. He is asked once, never while he signs, and
-  a button stays (`newerDraft`). 动态 lists the drafts that wait, each with its author's line.
+  a line across the page stays under the way back (`newerDraft`). 动态 lists the drafts that wait, each with its author's line.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
 - **What is wrong with the whole**, such as an emergency stop, stands where the main action would
   (`State`), and nothing is said at the top. Where the owner can put it right, it is a button that

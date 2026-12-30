@@ -137,7 +137,8 @@ it("a newer draft never takes the place of the one looked at: the owner is asked
   await d.shot(d.owner, "phone-newer-draft");
   await asked.getByRole("button", { name: "不刷新", exact: true }).click();
   // He stays where he was, and a button leads to the newer one.
-  await d.owner.page.getByRole("button", { name: "有更新：第 7 稿" }).waitFor();
+  await d.owner.sees("有更新：第 7 稿");
+  await d.owner.page.getByRole("button", { name: "去看", exact: true }).waitFor();
   await d.owner.sees("第 6 稿");
   await d.shot(d.owner, "phone-newer-put-off");
   // What he slides for is what he looks at; the one after it waits on.

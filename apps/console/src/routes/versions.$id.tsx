@@ -32,6 +32,7 @@ import {
   Step,
   Steps,
   Thing,
+  Warn,
 } from "@/parts/frame";
 import { useEach } from "@/machine";
 import { story } from "@/words";
@@ -198,10 +199,17 @@ function Newer(p: {
   return (
     <>
       {state === "putOff" && (
-        <div className="flex justify-center pt-3">
-          <Button size="sm" onClick={go}>
+        // A line across the page under the way back, as whatever else is said of the whole page.
+        <div className="pt-3">
+          <Warn
+            right={
+              <Button size="sm" onClick={go}>
+                去看
+              </Button>
+            }
+          >
             有更新：{numbered(to)}
-          </Button>
+          </Warn>
         </div>
       )}
       <GlassDialog open={state === "asking"} onOpenChange={(open) => !open && send("LATER")}>
