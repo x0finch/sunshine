@@ -35,6 +35,10 @@ export function listen(engine: Engine): void {
     keys.report(store.the("exchangeKey", thing.id));
   });
   bus.on("emergencyStop", "pages", ALWAYS, () => engine.report());
+  // Its run did not move, and is of another version now: once that is stored.
+  bus.after("packageVersion", "pages", { effect: "switchPage" }, ({ thing }) => {
+    runs.report(run(thing.data.package));
+  });
 
   // The strategies, and what the owner's switches do to their orders.
 
