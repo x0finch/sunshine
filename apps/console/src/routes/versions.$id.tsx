@@ -1,44 +1,30 @@
 import { Mark } from "@sunshine/kit/mark";
 import { label } from "@sunshine/shared/machine";
-import { manifestIn, PAGE } from "@sunshine/strategy/package";
+import { manifestIn, PAGE, paramsOf, samplesIn, type Manifest } from "@sunshine/strategy/package";
 import { added, permissionsOf, type Permission } from "@sunshine/strategy/permissions";
+import type { StrategyRecord } from "@sunshine/shared/records";
 import type { VersionPage } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
-import { Ban, Bot, X } from "lucide-react";
-import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Ban, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { queries, useOwner } from "@/api";
+import { GlassTabs } from "@/glass/glass-tabs";
 import { Code } from "@/parts/code";
-import { useAsk } from "@/parts/confirm";
+import { useAsk, useQuestion } from "@/parts/confirm";
+import { Pick } from "@/parts/controls";
 import { KeyPicker, needed, NO_KEYS, useUsable } from "@/parts/keys";
-import {
-  Act,
-  Chip,
-  Chips,
-  Facts,
-  Failed,
-  Item,
-  Label,
-  Loading,
-  Step,
-  Steps,
-  Thing,
-} from "@/parts/frame";
+import { ActPlace, Failed, Item, Label, Loading, SIGNABLE, Thing } from "@/parts/frame";
 import { GrayRows } from "@/parts/opening";
-import { ago, story } from "@/words";
+import { PageFrame, useHistory } from "@/parts/own-page";
+import { Why } from "@/parts/sheet";
+import { SlideToSign } from "@/parts/slide";
 
 export const Route = createFileRoute("/versions/$id")({
   loader: ({ context: { client }, params: { id } }) =>
     void client.prefetchQuery(queries.version(id)),
   component: Version,
 });
-
-const StateChip = ({ state }: { state: string }) => (
-  <Chip live>
-    <Mark state={state} />
-    {label("packageVersion", state)}
-  </Chip>
-);
 
 function Version() {
   const { id } = Route.useParams();
@@ -51,9 +37,6 @@ function Version() {
   if (!v) return <Loading title="版本" back="/orders" />;
   return (
     <Thing of="code" no={`${v.name} 第 ${v.n} 版`} title={v.note} back="/orders">
-      <Chips>
-        <StateChip state={v.state} />
-      </Chips>
       <GrayRows />
     </Thing>
   );
@@ -88,23 +71,83 @@ const Permissions = ({ list, more }: { list: Permission[]; more?: boolean }) => 
 
 /** In a line, what kind of change it is. That only the page differs is the engine's word for it,
  * which compared the files byte by byte. */
-function Changed({ data: { version: v, files, against } }: { data: VersionPage }) {
-  if (v.state !== "submitted") return null;
-  const code = against && files["strategy.ts"] !== against.files["strategy.ts"];
-  const more = against ? added(manifestOf(files), manifestOf(against.files)) : [];
+function changeOf({ version: v, files, against }: VersionPage): string {
+  if (!against) return "这是第一个版本";
+  if (v.display) return "只改了展示，交易代码和权限都没有变";
+  const code = files["strategy.ts"] !== against.files["strategy.ts"];
+  return code ? "改了交易代码" : "交易代码没有变，改了清单";
+}
+
+/** The one the page is drawn from where it is looked at before it runs: what the strategy has now, or
+ * one of the states its author made up. */
+type Drawn = readonly [id: string, name: string, state: Record<string, unknown>];
+function drawnFrom(files: Record<string, string>, m: Manifest, s?: StrategyRecord): Drawn[] {
+  const params = Object.entries(paramsOf(m)).map(([name, p]) => [name, p.default]);
+  const defaults: Record<string, unknown> = Object.fromEntries(params);
+  // One that never worked has nothing to show.
+  const real: Drawn[] =
+    s && Object.keys(s.report).length
+      ? [["real", "真实数据", { ...defaults, ...s.report, ...s.params }]]
+      : [];
+  const made = samplesIn(files).map(({ name, state }, i): Drawn => [
+    `sample ${i}`,
+    `示例：${name}`,
+    { ...defaults, ...state },
+  ]);
+  const all = [...real, ...made];
+  return all.length ? all : [["empty", "", defaults]];
+}
+
+const VIEWS = [
+  { value: "preview", label: "预览" },
+  { value: "code", label: "代码" },
+] as const;
+type View = (typeof VIEWS)[number]["value"];
+
+/** The version looked at: as its page would stand there, or as its files. */
+function Look(p: {
+  data: VersionPage;
+  manifest: Manifest;
+  strategy?: StrategyRecord;
+  children: ReactNode;
+}) {
+  const { data, manifest, strategy } = p;
+  const html = useQuery(queries.html(data.version.id)).data?.html;
+  const history = useHistory(strategy?.id ?? null, manifest);
+  const [view, setView] = useState<View>("preview");
+  const from = drawnFrom(data.files, manifest, strategy);
+  const [picked, pick] = useState("");
+  const drawn = from.find(([id]) => id === picked) ?? from[0]!;
+  // One of a time with other rules brings no page: its files are all there is to look at.
+  if (html === null) return p.children;
   return (
-    <div className="pt-4">
-      <p className="px-5 text-[0.9375rem] leading-6 font-medium text-title">
-        {!against
-          ? "这是第一个版本"
-          : v.display
-            ? "只改了展示，交易代码和权限都没有变"
-            : code
-              ? "改了交易代码"
-              : "交易代码没有变，改了清单"}
-      </p>
-      {more.length > 0 && <Permissions list={more} more />}
-    </div>
+    <>
+      <div className="flex min-h-11 items-center justify-between gap-3 pt-6 pr-4 pb-3 pl-5">
+        <GlassTabs
+          aria-label="看什么"
+          size="lg"
+          value={view}
+          onValueChange={setView}
+          options={VIEWS}
+        />
+        {view === "preview" && from.length > 1 && (
+          <Pick
+            label="用哪份数据"
+            value={drawn[0]}
+            items={from.map(([id, name]) => [id, name] as const)}
+            set={pick}
+          />
+        )}
+      </div>
+      {view === "code" ? (
+        p.children
+      ) : html === undefined ? (
+        <GrayRows />
+      ) : (
+        // Only looked at: what it asks for is asked of nobody.
+        <PageFrame id={null} html={html} state={drawn[2]} history={history} dispatch={() => {}} />
+      )}
+    </>
   );
 }
 
@@ -112,7 +155,9 @@ function Shown({ data }: { data: VersionPage }) {
   const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
-  const { version: v, against, steps } = data;
+  const question = useQuestion();
+  const go = useNavigate();
+  const { version: v, against } = data;
   // Their pages come apart, and are part of what is read here.
   const page = useQuery(queries.html(v.id)).data?.html;
   const other = useQuery({ ...queries.html(against?.id ?? ""), enabled: against !== null }).data
@@ -124,36 +169,53 @@ function Shown({ data }: { data: VersionPage }) {
   const pages = page !== undefined && (against === null || other !== undefined);
   const strategy = board?.strategies.find((s) => s.id === v.package);
   const manifest = manifestOf(data.files);
-  const may = (
-    <>
-      <Label>权限</Label>
-      <Permissions list={permissionsOf(manifest)} />
-    </>
-  );
+  const more = against ? added(manifest, manifestOf(against.files)) : [];
   const [chosen, choose] = useState<typeof NO_KEYS | null>(null);
-  const picked = useUsable(chosen ?? strategy?.keys ?? NO_KEYS, owner);
-  const { keys, missing } = needed(manifest, picked);
+  const had = strategy?.keys ?? NO_KEYS;
+  const { keys, missing } = needed(manifest, useUsable(chosen ?? had, owner));
+  // Those it runs with go on with it; they are chosen where it has none yet, or one is gone.
+  const picks = chosen !== null || needed(manifest, useUsable(had, owner)).missing !== "";
   const name = manifest.name;
-  const change = (kind: "approve" | "rollBack") =>
-    ask({
-      title: `${kind === "approve" ? "批准并切换到" : "回退到"} ${name} v${v.n}？`,
-      button: kind === "approve" ? "批准" : "回退",
+  const submitted = v.state === "submitted";
+  const mine = owner && (submitted || v.state === "retired");
+  // Another version of its code takes back what it asked for and nobody signed yet.
+  const unsigned = board?.orders.filter(
+    (o) => o.strategy === v.package && SIGNABLE.includes(o.state),
+  );
+  const voids = submitted && !v.display ? (unsigned?.length ?? 0) : 0;
+
+  const change = async (kind: "approve" | "rollBack") => {
+    const said = {
+      title: `${kind === "approve" ? "批准" : "回退到"} ${name} v${v.n}`,
+      button: "",
       wish:
         kind === "approve"
-          ? { kind, target: v.id, hash: v.hash, keys }
-          : { kind, target: v.id, hash: v.hash },
+          ? ({ kind, target: v.id, hash: v.hash, keys } as const)
+          : ({ kind, target: v.id, hash: v.hash } as const),
       done: `${name} v${v.n} 已生效`,
-    });
-  const drop = (kind: "rejectVersion" | "ban") =>
+      // What runs now is where to look next: the page gives way while the message still stands.
+      then: () => void go({ to: "/strategies/$id", params: { id: v.package } }),
+    };
+    question.start(said);
+    const done = await question.go(said);
+    if (!done) throw new Error("not put on");
+  };
+  const drop = (kind: "rejectVersion" | "ban") => {
+    const title = `${kind === "ban" ? "禁用" : "拒绝"} ${name} v${v.n}？`;
+    const done = `${name} v${v.n} ${kind === "ban" ? "已禁用" : "已拒绝"}`;
+    if (kind === "ban")
+      return ask({ title, button: "禁用", danger: true, wish: { kind, target: v.id }, done });
     ask({
-      title: `${kind === "ban" ? "禁用" : "拒绝"} ${name} v${v.n}？`,
-      button: kind === "ban" ? "禁用" : "拒绝",
-      danger: true,
-      wish: { kind, target: v.id },
-      done: `${name} v${v.n} ${kind === "ban" ? "已禁用" : "已拒绝"}`,
+      ...{ title, button: "拒绝", danger: true, done },
+      wish: { kind, target: v.id, reason: "" },
+      text: {
+        label: `告诉 ${v.author} 原因`,
+        into: (reason) => ({ kind, target: v.id, reason }),
+      },
     });
-  const mine = owner && (v.state === "submitted" || v.state === "retired");
-  const back = strategy && v.state !== "submitted" ? `/strategies/${strategy.id}` : "/orders";
+  };
+  const back = strategy && !submitted ? `/strategies/${strategy.id}` : "/orders";
+  const stands = v.blocked || (picks ? missing : "");
   return (
     <>
       <Thing
@@ -164,67 +226,65 @@ function Shown({ data }: { data: VersionPage }) {
         more={
           mine && (
             <Item
-              icon={v.state === "submitted" ? X : Ban}
+              icon={submitted ? X : Ban}
               danger
-              onSelect={() => drop(v.state === "submitted" ? "rejectVersion" : "ban")}
+              onSelect={() => drop(submitted ? "rejectVersion" : "ban")}
             >
-              {v.state === "submitted" ? "拒绝这个版本" : "禁用这个版本"}
+              {submitted ? "拒绝这个版本" : "禁用这个版本"}
             </Item>
           )
         }
       >
-        <Chips>
-          <StateChip state={v.state} />
-          <Chip>
-            <Bot className="size-3.5" />
-            {v.author}
-          </Chip>
-          {v.base && <Chip dim>改自 v{v.base.split("@")[1]}</Chip>}
-          <Chip dim>{ago(v.createdAt)}</Chip>
-        </Chips>
-        <Changed data={data} />
-        {!against && may}
-        <Facts
-          list={[
-            v.dropped.length > 0 && [
-              "参数",
-              <span key="dropped" className="text-warning">
-                {v.dropped.join("、")} 会变回默认值，因为现在的值超出了新范围
-              </span>,
-            ],
-            v.blocked !== "" && [
-              "切换",
-              <span key="blocked" className="text-warning">
-                {v.blocked}
-              </span>,
-            ],
-          ]}
-        />
-        {owner && v.state === "submitted" && (
-          <KeyPicker manifest={manifest} value={keys} set={choose} />
+        <div className="px-5 pt-3.5 text-[0.9375rem] leading-6 wrap-anywhere">
+          {submitted ? (
+            <p>{changeOf(data)}</p>
+          ) : (
+            <p className="flex items-center gap-2">
+              <Mark state={v.state} />
+              {label("packageVersion", v.state)}
+            </p>
+          )}
+          {data.reason && <p className="text-muted-foreground">你说：{data.reason}</p>}
+          {voids > 0 && <p className="text-warning">{voids} 张待签名的单会作废</p>}
+          {v.dropped.length > 0 && (
+            <p className="text-warning">
+              {v.dropped.join("、")} 会变回默认值，现在的值超出了新范围
+            </p>
+          )}
+          {v.blocked && <p className="text-warning">{v.blocked}</p>}
+          {submitted && data.failed && <p className="text-loss">没有换上：{data.failed}</p>}
+        </div>
+        {submitted && more.length > 0 && <Permissions list={more} more />}
+        {!against && (
+          <>
+            <Label>权限</Label>
+            <Permissions list={permissionsOf(manifest)} />
+          </>
         )}
-        <Label>{against ? `和 v${against.id.split("@")[1]} 的差异` : "代码"}</Label>
-        <div className="mx-3 pt-1">{pages && <Code files={files} before={before} />}</div>
-        {/* What it may do more stands above; the rest would push what changed out of sight. */}
-        {against && may}
-        <Steps>
-          <Step who={v.author} did="提交了" what={`第 ${v.n} 版`} at={v.createdAt} />
-          {steps.map((t) => {
-            const [who, what] = story(t, owner);
-            return <Step key={t.seq} who={who} what={what} at={t.at} />;
-          })}
-        </Steps>
+        {owner && submitted && picks && <KeyPicker manifest={manifest} value={keys} set={choose} />}
+        <Look data={data} manifest={manifest} strategy={strategy}>
+          <div className="mx-3 pt-1">{pages && <Code files={files} before={before} />}</div>
+        </Look>
       </Thing>
-      {mine &&
-        (v.state === "submitted" ? (
-          <Act disabled={!!v.blocked || !!missing} onClick={() => change("approve")}>
-            {missing || "批准并切换"}
-          </Act>
-        ) : (
-          <Act disabled={!!v.blocked} onClick={() => change("rollBack")}>
-            回退到第 {v.n} 版
-          </Act>
-        ))}
+      {mine && (
+        <ActPlace>
+          <div className="flex flex-col gap-2">
+            {question.why && <Why>{question.why}</Why>}
+            {/* Over code or a chart its words must still be read. */}
+            <div className="rounded-full bg-background/80 backdrop-blur-md">
+              <SlideToSign
+                doing={question.ask ? label("confirmDialog", question.state) : undefined}
+                done="已生效"
+                tap={submitted ? "批准" : "回退"}
+                disabled={!!stands}
+                sign={() => change(submitted ? "approve" : "rollBack")}
+              >
+                {stands || (submitted ? "滑动批准" : `滑动回退到第 ${v.n} 版`)}
+              </SlideToSign>
+            </div>
+          </div>
+        </ActPlace>
+      )}
     </>
   );
 }

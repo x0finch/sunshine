@@ -24,7 +24,7 @@ import {
   GlassDialogTitle,
 } from "@/glass/glass-dialog";
 import { inRange, type Param } from "@sunshine/strategy/package";
-import { Button } from "./controls";
+import { Button, Input } from "./controls";
 import { Filled, type Value } from "./value";
 import { Do, useSheet, Why, flows } from "./sheet";
 
@@ -43,6 +43,8 @@ export interface Ask {
     was?: Record<string, Value>;
     into: (values: Record<string, Value>) => Wish;
   };
+  /** A word of the owner's that goes with it, which may be left out. */
+  text?: { label: string; into: (said: string) => Wish };
   /** A strategy's own page asks for it. It may ask for one at a time, and not again at once. */
   page?: boolean;
   /** Set here: what was typed into one question is not in the next. */
@@ -87,6 +89,7 @@ export function useQuestion() {
   const { state, send: move, again } = useEach("confirmDialog");
   const [why, setWhy] = useState("");
   const [values, setValues] = useState<Record<string, Value>>({});
+  const [said, say] = useState("");
   /** Which question is open: an answer to one that was left does not move the next. */
   const nth = useRef(0);
   const me = useMe();
@@ -96,6 +99,7 @@ export function useQuestion() {
   const start = useCallback(
     (a: Ask) => {
       setValues(a.fill?.values ?? {});
+      say("");
       nth.current++;
       again();
       setWhy("");
@@ -116,18 +120,21 @@ export function useQuestion() {
     return left;
   };
 
-  const go = async (a: Ask) => {
-    if (!me || !move("CONFIRM")) return;
+  /** Does it, and says what came of it. Whether the engine did it. */
+  const go = async (a: Ask): Promise<boolean> => {
+    if (!me || !move("CONFIRM")) return false;
     const mine = nth.current;
     const answered = (event: string) => nth.current === mine && move(event);
     setWhy("");
     let signed: Awaited<ReturnType<typeof sign>>;
     try {
-      signed = await sign(a.fill ? a.fill.into(values) : a.wish, me);
+      const typed = a.text?.into(said.trim());
+      const wish = typed ?? (a.fill ? a.fill.into(values) : a.wish);
+      signed = await sign(wish, me);
     } catch {
       move("SIGN_FAILED");
       setWhy("没有通过通行密钥验证，什么都没改");
-      return;
+      return false;
     }
     move("SIGNED");
     try {
@@ -135,7 +142,7 @@ export function useQuestion() {
       if (r.state === "expired") {
         if (answered("EXPIRED")) setWhy(LOST.join("。"));
         else toast.error(LOST[0], { description: `${a.title.replace(/？$/, "")}。${LOST[1]}` });
-        return;
+        return false;
       }
       if (answered("RECEIVED")) setAsk(null);
       if (r.state === "applied") {
@@ -149,9 +156,11 @@ export function useQuestion() {
         });
         a.then?.(r);
       } else toast.error(r.answer);
+      return r.state === "applied";
     } catch (e) {
       if (answered("RECEIVED")) setAsk(null);
       toast.error((e as Error).message);
+      return false;
     } finally {
       await client.invalidateQueries();
     }
@@ -167,11 +176,24 @@ export function useQuestion() {
 
   const fits = Object.entries(ask?.fill?.of ?? {}).every(([k, p]) => inRange(p, values[k]));
   const set = (name: string, v: Value) => setValues((all) => ({ ...all, [name]: v }));
-  return { ask, state, why, values, set, fits, start, drop, close, go };
+  return { ask, state, why, values, set, fits, said, say, start, drop, close, go };
 }
 
 type Question = ReturnType<typeof useQuestion>;
 const busy = (q: Question) => q.state === "signing" || q.state === "sending";
+
+/** The owner's own word to a question, where it takes one. */
+const Says = ({ q }: { q: Question }) =>
+  q.ask?.text ? (
+    <Input
+      id="said"
+      aria-label={q.ask.text.label}
+      placeholder={q.ask.text.label}
+      value={q.said}
+      onValueChange={q.say}
+      disabled={q.state !== "asking"}
+    />
+  ) : null;
 
 /** A question as a page of a sheet: what it asks, what is filled in, and what to do. */
 export function useQuestionPage(q: Question) {
@@ -202,6 +224,7 @@ export function useQuestionPage(q: Question) {
             ))}
           </div>
         )}
+        <Says q={q} />
         <Said q={q} />
         {offline && toEngine(it.wish.kind) && q.state !== "undelivered" && (
           <p role="status" className="text-sm text-warning">
@@ -311,6 +334,11 @@ export function Confirms({ children }: { children: ReactNode }) {
                       disabled={state !== "asking"}
                     />
                   ))}
+                </div>
+              )}
+              {it.text && (
+                <div className="pb-3">
+                  <Says q={question} />
                 </div>
               )}
               {why && <Why>{why}</Why>}

@@ -244,8 +244,20 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
     (await env.DB.prepare("SELECT id FROM versions WHERE id = ? AND package = ?")
       .bind(v.base, v.package)
       .first<string>("id"));
+  // What the owner asked of it last, and what came of that: the requests are kept as they were made.
+  const asked = (kinds: string) =>
+    env.DB.prepare(
+      `SELECT state, answer, request ->> '$.reason' reason FROM requests
+         WHERE target = ? AND kind IN (${kinds}) ORDER BY createdAt DESC LIMIT 1`,
+    )
+      .bind(id)
+      .first<{ state: string; answer: string; reason: string | null }>();
+  const tried = await asked("'approve', 'rollBack'");
+  const rejected = await asked("'rejectVersion'");
   return {
     version: version(v),
+    failed: tried?.state === "failed" ? tried.answer : "",
+    reason: (rejected?.state === "applied" && rejected.reason) || "",
     files: await files(id),
     against: other === null ? null : { id: other, files: await files(other) },
     steps: (await steps(env, "packageVersion", id).all<Transition>()).results,

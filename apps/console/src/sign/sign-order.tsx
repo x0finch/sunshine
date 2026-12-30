@@ -14,27 +14,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "@/parts/toast";
 import { ApiError, clockAhead, lockedKey, readOrder, send, useMe } from "@/api";
-import { GlassSlideToConfirm } from "@/glass/glass-slide-to-confirm";
 import { Do, Sheet, Why } from "@/parts/sheet";
+import { SlideToSign } from "@/parts/slide";
 import { ESTIMATED, left, UNCHECKED } from "@/words";
 import { alone } from "@sunshine/signing/alone";
 import { signOrder } from "@sunshine/signing/envelopes";
 import { whyUnsigned } from "./why";
 
 const TOO_LATE = "这张单快过期了，不能再签名";
-
-/** The slide is at its end before the finger has left it, and a browser asks for a passkey only once
- * it has: https://html.spec.whatwg.org/multipage/interaction.html#activation-triggering-input-event */
-const lifted = () =>
-  new Promise<number>((done) => {
-    const go = new AbortController();
-    const end = (e: Event) => (go.abort(), done((e as PointerEvent).clientX));
-    for (const e of ["pointerup", "pointercancel"])
-      addEventListener(e, end, { capture: true, signal: go.signal });
-  });
-/** How much of the way the finger must have gone when it leaves. The slide itself takes less for
- * enough, and a flick from half the way: what signs a trade takes the whole way and nothing else. */
-const WHOLE = 0.98;
 
 /** How long it says that the order was handed over, before it closes. */
 const SAID = 1000;
@@ -86,10 +73,6 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
   useEffect(() => {
     if (whole) request.current?.scrollIntoView({ block: "nearest" });
   }, [whole]);
-  /** A button instead of the slide, for who tapped it. */
-  const [tapped, setTapped] = useState(false);
-  /** The finger on the slide, where it came down, and when it leaves. */
-  const pressed = useRef<{ x: number; way: number; until: Promise<number> } | null>(null);
   const [, tick] = useState(0);
 
   const load = useCallback(async () => {
@@ -162,8 +145,7 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
       const on = { rpId: me.rpId, engine: page.engine, ahead };
       envelope = await signOrder(id, shown, key, on);
     } catch (e) {
-      const again = tapped ? "可以再试一次" : "可以再滑一次";
-      const [title, description] = whyUnsigned(e, "订单没有发送", again);
+      const [title, description] = whyUnsigned(e, "订单没有发送", "可以再签一次");
       toast.error(title, { description });
       move("SIGN_FAILED");
       // Whether something stands in its way by now is read again.
@@ -225,49 +207,21 @@ export function SignOrder({ id, onClose }: { id: string; onClose: () => void }) 
             <Do second onClick={onClose}>
               关闭
             </Do>
-          ) : tapped ? (
-            <Do signs tall disabled={!may} onClick={() => void sign()}>
-              {doing ?? "签名并发送"}
-            </Do>
           ) : (
-            <div
-              // Slid over, it is never the start of pulling down the sheet.
-              data-base-ui-swipe-ignore=""
-              onPointerDownCapture={(e) => {
-                const thumb = e.currentTarget.querySelector("[data-glass-slide=thumb]");
-                const track = thumb?.parentElement;
-                const way = thumb && track ? track.clientWidth - thumb.clientWidth : 0;
-                pressed.current = { x: e.clientX, way, until: lifted() };
-              }}
-              onClick={(e) => {
-                const moved = Math.abs(e.clientX - (pressed.current?.x ?? -99));
-                if (may && moved < 4) setTapped(true);
+            <SlideToSign
+              // A new one for each order read: its thumb is at the start.
+              key={state === "loading" ? "loading" : "slide"}
+              doing={doing}
+              done="已提交"
+              tap="签名并发送"
+              disabled={!may}
+              sign={async () => {
+                await sign();
+                if (now() !== "done") throw new Error("not handed over");
               }}
             >
-              <GlassSlideToConfirm
-                key={state === "loading" ? "loading" : "slide"}
-                size="lg"
-                disabled={!may}
-                pendingLabel={doing ?? ""}
-                successLabel="已提交"
-                fillClassName="bg-primary text-primary-foreground"
-                className="w-full"
-                onConfirm={async () => {
-                  const finger = pressed.current;
-                  pressed.current = null;
-                  // Without a finger it was the keyboard, which has no way to go.
-                  if (finger) {
-                    const leftAt = await finger.until;
-                    if (leftAt - finger.x < finger.way * WHOLE) throw new Error("stopped short");
-                  }
-                  await sign();
-                  // The thumb goes back, to be slid again.
-                  if (now() !== "done") throw new Error("not handed over");
-                }}
-              >
-                {state === "loading" ? "正在读取" : "滑动签名并发送"}
-              </GlassSlideToConfirm>
-            </div>
+              {state === "loading" ? "正在读取" : "滑动签名并发送"}
+            </SlideToSign>
           )}
         </>
       }

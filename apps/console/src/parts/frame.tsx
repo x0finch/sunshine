@@ -248,6 +248,12 @@ export function Thing(p: {
   );
 }
 
+/** Where a page has its one thing to do: over the bar, whatever that thing is made of. */
+export const ActPlace = (p: { whole?: boolean; children: ReactNode }) => (
+  <div className={cn(over, "act pointer-events-none z-20", p.whole ? "states" : "acts")}>
+    <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>{p.children}</div>
+  </div>
+);
 /** The one thing to do on a page, over the bar. The fingerprint stands on what the passkey signs.
  * What is to be done for the `whole` of it gives way to a page's own. */
 export const Act = ({
@@ -260,20 +266,18 @@ export const Act = ({
   icon?: LucideIcon;
   whole?: boolean;
 }) => (
-  <div className={cn(over, "act pointer-events-none z-20", p.whole ? "states" : "acts")}>
-    <div className={cn(column, "pointer-events-auto px-6 md:max-w-sm")}>
-      <Button
-        size="lg"
-        disabled={p.disabled}
-        onClick={p.onClick}
-        icon={<Icon />}
-        iconPosition="start"
-        className="w-full"
-      >
-        {p.children}
-      </Button>
-    </div>
-  </div>
+  <ActPlace whole={p.whole}>
+    <Button
+      size="lg"
+      disabled={p.disabled}
+      onClick={p.onClick}
+      icon={<Icon />}
+      iconPosition="start"
+      className="w-full"
+    >
+      {p.children}
+    </Button>
+  </ActPlace>
 );
 /** What is wrong with the whole of it, said where a page has its one thing to do; a page that has
  * one keeps its own. */

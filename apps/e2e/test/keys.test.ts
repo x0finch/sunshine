@@ -47,7 +47,7 @@ it("a trading strategy needs its keys, which are added without leaving its page"
   await d.owner.sees(/^手机下单$/);
   await d.owner.sees(/^日常查询$/);
   expect(new URL(d.owner.page.url()).pathname).toMatch(/^\/versions\//);
-  await d.owner.done("批准并切换", "批准");
+  await d.owner.putOn();
 });
 
 it("a key that may do too much, is mistyped or is here already does not come in", async () => {

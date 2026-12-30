@@ -27,7 +27,7 @@ it("a version is read in the editor: its changes, its other files, and the list 
   await d.agent.submit(eager({ name: "看涨期权" }), "换一个名字", "call-buyer@1");
   await d.owner.go("/orders");
   await d.owner.link(/换一个名字/);
-  await d.owner.sees("和 v1 的差异");
+  await d.owner.tab("代码");
   const code = d.owner.page.getByRole("region", { name: "代码" });
   // It opens at the file and the line that changed.
   await d.owner.sees("manifest.json");
@@ -60,9 +60,10 @@ it("a change in the last lines is in sight as well when the page opens", async (
   );
   await d.owner.go("/orders");
   await d.owner.link(/只改最后一行/);
+  await d.owner.tab("代码");
   const change = d.owner.page.locator("[data-change]").first();
   await change.waitFor();
-  const bar = d.owner.page.getByRole("button", { name: "批准并切换" });
+  const bar = d.owner.slider("滑动批准");
   const bottom = async (l: typeof change) => (await l.boundingBox())!;
   await expect.poll(async () => (await bottom(change)).y + 20 < (await bottom(bar)).y).toBe(true);
 });
@@ -70,10 +71,16 @@ it("a change in the last lines is in sight as well when the page opens", async (
 it("a version rejected stays out, and needs no passkey", async () => {
   await d.owner.go("/versions/call-buyer@3");
   await d.owner.finger(false);
-  await d.owner.chosen("拒绝这个版本", "拒绝");
+  await d.owner.menu("拒绝这个版本");
+  await d.owner.page.getByRole("dialog").getByLabel("告诉 claude 原因").fill("最后一行是多余的");
+  await d.owner.page.getByRole("dialog").getByRole("button", { name: "拒绝", exact: true }).click();
   await d.owner.sees("已拒绝");
+  // Its author reads why, and so does whoever looks at it later.
+  await d.owner.sees("你说：最后一行是多余的");
+  const read = await d.agent.call("read_version", { version: "call-buyer@3" });
+  expect(read).toContain("最后一行是多余的");
   await d.owner.finger(true);
-  expect(await d.owner.page.getByRole("button", { name: "批准并切换" }).count()).toBe(0);
+  expect(await d.owner.slider("滑动批准").count()).toBe(0);
   await d.owner.go("/orders");
   await d.owner.page.getByRole("navigation", { name: "主导航" }).waitFor();
   expect(await d.owner.page.getByText("只改最后一行").count()).toBe(0);
@@ -87,7 +94,7 @@ it("code with a syntax error says where and cannot be approved", async () => {
   );
   await d.owner.go("/versions/call-buyer@4");
   await d.owner.sees("第 2 行有语法错误");
-  expect(await d.owner.page.getByRole("button", { name: "批准并切换" }).isDisabled()).toBe(true);
+  expect(await d.owner.page.getByRole("slider").isDisabled()).toBe(true);
 });
 
 it("a version rolls back with a position open, and a bad one is banned for good", async () => {
@@ -103,14 +110,14 @@ it("a version rolls back with a position open, and a bad one is banned for good"
   await d.owner.sees(/^资金(没有变|(多了|少了) [\d.]*[1-9][\d.]* BTC)$/);
   await d.shot(d.owner, "phone-history");
   await d.owner.link(/第 1 版/);
-  await d.owner.done(/回退到/, "回退");
+  await d.owner.putOn(/滑动回退到/);
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("运行中", 60);
   await d.owner.sees("持仓中");
   await d.owner.go("/versions/call-buyer@5");
   await d.owner.chosen("禁用这个版本", "禁用");
   await d.owner.sees("已禁用");
-  expect(await d.owner.page.getByRole("button", { name: /回退到/ }).count()).toBe(0);
+  expect(await d.owner.page.getByRole("slider").count()).toBe(0);
 });
 
 it("a strategy written the old way says so, and its version can still be read", async () => {

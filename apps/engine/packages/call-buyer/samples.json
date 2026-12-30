@@ -1,0 +1,39 @@
+[
+  {
+    "name": "有持仓",
+    "state": {
+      "status": "holding",
+      "asked": null,
+      "held": {
+        "instrument": "BTC-USD-270326-100000-C",
+        "size": "2",
+        "unit": "0.01",
+        "cost": "0.00096"
+      },
+      "worth": "0.00118",
+      "banked": "0.0004",
+      "quietUntil": 0,
+      "funds": 0.02062,
+      "summary": "持仓中",
+      "iv": 52,
+      "spot": 99400,
+      "why": "2 月 1 日：平值波动率 52%，低于你设的 55%，期权比平时便宜，所以花 0.00096 BTC 买入。"
+    }
+  },
+  {
+    "name": "空仓",
+    "state": {
+      "status": "watching",
+      "asked": null,
+      "held": null,
+      "worth": null,
+      "banked": "0.0004",
+      "quietUntil": 0,
+      "funds": 0.0204,
+      "summary": "等机会",
+      "iv": 58,
+      "spot": 99400,
+      "why": ""
+    }
+  }
+]
