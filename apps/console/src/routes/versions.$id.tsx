@@ -175,24 +175,32 @@ function Look(p: {
 
 /** What is done about a draft handed in after the one looked at (`newerDraft`). The owner approves
  * the one he looks at, so nothing changes under him: he is asked once, and a button stays. */
-function Newer(p: { to: VersionPage["version"]; busy: boolean; open: () => void }) {
+function Newer(p: {
+  to: VersionPage["version"] | undefined;
+  busy: boolean;
+  open: (id: string) => void;
+}) {
   const { state, send } = useEach("newerDraft");
-  const [first] = useState(p.to.id);
-  const { id } = p.to;
+  const id = p.to?.id;
+  // It is there from when the page opens, so that it knows what was there then.
+  const [first] = useState(id);
   // One that was there when the page opened is no news; while something is signed, nobody is asked.
   useEffect(() => {
+    if (id === undefined) return;
     if (id === first) send("FOUND");
     else if (!p.busy) send("ARRIVED");
   }, [id, first, p.busy, send]);
+  if (!p.to) return null;
+  const { to } = p;
   const go = () => {
-    if (send("GO")) p.open();
+    if (send("GO")) p.open(to.id);
   };
   return (
     <>
       {state === "putOff" && (
         <div className="flex justify-center pt-3">
           <Button size="sm" onClick={go}>
-            有更新：{numbered(p.to)}
+            有更新：{numbered(to)}
           </Button>
         </div>
       )}
@@ -200,7 +208,7 @@ function Newer(p: { to: VersionPage["version"]; busy: boolean; open: () => void 
         <GlassDialogContent className="w-[min(20rem,calc(100%-2rem))]!">
           <GlassDialogTitle>有新的一稿，要刷新吗？</GlassDialogTitle>
           <GlassDialogDescription>
-            {p.to.author} 提交了{numbered(p.to)}：{p.to.note}
+            {to.author} 提交了{numbered(to)}：{to.note}
           </GlassDialogDescription>
           <GlassDialogFooter>
             <Button variant="secondary" size="lg" className="flex-1" onClick={() => send("LATER")}>
@@ -304,13 +312,11 @@ function Shown({ data }: { data: VersionPage }) {
           )
         }
       >
-        {newer && (
-          <Newer
-            to={newer}
-            busy={question.ask !== null}
-            open={() => void go({ to: "/versions/$id", params: { id: newer.id }, replace: true })}
-          />
-        )}
+        <Newer
+          to={newer}
+          busy={question.ask !== null}
+          open={(id) => void go({ to: "/versions/$id", params: { id }, replace: true })}
+        />
         <div className="px-5 pt-3.5 text-[0.9375rem] leading-6 wrap-anywhere">
           {submitted ? (
             <p>{changeOf(data)}</p>
