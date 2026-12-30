@@ -35,7 +35,7 @@ import {
   Warn,
 } from "@/parts/frame";
 import { useEach } from "@/machine";
-import { toast } from "@/parts/toast";
+import { toast, underMessage } from "@/parts/toast";
 import { story } from "@/words";
 import { GrayRows } from "@/parts/opening";
 import { PageFrame, useHistory } from "@/parts/own-page";
@@ -286,7 +286,10 @@ function Shown({ data }: { data: VersionPage }) {
       done: `${called} 已生效`,
       // What runs now stands for the draft that was decided on: it takes the place at once, under
       // the message and its ripple, and there is no way back to a page whose question is answered.
-      then: () => void go({ to: "/strategies/$id", params: { id: v.package }, replace: true }),
+      then: () =>
+        underMessage(
+          () => void go({ to: "/strategies/$id", params: { id: v.package }, replace: true }),
+        ),
     };
     question.start(said);
     const done = await question.go(said);
@@ -340,7 +343,9 @@ function Shown({ data }: { data: VersionPage }) {
             // It stands for the one looked at, at once: the message says so, and its ripple is the move.
             open={(to) => {
               toast.success(`已换到${numbered(to)}`);
-              void go({ to: "/versions/$id", params: { id: to.id }, replace: true });
+              underMessage(
+                () => void go({ to: "/versions/$id", params: { id: to.id }, replace: true }),
+              );
             }}
           />
         }
