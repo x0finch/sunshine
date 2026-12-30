@@ -30,7 +30,7 @@ it("a trading strategy needs its keys, which are added without leaving its page"
   await d.owner.press("先不起名");
   await d.owner.sees("OKX 账户@5518");
   await d.owner.sees(/^日常查询$/);
-  const no = d.owner.page.getByRole("button", { name: "还缺交易密钥" });
+  const no = d.owner.slider("还缺交易密钥");
   await no.waitFor();
   expect(await no.isDisabled()).toBe(true);
   await d.shot(d.owner, "phone-choose-key");
