@@ -52,7 +52,7 @@ column in the middle.
 - **The title of a filtered list** says the filter, and a list of all says each row's state.
 - **A thing's own page** (`Thing`): its number, its title, which moves into the top as one reads
   on, a panel of chips for its state and what it belongs to, the words, facts as name and value,
-  and 动态 for what happened to it.
+  and 动态 for what happened to it, the last first.
 - **Funds**: a chart is its own title and its own tooltip. At rest the figures over it are today's;
   pointed at, they and the title are that day's. Coins are never added up or converted: each has its
   colour and its own height. A figure of a strategy's own is drawn the same way: no axes, no lines

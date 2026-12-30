@@ -161,11 +161,11 @@ function Order() {
           ]}
         />
         <Steps>
-          <Step who={shown.strategy} what="提出这张单" at={o.createdAt} />
-          {steps.map((t) => {
+          {steps.toReversed().map((t) => {
             const [who, what] = story(t, owner);
             return <Step key={t.seq} who={who} what={what} at={t.at} />;
           })}
+          <Step who={shown.strategy} what="提出这张单" at={o.createdAt} />
         </Steps>
       </Thing>
       {open && owner && !held && (

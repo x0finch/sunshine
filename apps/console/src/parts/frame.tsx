@@ -418,6 +418,7 @@ export const Facts = ({ list }: { list: ([string, ReactNode] | false)[] }) => (
   </dl>
 );
 /** What happened, under the page's only line. Of each sentence only what counts is bright. */
+/** What happened to a thing, the last first: what is new is what is looked for. */
 export const Steps = ({ children }: { children: ReactNode }) => (
   <section className="mt-8 border-t pt-5">
     <h2 className="px-5 text-[0.9375rem] text-muted-foreground">动态</h2>
