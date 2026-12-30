@@ -83,11 +83,13 @@ it("a version that changes only what is shown says so, and is shown without a re
   const files = eager();
   const page = files[PAGE]!.replace("<b>买入看涨期权</b>", "<b>现在拿着的</b>");
   await d.agent.submit({ ...files, [PAGE]: page }, "换一个标题", "call-buyer@1");
-  await d.owner.go("/versions/call-buyer@2");
-  await d.owner.sees("只改了展示，交易代码和权限都没有变");
+  // What it may do is listed whole where it was first asked for; a later one says what it has more.
+  await d.owner.go("/versions/call-buyer@1");
   await d.owner.sees("能请你签订单");
   await d.owner.sees("不只是读");
   await d.owner.sees("策略说：买入和卖出看涨期权");
+  await d.owner.go("/versions/call-buyer@2");
+  await d.owner.sees("只改了展示，交易代码和权限都没有变");
   // It is looked at first as it would stand there, drawn from what the strategy has now.
   await d.owner.own().getByText("现在拿着的").waitFor();
   await d.shot(d.owner, "phone-version-display");

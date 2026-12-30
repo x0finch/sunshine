@@ -138,7 +138,15 @@ export class Person {
     await this.press(new RegExp(`^${name}`));
     await this.dialog().getByRole("button", { name: what, exact: true }).click();
   }
-  tab = (name: string) => this.page.getByRole("radio", { name }).click({ force: true });
+  /** Chooses one of a few, once the page that brings them has come to rest: a finger waits for that
+   * too, and the glass over the choice takes a press that is not forced for itself. */
+  async tab(name: string): Promise<void> {
+    const choice = this.page.getByRole("radio", { name });
+    const handle = await choice.elementHandle();
+    await handle!.waitForElementState("stable");
+    await choice.click({ force: true });
+    await choice.and(this.page.locator(":checked, [aria-checked=true]")).waitFor();
+  }
   sees = (text: string | RegExp, seconds = 20) =>
     this.page
       .getByText(text)
