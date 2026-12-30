@@ -1,15 +1,15 @@
-// Keeps what the owner set up on the stack that runs for his phone, so that the next one starts with
-// it: `bun run --filter @sunshine/e2e keep`, once he has set it up there and added a trade key. Commit
-// what it writes.
+// Keeps what the owner set up on a stack that runs away from the drills, so that the next one starts
+// with it: `bun run --filter @sunshine/e2e keep`, once he has set it up and added a trade key. It is
+// written to the file the stack was started with, which is his and lies outside this repository.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KEPT, type Kept } from "./kept.ts";
-import { POINTER, type Running } from "./tailnet.ts";
+import { running, type Kept } from "./kept.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
-const at = JSON.parse(readFileSync(POINTER, "utf8")) as Running;
+const at = running();
+if (at.kept === null) throw new Error("the stack was started without a file to keep it in");
 function d1(sql: string): Record<string, string>[] {
   const wrangler = join(ROOT, "apps/api/node_modules/.bin/wrangler");
   const kept = ["--local", "--persist-to", join(at.dir, "d1"), "--json", "--command", sql];
@@ -21,7 +21,7 @@ function d1(sql: string): Record<string, string>[] {
   return (JSON.parse(out) as { results: Record<string, string>[] }[])[0]!.results;
 }
 
-// The first passkey is the one the phone made at the setup; any after it is the seed's.
+// The first passkey is the one the signer made at the setup; any after it is the seed's.
 const [passkey] = d1("SELECT id, publicKey, spki FROM passkeys ORDER BY createdAt LIMIT 1");
 if (!passkey) throw new Error("nobody has set it up yet");
 const [locked] = d1(
@@ -39,7 +39,7 @@ const kept: Kept = {
       }
     : null,
 };
-writeFileSync(KEPT, `${JSON.stringify(kept, null, 2)}\n`);
+writeFileSync(at.kept, `${JSON.stringify(kept, null, 2)}\n`);
 console.log(
-  `kept for ${kept.host}: the passkey${kept.trade ? " and the trade key" : ""}, in ${KEPT}`,
+  `kept for ${kept.host}: the passkey${kept.trade ? " and the trade key" : ""}, in ${at.kept}`,
 );

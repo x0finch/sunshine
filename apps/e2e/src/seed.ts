@@ -1,11 +1,12 @@
-// Fills a stack that runs for a phone (`phone.ts`), so that there is something to look at before the
-// owner has done a day's work on it: `bun run --filter @sunshine/e2e seed`, once the phone has set
-// it up and the engine knows the owner's key.
+// Fills a stack that runs away from the drills (`away.ts`), so that there is something to look at
+// before its owner has done a day's work on it: `bun run --filter @sunshine/e2e seed`, once he has
+// set it up and the engine knows his key.
 //
 // Everything goes the way it goes in earnest, through the Worker and the engine: a key is added,
 // strategies are handed in and approved. Only who signs is software, a second passkey of the owner's
-// that is made here and known to this stack alone. What only the phone can do is left to the phone:
-// a trade key is locked with the phone's own passkey, so the strategies that trade wait for the owner.
+// that is made here and known to this stack alone. What only his signer can do is left to the signer:
+// a trade key is locked with the signer's own passkey, so without one that was kept (`kept.ts`) the
+// strategies that trade wait for him.
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,13 +17,12 @@ import { keyBinding, needsPasskey, type OwnerRequest } from "@sunshine/shared/re
 import { seal } from "@sunshine/shared/seal";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
-import { keptFor } from "./kept.ts";
+import { keptFor, running } from "./kept.ts";
 import { example } from "./people.ts";
 import { KEYS, WORKER } from "./stack.ts";
-import { POINTER, type Running } from "./tailnet.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
-const at = JSON.parse(readFileSync(POINTER, "utf8")) as Running;
+const at = running();
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 function d1(sql: string): Record<string, string>[] {
@@ -39,7 +39,7 @@ function d1(sql: string): Record<string, string>[] {
 // A passkey of the owner's in software: the Worker takes its sign-in, the engine its signature.
 const soft = await SoftPasskey.create(at.host, at.console);
 const [owner] = d1("SELECT id FROM users WHERE role = 'owner'");
-if (!owner) throw new Error("nobody has set it up yet: the phone does that first");
+if (!owner) throw new Error("nobody has set it up yet: the owner does that first");
 const spki = await soft.spki();
 const cose = toBase64Url(await soft.cose());
 const now = new Date().toISOString();
@@ -98,7 +98,7 @@ const soon = () => new Date(Date.now() + 100_000).toISOString();
 const made = (kind: string, target: string, more: object = {}) =>
   ({ id: crypto.randomUUID(), kind, target, expiresAt: soon(), ...more }) as OwnerRequest;
 
-// The key the engine reads the account with: sealed for the engine, as the phone seals one.
+// The key the engine reads the account with: sealed for the engine, as the signer seals one.
 interface Library {
   sealKey: string;
   keys: { id: string; secret: string; state: string; name: string }[];
@@ -131,10 +131,10 @@ if (!(await reading())) {
 const read = (await reading())!;
 console.log(`keys: ${read.name} ${read.state}`);
 
-// The trade key the phone locked before: the engine is told of it as the phone tells it, with one
-// question to the exchange signed, and the phone finds what it locked under the same id. Only that
+// The trade key the signer locked before: the engine is told of it as the signer tells it, with one
+// question to the exchange signed, and the signer finds what it locked under the same id. Only that
 // passkey opens it; here the key is the stand-in's, which is spelled out for everyone.
-const kept = keptFor(at.host);
+const kept = keptFor(at.kept, at.host);
 if (kept?.trade && !(await keyOf("trade"))) {
   const request = adding(kept.trade.id, kept.trade.name, "trade");
   const key = typedAs("交易", "trade");
@@ -178,9 +178,9 @@ for (const [name, note] of Object.entries(NOTES)) {
   const { version, state } = JSON.parse(said) as { version: string; state: string };
   if (state !== "submitted") continue;
   const needs = keysOf(manifestIn(JSON.parse(files["manifest.json"]!)));
-  // A trade key is locked by the phone alone: without one that was kept, these wait for the owner.
+  // A trade key is locked by the signer alone: without one that was kept, these wait for the owner.
   if (needs.includes("trade") && trade?.state !== "usable") {
-    console.log(`${version} waits for the owner: it needs a key only the phone can lock`);
+    console.log(`${version} waits for the owner: it needs a key only the signer can lock`);
     continue;
   }
   const page = await get<{ version: { hash: string } }>(

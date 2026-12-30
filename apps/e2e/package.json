@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "stack": "node src/stack.ts",
-    "phone": "bun src/phone.ts",
+    "away": "bun src/away.ts",
     "seed": "bun src/seed.ts",
     "keep": "bun src/keep.ts",
     "test": "vp test",
