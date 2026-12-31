@@ -51,6 +51,11 @@ export class Runs {
   report(run: Run): void {
     this.#held.report(run);
   }
+  /** Somebody looks at it: says how it stands, if that is another than was last said. */
+  show(id: string): void {
+    const run = this.#held.get(id);
+    if (run !== null) this.#held.report(run, "asked");
+  }
   trouble(id: string, said: Pick<Message, "what" | "of" | "lines">, about?: string): void {
     this.#held.trouble(id, said, about);
   }

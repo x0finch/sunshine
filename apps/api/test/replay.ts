@@ -52,7 +52,7 @@ type Vars = Omit<Env, "DB" | "HUB">;
 /** No engine is on the line here: what is measured is the Worker's own work. */
 const HUB = {
   getByName: () => ({
-    nudge: () => Promise.resolve(0),
+    say: () => Promise.resolve(0),
     check: () => Promise.resolve(0),
     fetch: () => Promise.resolve(new Response(null, { status: 426 })),
   }),

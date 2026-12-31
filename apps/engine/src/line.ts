@@ -12,6 +12,11 @@ const DIAL = 15;
 /** The longest it waits before it asks for a line again, in seconds. */
 const LONGEST_WAIT = 30;
 
+/** What the engine does with what it hears. `asked`: somebody looks at this strategy now. */
+export interface Heard {
+  nudged: () => void;
+  asked: (strategy: string) => void;
+}
 /** Opens a line there, saying who asks. */
 export type Dial = (url: string, token: string) => WebSocket;
 const dial: Dial = (url, token) =>
@@ -22,15 +27,17 @@ export class Line {
   state = "down";
   readonly #config: Config;
   readonly #nudged: () => void;
+  readonly #asked: (strategy: string) => void;
   readonly #signal: AbortSignal;
   readonly #dial: Dial;
 
-  /** `nudged` is called when the frontend says there is something, and when a line was just opened or
+  /** `heard.nudged` is called when the frontend says there is something, and when a line was just opened or
    * has ended: what was said while there was none is not said again, and without one the engine has
    * to ask by itself from now on, not from when it next would have. */
-  constructor(config: Config, nudged: () => void, signal: AbortSignal, open: Dial = dial) {
+  constructor(config: Config, heard: Heard, signal: AbortSignal, open: Dial = dial) {
     this.#config = config;
-    this.#nudged = nudged;
+    this.#nudged = heard.nudged;
+    this.#asked = heard.asked;
     this.#signal = signal;
     this.#dial = open;
   }
@@ -108,6 +115,8 @@ export class Line {
     });
     ws.addEventListener("message", ({ data }) => {
       if (data === LINE.nudge) this.#nudged();
+      else if (typeof data === "string" && data.startsWith(LINE.show))
+        this.#asked(data.slice(LINE.show.length));
       else if (data === LINE.pong) {
         clearTimeout(answer);
         answer = undefined;

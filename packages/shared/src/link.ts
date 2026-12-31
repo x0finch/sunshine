@@ -4,6 +4,8 @@ export const LINE = {
   path: "/engine/link",
   /** The frontend: there is something for you. */
   nudge: "sync",
+  /** The frontend, before a strategy's name: somebody looks at it now, say how it stands. */
+  show: "show ",
   /** The engine: are you there; and the answer. */
   ping: "ping",
   pong: "pong",

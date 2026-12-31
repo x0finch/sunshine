@@ -1,6 +1,6 @@
 // What the parts of running strategies have in common: the engine's other parts, the processes that
 // live now, and the few things each of them does with a run.
-import type { Message } from "@sunshine/shared/records";
+import type { Message, StrategyRecord } from "@sunshine/shared/records";
 import { kindOf, trades } from "@sunshine/strategy/package";
 import type { Box } from "../box/box.ts";
 import type { Config } from "../config.ts";
@@ -30,6 +30,15 @@ const shownOf = (v: unknown): string | number | boolean | null =>
       ? v
       : null;
 
+/** How often a strategy that somebody looks at says how it stands, with nothing new to say. */
+const LOOKED_AT_MS = 45_000;
+/** When what is said of a strategy may wait. */
+export type Told = "now" | "moved" | "asked";
+interface Waiting {
+  figures: Map<string, { at: string; value: number }>;
+  version: string | null;
+}
+
 export class Held {
   readonly store: Store;
   readonly config: Config;
@@ -41,6 +50,10 @@ export class Held {
   readonly live = new Map<string, Live>();
   /** Rings when a command came to something. */
   readonly came = new Bell();
+  /** What was last said of each strategy, and when. */
+  readonly #said = new Map<string, { words: string; figures: string; at: number }>();
+  /** What goes with the next thing said of each. */
+  readonly #waiting = new Map<string, Waiting>();
 
   constructor(
     ...[store, config, versions, orders, notices, keys]: [
@@ -74,12 +87,31 @@ export class Held {
     return this.store.get(machine, id) ?? this.store.create(machine, id, {});
   }
 
-  report(run: Run): void {
+  /** A figure whose course is kept. It goes with what is next said of the strategy. */
+  figure(id: string, name: string, at: string, value: number): void {
+    this.#waits(id).figures.set(name, { at, value });
+  }
+  /** What its version came to is another figure now. */
+  result(id: string, version: string): void {
+    this.#waits(id).version = version;
+  }
+  #waits(id: string): Waiting {
+    const waiting = this.#waiting.get(id) ?? { figures: new Map(), version: null };
+    this.#waiting.set(id, waiting);
+    return waiting;
+  }
+
+  /** Says how a strategy stands. `now`: whatever it says. `moved`, after a call that only the clock
+   * asked for: at once what it says in words, and figures that are others only once the last ones
+   * were said long enough ago, for D1 counts every row and a strategy is called every minute.
+   * `asked`, as somebody looks at it: when anything is another, and else once a minute or so, by which
+   * the page sees that it is still called. */
+  report(run: Run, told: Told = "now"): void {
     const d = run.data;
     const m = d.manifest;
     const { name } = m;
     const { version, params, keys } = d;
-    this.store.report("strategy", {
+    const record: StrategyRecord = {
       id: run.id,
       state: run.state,
       opens: this.store.get("opensSwitch", run.id)?.state ?? "open",
@@ -93,6 +125,27 @@ export class Held {
       funds: d.funds && { ...d.funds, now: d.has },
       // What keeps it from trading although it runs.
       trouble: this.keys.problem(m, d.keys),
+    };
+    const { report, updatedAt: _, funds, overview, ...rest } = record;
+    const inWords = overview.map((o) => (typeof o.value === "number" ? null : o.value));
+    const words = JSON.stringify([rest, inWords]);
+    const figures = JSON.stringify([report, funds, overview]);
+    const last = this.#said.get(run.id);
+    const at = this.store.now().getTime();
+    const waited = last !== undefined && at - last.at >= this.config.pace.figures * 1000;
+    const others = last?.figures !== figures;
+    const looked = told === "asked" && (others || at - (last?.at ?? 0) >= LOOKED_AT_MS);
+    const due = told === "now" || last?.words !== words || looked || (others && waited);
+    if (!due) return;
+    const waiting = this.#waits(run.id);
+    this.#waiting.delete(run.id);
+    this.#said.set(run.id, { words, figures, at });
+    this.store.tx(() => {
+      this.store.report("strategy", record);
+      for (const [figure, point] of waiting.figures)
+        this.store.report("metric", { strategy: run.id, name: figure, ...point });
+      if (waiting.version !== null)
+        this.versions.report(this.store.the("packageVersion", waiting.version));
     });
   }
 

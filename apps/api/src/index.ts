@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
-import { join, watch } from "./line.ts";
+import { join, looked, watch } from "./line.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
@@ -207,7 +207,12 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/strategies/:id",
       roles: READERS,
-      run: async (c) => c.json(await reads.strategy(c.env, c.req.param("id")!)),
+      run: async (c) => {
+        const id = c.req.param("id")!;
+        const page = await reads.strategy(c.env, id);
+        if (page.strategy) c.executionCtx.waitUntil(looked(c.env, id, page.strategy.updatedAt));
+        return c.json(page);
+      },
     },
     {
       method: "get",
@@ -375,10 +380,14 @@ for (const r of ROUTES) {
 
 export default {
   fetch: app.fetch,
-  async scheduled(_event, env) {
+  // Every five minutes: what has a time is looked at when it is read too, and that the engine is gone
+  // its line says by itself. What nobody reads any more is cleared once a day: finding it reads
+  // hundreds of rows.
+  async scheduled(event, env) {
     await watch(env);
     await sweep(env.DB);
     await tell(env);
-    await prune(env.DB);
+    const at = new Date(event.scheduledTime);
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) await prune(env.DB);
   },
 } satisfies ExportedHandler<Env>;

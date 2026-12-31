@@ -137,3 +137,27 @@ it("a line that gives no sign of life is ended, and one that is not there counts
   await (await w.mf.getWorker()).scheduled({ cron: "* * * * *" });
   expect((await link())!.linked).toBe(0);
 });
+
+it("who looks at a strategy has the engine asked how it stands, when what is stored is not of just now", async () => {
+  const id = (JSON.parse(looker()["manifest.json"]!) as { id: string }).id;
+  const says = (rev: number, updatedAt: string) => ({
+    rev,
+    kind: "strategy",
+    data: { id, name: "监控", state: "running", params: {}, report: {}, updatedAt },
+  });
+  await sync(w, [says(900_001, OLD)]);
+  const open = await line();
+  const word = LINE.show + id;
+  expect((await w.call(`/api/strategies/${id}`, { as: owner })).status).toBe(200);
+  await open.hears(word, 1);
+  // Said just now: nobody is asked again.
+  await sync(w, [says(900_002, new Date().toISOString())]);
+  await w.call(`/api/strategies/${id}`, { as: owner });
+  await new Promise((done) => setTimeout(done, 200));
+  expect(open.heard.filter((h) => h === word)).toHaveLength(1);
+  // Without a line the engine says it as often as it always did, and nobody has to ask.
+  open.ws!.close(1000, "done");
+  await until(async () => (await link())!.linked === 0);
+  await sync(w, [says(900_003, OLD)]);
+  expect((await w.call(`/api/strategies/${id}`, { as: owner })).status).toBe(200);
+});

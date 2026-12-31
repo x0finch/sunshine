@@ -325,7 +325,7 @@ export class Stage {
       origin: ORIGIN,
       trading: true,
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
-      pace: { ...PACE, sync: 0.1, poll: 0.5, ...pace },
+      pace: { ...PACE, sync: 0.1, poll: 0.5, figures: 0, ...pace },
       ...config,
     });
     return this;

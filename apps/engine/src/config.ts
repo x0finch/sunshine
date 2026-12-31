@@ -15,7 +15,11 @@ export const PACE = {
   sync: 1.5,
   /** How often it asks while the frontend can tell it by itself that there is something: only to find
    * what it was not told of. That it is there the line shows. */
-  linked: 60,
+  linked: 900,
+  /** How long figures that only moved may wait before the frontend is told, while nobody looks at
+   * them. What a strategy says in words, and whatever follows from something that happened, is
+   * told at once. */
+  figures: 1800,
   /** How often it asks over its line whether the frontend is there, and how long it waits for the
    * answer. */
   ping: 25,

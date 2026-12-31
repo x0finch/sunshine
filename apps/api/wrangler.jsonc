@@ -22,7 +22,7 @@
   // The engine's line. It keeps nothing; the free plan has objects with SQLite storage only.
   "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     // The domain the passkeys belong to: the console's host, or one above it.
     "RP_ID": "localhost",

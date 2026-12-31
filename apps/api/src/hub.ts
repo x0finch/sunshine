@@ -4,7 +4,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { LINE } from "@sunshine/shared/link";
 import { iso, type Env } from "./env.ts";
-import { move } from "./state.ts";
+import { BEAT_MS, move, sweep } from "./state.ts";
+import { tell } from "./tell.ts";
+
+/** How often it looks whether its lines still give a sign of life. */
+const LOOK_MS = 60_000;
 
 /** The codes one may close with; any other is answered without one. */
 const SAYABLE = (code: number): boolean =>
@@ -27,7 +31,22 @@ export class Hub extends DurableObject<Env> {
       .run();
     if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
       await move(db, "engineLink", "engine", "HEARTBEAT");
+    await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
     return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** While there is a line: whether it still gives a sign of life, which asks the database nothing.
+   * Once there is none: the engine had its time to call or come back, so whether it is gone is
+   * settled and the owner told now, not when somebody next looks. */
+  override async alarm(): Promise<void> {
+    if (this.check(Date.now()) > 0) {
+      await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
+      return;
+    }
+    const db = this.env.DB;
+    await db.prepare("UPDATE engineLink SET linked = 0 WHERE id = 'engine' AND linked = 1").run();
+    await sweep(db);
+    await tell(this.env);
   }
 
   /** Ends the lines that give no sign of life any more. How many are left. */
@@ -54,14 +73,15 @@ export class Hub extends DurableObject<Env> {
     await this.env.DB.prepare("UPDATE engineLink SET linked = 0, lastSeen = ? WHERE id = 'engine'")
       .bind(iso())
       .run();
+    await this.ctx.storage.setAlarm(Date.now() + BEAT_MS + 1000);
   }
 
-  /** Tells every engine on the line. How many were told. */
-  nudge(): number {
+  /** Says a word to every engine on the line. How many heard it. */
+  say(word: string): number {
     let told = 0;
     for (const ws of this.ctx.getWebSockets())
       try {
-        ws.send(LINE.nudge);
+        ws.send(word);
         told += 1;
       } catch {
         // Gone just now: it asks by itself again.

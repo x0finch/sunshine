@@ -1,4 +1,5 @@
 // The engine's line, as the rest of the back end knows it.
+import { LINE } from "@sunshine/shared/link";
 import type { Env } from "./env.ts";
 
 /** There is one engine, so one object that holds its line. */
@@ -30,10 +31,22 @@ export async function watch(env: Env, at = Date.now()): Promise<void> {
 
 /** Says that there is something for the engine. It finds it without being told too, only later, so
  * that this fails keeps nothing from being stored. */
-export async function nudge(env: Env): Promise<void> {
+export const nudge = (env: Env): Promise<void> => say(env, LINE.nudge);
+
+async function say(env: Env, word: string): Promise<void> {
   try {
-    await hub(env).nudge();
+    await hub(env).say(word);
   } catch (e) {
-    console.error("the engine was not told that there is something for it", e);
+    console.error(`the engine was not told: ${word}`, e);
   }
+}
+
+/** How old what is stored of a strategy may be before the engine is asked how it stands now. */
+const FRESH_MS = 55_000;
+/** Somebody looks at a strategy: the engine, which says figures seldom while nobody does, is asked
+ * for them. On its line only; without one it says them as often as it always did. */
+export async function looked(env: Env, id: string, updatedAt: string): Promise<void> {
+  if (Date.now() - Date.parse(updatedAt) < FRESH_MS) return;
+  const linked = await env.DB.prepare("SELECT linked FROM engineLink").first<number>("linked");
+  if (linked) await say(env, LINE.show + id);
 }
