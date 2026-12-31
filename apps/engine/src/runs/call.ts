@@ -152,8 +152,9 @@ export class Calls {
           held.result(id, version.id);
         }
       }
-      // Whatever something happened for is told at once; what the clock alone asked for may wait.
-      const happened = first || said.did.length > 0 || order.made() !== null;
+      // Whatever something happened for is told at once; what the clock alone asked for may wait. A
+      // line of its log and a message go their own way, at once.
+      const happened = first || order.made() !== null;
       held.report(run, happened ? "now" : "moved");
     });
   }

@@ -16,6 +16,15 @@ const SAYABLE = (code: number): boolean =>
   code >= 1000 && code <= 4999 && ![1004, 1005, 1006, 1015].includes(code);
 
 export class Hub extends DurableObject<Env> {
+  /** What is on its way to the database. A line can be taken or end while one of these waits for it,
+   * so each waits for the one before and looks at the lines itself, as they are then. */
+  #turn: Promise<unknown> = Promise.resolve();
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const done = this.#turn.then(work, work);
+    this.#turn = done.catch(() => {});
+    return done;
+  }
+
   override async fetch(request: Request): Promise<Response> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       return new Response("a WebSocket is expected", { status: 426 });
@@ -25,11 +34,16 @@ export class Hub extends DurableObject<Env> {
     this.ctx.acceptWebSocket(pair[1]);
     // Until its first sign of life, a line is as old as this.
     pair[1].serializeAttachment({ since: Date.now() });
+    await this.#inTurn(() => this.#opened());
+    return new Response(null, { status: 101, webSocket: pair[0] });
+  }
+
+  /** A line is there: written down as open, and the engine as there. */
+  async #opened(): Promise<void> {
     await this.#move("OPENED");
     const db = this.env.DB;
     if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
       await move(db, "engineLink", "engine", "HEARTBEAT");
-    return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
   /** Moves the machine and does what the move asks for. */
@@ -56,13 +70,17 @@ export class Hub extends DurableObject<Env> {
 
   /** What the alarm is for. While a line is open: whether it still gives a sign of life, which asks
    * the database nothing. After the last one ended: the engine had its time. */
-  async look(): Promise<void> {
-    if (this.check(Date.now()) > 0) {
-      await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
-      return;
-    }
-    await this.#move("SILENT");
-    await this.#move("SETTLED");
+  look(): Promise<void> {
+    return this.#inTurn(async () => {
+      if (this.check(Date.now()) > 0) {
+        // Written down as it is, should it ever stand otherwise.
+        await this.#opened();
+        await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
+        return;
+      }
+      await this.#move("SILENT");
+      await this.#move("SETTLED");
+    });
   }
 
   /** Says a word to every engine on the line. How many heard it. */
@@ -96,13 +114,19 @@ export class Hub extends DurableObject<Env> {
   }
 
   /** The minute's look found no line that lives although one is written down. */
-  async silent(): Promise<void> {
-    await this.#move("SILENT");
+  silent(): Promise<void> {
+    return this.#inTurn(async () => {
+      // Looked at again: one may have been taken since.
+      if (this.check(Date.now()) === 0) await this.#move("SILENT");
+      else await this.#opened();
+    });
   }
 
   /** A line ended. While another is open nothing has changed. */
-  async #ended(gone: WebSocket): Promise<void> {
-    if (!this.ctx.getWebSockets().some((ws) => ws !== gone)) await this.#move("ENDED");
+  #ended(gone: WebSocket): Promise<void> {
+    return this.#inTurn(async () => {
+      if (!this.ctx.getWebSockets().some((ws) => ws !== gone)) await this.#move("ENDED");
+    });
   }
 
   override webSocketMessage(): void {

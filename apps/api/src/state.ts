@@ -97,9 +97,9 @@ export const BEAT_MS = 30_000;
 /** The engine takes no request after its deadline, but its answer may still be on the way. */
 const ANSWER_MS = 15_000;
 
-/** Deadlines, turned into the events they stand for. Runs every minute and before what they touch is
- * read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four, and the
- * one every minute sends a message too. */
+/** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
+ * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four,
+ * and the one every five minutes sends a message too. */
 export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
   const [requests, invites, credentials, beat] = await db.batch<{ id: string }>([
     db

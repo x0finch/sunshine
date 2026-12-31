@@ -220,16 +220,24 @@ export class Engine {
   }
 
   /** Waits for the next call: until there is a reason for it, and no longer than the engine goes
-   * without asking. A frontend that did not answer is not asked again for a reason alone. */
+   * without asking. A frontend that did not answer is asked again soon, on its line or not, and for
+   * no reason sooner: what waits there may be the emergency stop. While it waits it goes on giving
+   * its sign of life, or the watchdog would take a quiet engine for one that hangs. */
   async #rest(rung: Promise<void> | null): Promise<void> {
-    const { sync, linked } = this.config.pace;
-    const clock = new AbortController();
-    const signal = AbortSignal.any([this.#tasks.signal, clock.signal]);
-    const due = sleep((this.line.up ? linked : sync) + this.backoff, signal);
-    // Ended by the reason that came first, it has nobody waiting for it.
-    due.catch(() => {});
-    await (rung === null ? due : Promise.race([rung, due]));
-    clock.abort();
+    const { sync, linked, alive } = this.config.pace;
+    const pace = rung !== null && this.line.up ? linked : sync;
+    let rang = false;
+    void rung?.then(() => (rang = true));
+    for (let left = pace + this.backoff; left > 0 && !rang; left -= alive) {
+      this.turned();
+      const clock = new AbortController();
+      const signal = AbortSignal.any([this.#tasks.signal, clock.signal]);
+      const due = sleep(Math.min(left, alive), signal);
+      // Ended by the reason that came first, it has nobody waiting for it.
+      due.catch(() => {});
+      await (rung === null ? due : Promise.race([rung, due]));
+      clock.abort();
+    }
   }
 
   /** The dead-man's switch. */

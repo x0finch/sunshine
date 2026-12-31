@@ -181,7 +181,7 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const board = await reads.board(c.env);
         // The page says so once a minute while it is open, not with every read.
-        if (c.req.query("fresh")) c.executionCtx.waitUntil(glanced(c.env, board.strategies));
+        if (c.req.query("fresh")) await glanced(c.env, board.strategies);
         return c.json(board);
       },
     },
@@ -215,7 +215,7 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const id = c.req.param("id")!;
         const page = await reads.strategy(c.env, id);
-        if (page.strategy) c.executionCtx.waitUntil(looked(c.env, id, page.strategy.updatedAt));
+        if (page.strategy) await looked(c.env, id, page.strategy.updatedAt);
         return c.json(page);
       },
     },

@@ -9,7 +9,7 @@ const hub = (env: Env) => env.HUB.getByName("engine");
 /** Hands a request for the line over to where it is kept. */
 export const join = (env: Env, request: Request): Promise<Response> => hub(env).fetch(request);
 
-/** Every minute: a line that says nothing any more is ended, and one that is written down but not
+/** Every five minutes: a line that says nothing any more is ended, and one that is written down but not
  * there is none. The engine is then taken for gone as soon as it has not called for long enough,
  * which after a silent line is at once. */
 export async function watch(env: Env, at = Date.now()): Promise<void> {

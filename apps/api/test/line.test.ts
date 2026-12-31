@@ -38,7 +38,15 @@ async function line(as: string | Session = ENGINE) {
       await new Promise((done) => setTimeout(done, 20));
     expect(heard.filter((h) => h === word)).toHaveLength(times);
   };
-  return { status: answered.status, ws, heard, hears };
+  /** Until everything said over the line so far is heard: it comes in order, and so does the answer
+   * to this. */
+  let asked = 0;
+  const settled = async (): Promise<void> => {
+    asked += 1;
+    ws!.send(LINE.ping);
+    await hears(LINE.pong, asked);
+  };
+  return { status: answered.status, ws, heard, hears, settled };
 }
 
 it("only the engine opens a line, and only as a WebSocket", async () => {
@@ -65,11 +73,10 @@ it("the engine is told at once of what waits for it, and of nothing that does no
   // Answered here: no engine has anything to do with it.
   await add(w, owner, "invite", "朋友");
   await w.call("/api/board", { as: owner });
-  await new Promise((done) => setTimeout(done, 200));
+  // A sign of life is answered.
+  await first.settled();
   expect(first.heard.filter((h) => h === LINE.nudge)).toHaveLength(2);
-  // A sign of life is answered, and a line that ended is told nothing more.
-  first.ws!.send(LINE.ping);
-  await first.hears(LINE.pong, 1);
+  // A line that ended is told nothing more.
   second.ws!.close(1000, "done");
   await ask(w, owner, request("stop", "engine"));
   await first.hears(LINE.nudge, 3);
@@ -128,8 +135,7 @@ it("a line that gives no sign of life is ended, and one that is not there counts
   const silent = await line();
   expect(await hub.check(Date.now())).toBe(1);
   // One that answers is kept, however long it has been there.
-  silent.ws!.send(LINE.ping);
-  await silent.hears(LINE.pong, 1);
+  await silent.settled();
   expect(await hub.check(Date.now() + LINE.silentMs - 5000)).toBe(1);
   expect(await hub.check(Date.now() + LINE.silentMs + 5000)).toBe(0);
   // Written down as a line although there is none: the minute's look sets that right.
@@ -153,14 +159,14 @@ it("who looks at a strategy has the engine asked how it stands, when what is sto
   // Said just now: nobody is asked again.
   await sync(w, [says(900_002, new Date().toISOString())]);
   await w.call(`/api/strategies/${id}`, { as: owner });
-  await new Promise((done) => setTimeout(done, 200));
+  await open.settled();
   expect(open.heard.filter((h) => h === word)).toHaveLength(1);
   // A list it is on: asked when the page says so, which it does once a minute, and by an agent's
   // reading, which then waits a moment for what the engine says.
   await sync(w, [says(900_010, OLD)]);
   const glance = LINE.glance + id;
   await w.call("/api/board", { as: owner });
-  await new Promise((done) => setTimeout(done, 150));
+  await open.settled();
   expect(open.heard.filter((h) => h === glance)).toHaveLength(0);
   await w.call("/api/board?fresh=1", { as: owner });
   await open.hears(glance, 1);
@@ -181,4 +187,27 @@ it("who looks at a strategy has the engine asked how it stands, when what is sto
   await until(async () => (await link())!.linked === 0);
   await sync(w, [says(900_020, OLD)]);
   expect((await w.call(`/api/strategies/${id}`, { as: owner })).status).toBe(200);
+});
+
+it("a line taken while the look was on its way is written down as it is", async () => {
+  const hubs = await w.mf.getDurableObjectNamespace("HUB");
+  const hub = hubs.get(hubs.idFromName("engine")) as unknown as {
+    check(at: number): Promise<number>;
+    silent(): Promise<void>;
+    look(): Promise<void>;
+  };
+  await until(async () => (await hub.check(Date.now())) === 0);
+  // Written down as open, with no line there: the look finds none, and before it says so one is taken.
+  await w.db.prepare("UPDATE engineLine SET state = 'open'").run();
+  expect(await hub.check(Date.now())).toBe(0);
+  const taken = await line();
+  await hub.silent();
+  expect(await link()).toMatchObject({ state: "online", line: "open" });
+  // And should it ever stand as none and gone with a line that lives, the next look sets it right.
+  await w.db.prepare("UPDATE engineLine SET state = 'none'").run();
+  await w.db.prepare("UPDATE engineLink SET state = 'offline'").run();
+  await hub.look();
+  expect(await link()).toMatchObject({ state: "online", line: "open" });
+  taken.ws!.close(1000, "done");
+  await until(async () => (await link())!.linked === 0);
 });
