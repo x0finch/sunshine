@@ -1,7 +1,7 @@
 // What the engine keeps here, and only here: the methods by which it reads it back when it starts and
 // brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
 import type { BeginAnswer, PointMinute, StoredThing } from "@sunshine/shared/records";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
 import { keepMinutes, soundMinute } from "./minutes.ts";
@@ -22,6 +22,8 @@ const WEEK = 7 * 86_400_000;
 const PAGE_CHARACTERS = 500_000;
 /** No more than this many things in one page, nor points in one answer. */
 const MOST = 500;
+/** Minutes of points read first for a page of a course; twice as many each time after. */
+const FIRST_MINUTES = 16;
 
 /** An engine starts: from now on only its calls are taken, and it is told what it needs before it
  * reads back what it kept. */
@@ -134,21 +136,37 @@ export async function points(
 ): Promise<[string, number][]> {
   const week = new Date(Date.now() - WEEK).toISOString();
   const answered = Math.max(1, Math.min(most, MOST));
-  // The newest minutes first, one more than points are given: each holds one at least, and that of
-  // `until` may hold none before it. The minutes of `since` and of `until` are read whole, and their
-  // points sorted out by time.
-  const rows = await dbOf(env).all<{ at: string; value: number }>(
-    sql`SELECT j.value ->> '$[0]' at, j.value ->> '$[1]' value
-        FROM (SELECT points FROM ${pointMinutes} WHERE strategy = ${strategy} AND name = ${name}
-                AND minute >= substr(${since}, 1, 16) AND minute <= substr(${until}, 1, 16)
-              ORDER BY minute DESC LIMIT ${answered + 1}) m, json_each(m.points) j
-        WHERE at >= ${since} AND at < ${until}
-        UNION ALL
-        SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
-          AND at >= ${since} AND at < ${until} AND at < ${week}
+  const db = dbOf(env);
+  const fromMinute = since.slice(0, 16);
+  const toMinute = until.slice(0, 16);
+  // The newest minutes first, a few rows at a time and more each time, until they hold as many
+  // points as are asked for: D1 counts every row read, and a minute may hold one point or sixty. The
+  // minutes of `since` and `until` are read whole, and their points sorted out by time.
+  const found: [string, number][] = [];
+  let before: string | null = null;
+  for (let take = FIRST_MINUTES; found.length < answered; take = Math.min(take * 2, MOST)) {
+    const newer: SQL = before === null ? sql`minute <= ${toMinute}` : sql`minute < ${before}`;
+    const minutes: { minute: string; points: string }[] = await db.all(
+      sql`SELECT minute, points FROM ${pointMinutes}
+          WHERE strategy = ${strategy} AND name = ${name} AND minute >= ${fromMinute} AND ${newer}
+          ORDER BY minute DESC LIMIT ${take}`,
+    );
+    for (const m of minutes) {
+      const said = JSON.parse(m.points) as [string, number][];
+      const inWindow = said.filter(([at]) => at >= since && at < until);
+      found.push(...inWindow.reverse());
+    }
+    if (minutes.length < take) break;
+    before = minutes.at(-1)!.minute;
+  }
+  const hourly = await db.all<{ at: string; value: number }>(
+    sql`SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
+        AND at >= ${since} AND at < ${until} AND at < ${week}
         ORDER BY at DESC LIMIT ${answered}`,
   );
-  return rows.map((r): [string, number] => [r.at, r.value]);
+  const older = hourly.map((r): [string, number] => [r.at, r.value]);
+  const newestFirst = [...found, ...older].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
+  return newestFirst.slice(0, answered);
 }
 
 /** What an engine before brings over from its own disk, a part at a time: what it kept, how its

@@ -39,6 +39,8 @@ const OFTEN = [
   "GET /api/strategies/strategy-0",
   "GET /api/notices",
   "POST /engine/sync empty",
+  // A page of a figure's course: an engine that starts asks twenty of each figure a strategy reads.
+  "GET /engine/points",
 ];
 
 it("every call keeps to what the free plan allows, and what is asked often reads little", async () => {

@@ -354,6 +354,13 @@ it("keeps a figure's points a minute to a row, every one of them as it was said"
     [`${minute}:50.000Z`, 3],
     [`${minute}:20.000Z`, 2],
   ]);
+  // A page before a time in the middle of a minute: what was said in it before then.
+  const until = encodeURIComponent(`${minute}:50.000Z`);
+  const before = await get(`/engine/points?strategy=m&name=funds&since=&until=${until}&most=10`);
+  expect(before).toEqual([
+    [`${minute}:20.000Z`, 2],
+    [`${minute}:10.000Z`, 1],
+  ]);
 });
 
 it("forgets old minutes as far as a night's writes allow, and goes on the next night", async () => {
