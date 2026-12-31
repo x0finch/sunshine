@@ -24,10 +24,12 @@ play("turned away, it shows its credential again and goes on", async (s) => {
 
 play("a frontend that is down gives none, and is asked again once it is back", async (s) => {
   s.front.down = true;
-  await s.up();
+  // It starts once the frontend has what it kept.
+  const started = s.up();
   await s.until(() => s.front.sessions >= 2);
   expect(s.engine.pass.state).not.toBe("held");
   s.front.down = false;
+  await started;
   await s.until(() => s.engine.pass.state === "held");
   const calls = s.front.calls;
   await s.until(() => s.front.calls > calls);

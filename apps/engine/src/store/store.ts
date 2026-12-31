@@ -1,51 +1,80 @@
-// The engine's own storage. A state, its history and the report of both are one transaction.
+// The engine's own storage: a SQLite file on the machine's own disk, made new at every start and never
+// kept. What is kept is kept in D1, and only there: every change of a thing goes with what the engine
+// reports, and the engine reads it all back when it starts. A state, its history and the report of
+// both are one transaction.
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, asc, count, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
-import type { SyncAnswer, Upload } from "@sunshine/shared/records";
+import type { StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
-import { carryOver, forgetClosed } from "./older.ts";
+import {
+  SCHEMA,
+  counters,
+  courses,
+  history,
+  lastPoints,
+  marks,
+  outbox,
+  packages,
+  points,
+  things,
+} from "./tables.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
-import { iso, logger, plus } from "../util.ts";
+import { iso, logger } from "../util.ts";
 
 const log = logger("engine.store");
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS things (
-  machine TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY (machine, id)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS things_state ON things (machine, state);
-CREATE TABLE IF NOT EXISTS history (
-  machine TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
-  fromState TEXT NOT NULL, toState TEXT NOT NULL, at TEXT NOT NULL,
-  PRIMARY KEY (machine, id, seq)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS packages (
-  seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, package TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS outbox (
-  rev INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
-  id TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS outbox_id ON outbox (kind, id);
-CREATE TABLE IF NOT EXISTS points (
-  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
-  PRIMARY KEY (strategy, field, at)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
-`;
-// A later report of one of these replaces an earlier one still waiting to be sent.
+// A later report of one of these replaces an earlier one still waiting to be sent. Not a thing: what is
+// kept of one has to come in the order it was made, with what refers to it.
 const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine"]);
+/** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
+ * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
+const KEPT_ONLY = ["thing", "point", "dropPoints"];
+/** The reports of one engine are numbered on from here, above those of every engine before it. */
+const REVS_OF_ONE = 2 ** 32;
+/** Rows written in one statement when what was kept is read back. */
+const ROWS_AT_ONCE = 500;
 
 /** A submitted package as the frontend hands it over. */
 export type Package = SyncAnswer["packages"][number];
-/** How long a figure's history is kept for its strategy. */
-const KEPT_DAYS = 400;
+/** How the points of a figure are read back from where they are kept. */
+export type ReadPoints = (
+  strategy: string,
+  field: string,
+  since: string,
+  most: number,
+) => Promise<[string, number][]>;
+/** What the engine reads back when it starts. */
+export interface Loaded {
+  generation: number;
+  things: StoredThing[];
+  /** Whose history is read back, and that history, in its order. Of other machines the engine keeps
+   * none: the frontend has it. */
+  history: {
+    machines: string[];
+    rows: { machine: string; id: string; event: string; to: string }[];
+  };
+  /** The highest number given out of each. */
+  counters: Record<string, number>;
+  packages: Package[];
+  /** The last package version taken in, or passed over. */
+  lastPackage: number;
+}
 type Guards = Record<string, boolean>;
-type Value = string | number | null;
 
 /** As it is now: whoever holds the thing goes on with it. */
 const copy = (thing: Thing<Kind>): Thing<Kind> => structuredClone(thing);
+
+/** In parts of so many, for statements that write many rows. */
+const inParts = <T>(rows: T[]): T[][] => {
+  const parts: T[][] = [];
+  for (let i = 0; i < rows.length; i += ROWS_AT_ONCE) parts.push(rows.slice(i, i + ROWS_AT_ONCE));
+  return parts;
+};
 
 export class Store {
   readonly now: () => Date;
@@ -53,50 +82,111 @@ export class Store {
   readonly bus = new Bus();
   /** Called when there is something new to tell the frontend. */
   reported: () => void = () => {};
-  readonly #db: Database;
+  readonly #read: ReadPoints;
+  readonly #folder: string;
+  readonly #client: Database;
+  readonly #db;
+  #historyOf: ReadonlySet<string> = new Set();
+  #generation = 0;
+  #closed = false;
   #deep = false;
+  /** Of each strategy, how often its points were dropped: a course read while they were is not kept. */
+  readonly #drops = new Map<string, number>();
   /** What is to be done once it is all stored. */
   #afterwards: (() => void)[] = [];
 
-  constructor(path: string, now: () => Date) {
+  constructor(now: () => Date, read: ReadPoints = () => Promise.resolve([])) {
     this.now = now;
-    // One connection used from the engine's one thread; every write is on disk before the effect
-    // it stands for.
-    this.#db = new Database(path);
-    this.#db.run("PRAGMA journal_mode = WAL");
-    this.#db.run("PRAGMA synchronous = FULL");
-    carryOver(this.#db);
-    this.#db.exec(SCHEMA);
-    forgetClosed(this.#db);
+    this.#read = read;
+    // A folder of its own that only this user may enter: package code runs under other users. Not
+    // the volume: nothing here outlives the engine, and memory is kept for the strategies.
+    this.#folder = mkdtempSync(join(tmpdir(), "sunshine-engine-"));
+    this.#client = new Database(join(this.#folder, "engine.db"));
+    // Nothing here is to survive a cut of power, so nothing waits for the disk; a transaction is
+    // still taken back whole.
+    this.#client.run("PRAGMA journal_mode = MEMORY");
+    this.#client.run("PRAGMA synchronous = OFF");
+    this.#client.exec(SCHEMA);
+    this.#db = drizzle({ client: this.#client });
+  }
+
+  /** Takes in what was kept, before anything else is read or stored. */
+  load(loaded: Loaded): void {
+    this.#live();
+    this.#generation = loaded.generation;
+    const thingRows = loaded.things.map((t) => ({
+      machine: t.machine,
+      id: t.id,
+      state: t.state,
+      data: JSON.stringify(t.data),
+      steps: t.steps ?? 0,
+    }));
+    const historyRows = loaded.history.rows.map((r) => ({
+      machine: r.machine,
+      id: r.id,
+      event: r.event,
+      toState: r.to,
+    }));
+    const counterRows = Object.entries(loaded.counters).map(([name, value]) => ({ name, value }));
+    const packageRows = loaded.packages.map((p) => ({
+      id: p.id,
+      seq: p.seq,
+      package: p.package,
+      data: JSON.stringify(p),
+    }));
+    this.tx(() => {
+      for (const part of inParts(thingRows)) this.#db.insert(things).values(part).run();
+      for (const part of inParts(historyRows)) this.#db.insert(history).values(part).run();
+      for (const part of inParts(counterRows)) this.#db.insert(counters).values(part).run();
+      for (const part of inParts(packageRows)) this.#db.insert(packages).values(part).run();
+      this.#mark("rev", loaded.generation * REVS_OF_ONE);
+      this.#mark("lastPackage", loaded.lastPackage);
+    });
+    this.#historyOf = new Set(loaded.history.machines);
+  }
+
+  /** The number this engine was given when it started; its calls come with it. */
+  get generation(): number {
+    return this.#generation;
   }
 
   /** From here on nothing is read or stored: whatever still runs fails at its next step. */
   close(): void {
-    this.#db.close();
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#client.close();
+    rmSync(this.#folder, { recursive: true, force: true });
   }
 
-  #rows<T>(sql: string, ...given: Value[]): T[] {
-    return this.#db.query(sql).all(...given) as T[];
+  #live(): void {
+    if (this.#closed) throw new Error("the store is closed");
   }
-  #row<T>(sql: string, ...given: Value[]): T | null {
-    return this.#db.query(sql).get(...given) as T | null;
+
+  #markOf(name: string): number {
+    const row = this.#db.select().from(marks).where(eq(marks.name, name)).get();
+    return row?.value ?? 0;
   }
-  #run(sql: string, ...given: Value[]): number {
-    return this.#db.query(sql).run(...given).changes;
+  #mark(name: string, value: number): void {
+    this.#db
+      .insert(marks)
+      .values({ name, value })
+      .onConflictDoUpdate({ target: marks.name, set: { value } })
+      .run();
   }
 
   /** All of `work` is stored or none of it. It waits for nothing. */
   tx<T>(work: () => T): T {
+    this.#live();
     if (this.#deep) return work();
-    this.#db.run("BEGIN IMMEDIATE");
+    this.#client.run("BEGIN IMMEDIATE");
     this.#deep = true;
     let made: T;
     try {
       made = work();
-      this.#db.run("COMMIT");
+      this.#client.run("COMMIT");
     } catch (e) {
       this.#afterwards = [];
-      this.#db.run("ROLLBACK");
+      this.#client.run("ROLLBACK");
       throw e;
     } finally {
       this.#deep = false;
@@ -114,15 +204,15 @@ export class Store {
       log.error(`${who} could not take in ${change.event} of ${machine} ${id}`, e);
     for (const { who, hear } of within) {
       const waiting = this.#afterwards.length;
-      this.#db.run("SAVEPOINT heard");
+      this.#client.run("SAVEPOINT heard");
       try {
         hear(change);
       } catch (e) {
         this.#afterwards.length = waiting;
-        this.#db.run("ROLLBACK TO heard");
+        this.#client.run("ROLLBACK TO heard");
         failed(who, e);
       }
-      this.#db.run("RELEASE heard");
+      this.#client.run("RELEASE heard");
     }
     for (const { who, hear } of after)
       this.#afterwards.push(() => {
@@ -138,13 +228,15 @@ export class Store {
     return step(machine, state, event, guards);
   }
 
+  #row(machine: string, id: string) {
+    const where = and(eq(things.machine, machine), eq(things.id, id));
+    return this.#db.select().from(things).where(where).get();
+  }
+
   get<K extends Kind>(machine: K, id: string): Thing<K> | null {
-    const row = this.#row<{ state: string; data: string }>(
-      "SELECT state, data FROM things WHERE machine = ? AND id = ?",
-      machine,
-      id,
-    );
-    return row && { machine, id, state: row.state, data: JSON.parse(row.data) as Kinds[K] };
+    this.#live();
+    const row = this.#row(machine, id);
+    return row ? { machine, id, state: row.state, data: JSON.parse(row.data) as Kinds[K] } : null;
   }
 
   /** One that is known to be there. */
@@ -155,12 +247,11 @@ export class Store {
   }
 
   all<K extends Kind>(machine: K, ...states: string[]): Thing<K>[] {
-    const where = states.length ? ` AND state IN (${states.map(() => "?").join()})` : "";
-    return this.#rows<{ id: string; state: string; data: string }>(
-      `SELECT id, state, data FROM things WHERE machine = ?${where} ORDER BY id`,
-      machine,
-      ...states,
-    ).map((r) => ({
+    this.#live();
+    const ofMachine = eq(things.machine, machine);
+    const where = states.length ? and(ofMachine, inArray(things.state, states)) : ofMachine;
+    const rows = this.#db.select().from(things).where(where).orderBy(asc(things.id)).all();
+    return rows.map((r) => ({
       machine,
       id: r.id,
       state: r.state,
@@ -168,11 +259,24 @@ export class Store {
     }));
   }
 
+  /** Puts it as it is now, and reports it so that it is kept. */
+  #put(machine: string, id: string, state: string, data: string, steps: number): void {
+    this.#db
+      .insert(things)
+      .values({ machine, id, state, data, steps })
+      .onConflictDoUpdate({ target: [things.machine, things.id], set: { state, data, steps } })
+      .run();
+    const key = JSON.stringify(`${machine}/${id}`);
+    const kept = `{"id":${key},"state":${JSON.stringify(state)},"steps":${steps},"data":${data}}`;
+    this.#keep(machine, id, kept);
+  }
+
   create<K extends Kind>(machine: K, id: string, data: Kinds[K]): Thing<K> {
     const state = initial(machine);
     const thing: Thing<K> = { machine, id, state, data: structuredClone(data) };
     this.tx(() => {
-      this.#run("INSERT INTO things VALUES (?, ?, ?, ?)", machine, id, state, JSON.stringify(data));
+      if (this.#row(machine, id)) throw new Error(`${machine} ${id} is there already`);
+      this.#put(machine, id, state, JSON.stringify(data), 0);
       this.#say({ thing: copy(thing), event: CREATED, from: "", effects: [] });
     });
     return thing;
@@ -180,12 +284,10 @@ export class Store {
 
   /** Stores a thing's data; its state changes only through `move`. */
   save<K extends Kind>(thing: Thing<K>): void {
-    this.#run(
-      "UPDATE things SET data = ? WHERE machine = ? AND id = ?",
-      JSON.stringify(thing.data),
-      thing.machine,
-      thing.id,
-    );
+    this.tx(() => {
+      const row = this.#row(thing.machine, thing.id);
+      if (row) this.#put(thing.machine, thing.id, row.state, JSON.stringify(thing.data), row.steps);
+    });
   }
 
   /** Stores the next state, `changes` to the data and the line of history together, then returns
@@ -204,193 +306,309 @@ export class Store {
       return null;
     }
     const before = thing.state;
+    const { machine, id } = thing;
     this.tx(() => {
       thing.state = next.state;
       Object.assign(thing.data, changes);
-      this.#run(
-        "UPDATE things SET state = ?, data = ? WHERE machine = ? AND id = ?",
-        thing.state,
-        JSON.stringify(thing.data),
-        thing.machine,
-        thing.id,
-      );
-      if (before !== thing.state) this.record(thing.machine, thing.id, event, before, thing.state);
+      // How many lines of history it has is kept with it, the new one counted. The frontend keeps
+      // the history of every thing, each line once by its number.
+      const moves = before !== thing.state;
+      const had = this.#row(machine, id)?.steps ?? 0;
+      const steps = moves ? had + 1 : had;
+      this.#put(machine, id, thing.state, JSON.stringify(thing.data), steps);
+      if (moves) this.#line(machine, id, steps, event, before, thing.state);
       this.#say({ thing: copy(thing), event, from: before, effects: next.effects });
     });
     return next.effects;
   }
 
-  record(machine: string, id: string, event: string, before: string, after: string): void {
+  #line(
+    machine: string,
+    id: string,
+    seq: number,
+    event: string,
+    before: string,
+    after: string,
+  ): void {
     const at = iso(this.now());
-    this.tx(() => {
-      const { seq } = this.#row<{ seq: number }>(
-        "SELECT COALESCE(MAX(seq), 0) + 1 AS seq FROM history WHERE machine = ? AND id = ?",
-        machine,
-        id,
-      )!;
-      this.#run(
-        "INSERT INTO history VALUES (?, ?, ?, ?, ?, ?, ?)",
-        machine,
-        id,
-        seq,
-        event,
-        before,
-        after,
-        at,
-      );
-      this.report("transition", { machine, id, seq, event, from: before, to: after, at });
-    });
+    if (this.#historyOf.has(machine))
+      this.#db.insert(history).values({ machine, id, event, toState: after }).run();
+    this.report("transition", { machine, id, seq, event, from: before, to: after, at });
   }
 
+  /** How it went, for one whose history is read back; it raises for any other. */
   history(machine: string, id: string): [event: string, to: string][] {
-    return this.#rows<{ event: string; toState: string }>(
-      "SELECT event, toState FROM history WHERE machine = ? AND id = ? ORDER BY seq",
-      machine,
-      id,
-    ).map((r) => [r.event, r.toState]);
+    this.#live();
+    if (!this.#historyOf.has(machine))
+      throw new Error(`the history of ${machine} is not kept here`);
+    const where = and(eq(history.machine, machine), eq(history.id, id));
+    const rows = this.#db.select().from(history).where(where).orderBy(asc(history.n)).all();
+    return rows.map((r) => [r.event, r.toState]);
   }
 
   // The figures a strategy keeps the history of.
 
-  addPoint(strategy: string, field: string, value: number): boolean {
-    const [last] = this.points(strategy, field, "", 1);
-    if (last?.[1] === value) return false;
-    const now = this.now();
-    this.#run(
-      "INSERT OR REPLACE INTO points VALUES (?, ?, ?, ?)",
-      strategy,
-      field,
-      iso(now),
-      value,
-    );
-    const before = iso(plus(now, -KEPT_DAYS * 86_400));
-    this.#run(
-      "DELETE FROM points WHERE strategy = ? AND field = ? AND at < ?",
-      strategy,
-      field,
-      before,
-    );
-    return true;
+  /** Keeps a point, unless the figure is as it was last; when it is of, or null. */
+  addPoint(strategy: string, field: string, value: number): string | null {
+    this.#live();
+    const figure = and(eq(lastPoints.strategy, strategy), eq(lastPoints.field, field));
+    const last = this.#db.select().from(lastPoints).where(figure).get();
+    if (last?.value === value) return null;
+    const at = iso(this.now());
+    this.tx(() => {
+      this.#db
+        .insert(lastPoints)
+        .values({ strategy, field, value })
+        .onConflictDoUpdate({ target: [lastPoints.strategy, lastPoints.field], set: { value } })
+        .run();
+      // Every point is kept here too, so that a course read back has all that is not in D1 yet.
+      this.#db
+        .insert(points)
+        .values({ strategy, field, at, value })
+        .onConflictDoUpdate({ target: [points.strategy, points.field, points.at], set: { value } })
+        .run();
+      this.report("point", { strategy, name: field, at, value });
+    });
+    return at;
   }
 
   dropPoints(strategy: string): void {
-    this.#run("DELETE FROM points WHERE strategy = ?", strategy);
+    this.tx(() => {
+      this.#db.delete(lastPoints).where(eq(lastPoints.strategy, strategy)).run();
+      this.#db.delete(points).where(eq(points.strategy, strategy)).run();
+      this.#db.delete(courses).where(eq(courses.strategy, strategy)).run();
+      this.report("dropPoints", { strategy });
+    });
+    const drops = this.#drops.get(strategy) ?? 0;
+    this.#drops.set(strategy, drops + 1);
   }
 
-  /** The newest since then, at most so many, the oldest first. */
-  points(strategy: string, field: string, since: string, most: number): [string, number][] {
-    return this.#rows<{ at: string; value: number }>(
-      "SELECT at, value FROM points WHERE strategy = ? AND field = ? AND at >= ? ORDER BY at DESC LIMIT ?",
-      strategy,
-      field,
-      since,
-      most,
-    )
-      .map((r): [string, number] => [r.at, r.value])
-      .reverse();
+  /** The newest since then, at most so many, the oldest first. D1 is read once for a figure, and again
+   * only for more than it was read for: a strategy may ask at every call, and D1 counts every row
+   * read. Every point the engine keeps is kept here as well. */
+  async points(
+    strategy: string,
+    field: string,
+    since: string,
+    most: number,
+  ): Promise<[string, number][]> {
+    this.#live();
+    const answered = this.#answered(strategy, field, since, most);
+    if (!answered) await this.#readCourse(strategy, field, since, most);
+    this.#live();
+    const figure = and(eq(points.strategy, strategy), eq(points.field, field));
+    const rows = this.#db
+      .select()
+      .from(points)
+      .where(and(figure, gte(points.at, since)))
+      .orderBy(desc(points.at))
+      .limit(most)
+      .all();
+    return rows.reverse().map((r) => [r.at, r.value]);
+  }
+
+  /** Whether what is here answers it: it is whole from then, or D1 answered with as many as were
+   * asked for and there are at least that many here, all newer than any it did not send. */
+  #answered(strategy: string, field: string, since: string, most: number): boolean {
+    const ofCourse = and(eq(courses.strategy, strategy), eq(courses.field, field));
+    const course = this.#db.select().from(courses).where(ofCourse).get();
+    if (!course) return false;
+    if (course.since <= since) return true;
+    if (!course.cut) return false;
+    const ofFigure = and(eq(points.strategy, strategy), eq(points.field, field));
+    const held = this.#db.select({ n: count() }).from(points).where(ofFigure).get();
+    return (held?.n ?? 0) >= most;
+  }
+
+  /** A figure's course from D1, kept here with what the engine kept itself. */
+  async #readCourse(strategy: string, field: string, since: string, most: number): Promise<void> {
+    const drops = this.#drops.get(strategy) ?? 0;
+    const kept = await this.#read(strategy, field, since, most);
+    // Taken off while it was read: what was read is of no strategy any more.
+    if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
+    const rows = kept.map(([at, value]) => ({ strategy, field, at, value }));
+    // Cut at `most`, it is whole only from its oldest point on.
+    const cut = kept.length >= most;
+    const from = cut ? kept[0]![0] : since;
+    this.tx(() => {
+      for (const part of inParts(rows))
+        this.#db.insert(points).values(part).onConflictDoNothing().run();
+      this.#db
+        .insert(courses)
+        .values({ strategy, field, since: from, cut })
+        .onConflictDoUpdate({
+          target: [courses.strategy, courses.field],
+          set: { since: from, cut },
+        })
+        .run();
+    });
+  }
+
+  /** Numbers given out from now on are above this one. */
+  atLeast(name: string, n: number): void {
+    this.#live();
+    this.#db
+      .insert(counters)
+      .values({ name, value: n })
+      .onConflictDoUpdate({
+        target: counters.name,
+        set: { value: sql`max(${counters.value}, excluded.value)` },
+      })
+      .run();
   }
 
   next(name: string): number {
-    return this.#row<{ value: number }>(
-      "INSERT INTO counters VALUES (?, 1001) ON CONFLICT DO UPDATE SET value = value + 1 RETURNING value",
-      name,
-    )!.value;
+    this.#live();
+    const row = this.#db.select().from(counters).where(eq(counters.name, name)).get();
+    const value = Math.max(row?.value ?? 0, 1000) + 1;
+    this.#db
+      .insert(counters)
+      .values({ name, value })
+      .onConflictDoUpdate({ target: counters.name, set: { value } })
+      .run();
+    return value;
   }
 
   // What the frontend is told.
 
   report<U extends Upload["kind"]>(kind: U, data: Extract<Upload, { kind: U }>["data"]): void {
-    const id = "id" in data ? data.id : "";
+    const id = "id" in data ? String(data.id) : "";
+    this.#add(kind, id, JSON.stringify(data));
+  }
+  /** What is kept of a thing, as it is now. */
+  #keep(machine: string, id: string, data: string): void {
+    this.#add("thing", `${machine}/${id}`, data);
+  }
+  #add(kind: string, id: string, data: string): void {
     this.tx(() => {
-      if (REPLACED.has(kind))
-        this.#run("DELETE FROM outbox WHERE kind = ? AND id = ? AND state = 'buffered'", kind, id);
-      this.#run(
-        "INSERT INTO outbox (state, kind, id, data) VALUES (?, ?, ?, ?)",
-        initial("upload"),
-        kind,
-        id,
-        JSON.stringify(data),
-      );
+      if (REPLACED.has(kind)) {
+        const same = and(eq(outbox.kind, kind), eq(outbox.id, id), eq(outbox.state, "buffered"));
+        this.#db.delete(outbox).where(same).run();
+      }
+      const rev = this.#markOf("rev") + 1;
+      this.#mark("rev", rev);
+      this.#db
+        .insert(outbox)
+        .values({ rev, state: initial("upload"), kind, id, data })
+        .run();
     });
-    this.reported();
+    if (!KEPT_ONLY.includes(kind)) this.reported();
   }
 
   /** Moves every report the event concerns; one that is stored at the frontend goes. */
   uploads(event: string): void {
-    for (const { state } of this.#rows<{ state: string }>("SELECT DISTINCT state FROM outbox")) {
-      const next = this.step("upload", state, event);
-      if (next === null) continue;
-      if (next.effects.includes("deleteLocalCopy"))
-        this.#run("DELETE FROM outbox WHERE state = ?", state);
-      else this.#run("UPDATE outbox SET state = ? WHERE state = ?", next.state, state);
-    }
+    this.tx(() => {
+      const states = this.#db.selectDistinct({ state: outbox.state }).from(outbox).all();
+      for (const { state } of states) {
+        const next = this.step("upload", state, event);
+        if (next === null) continue;
+        const inState = eq(outbox.state, state);
+        if (next.effects.includes("deleteLocalCopy")) this.#db.delete(outbox).where(inState).run();
+        else this.#db.update(outbox).set({ state: next.state }).where(inState).run();
+      }
+    });
   }
 
   /** The oldest reports, at most this many and this large, now on their way. */
   takeUploads(count: number, size: number): Upload[] {
+    const next = this.step("upload", "buffered", "LINK_UP")!;
     return this.tx(() => {
+      const waiting = this.#db
+        .select()
+        .from(outbox)
+        .where(eq(outbox.state, "buffered"))
+        .orderBy(asc(outbox.rev))
+        .limit(count)
+        .all();
       const out: Upload[] = [];
-      const next = this.step("upload", "buffered", "LINK_UP")!;
+      const taken: number[] = [];
       let left = size;
-      for (const r of this.#rows<{ rev: number; kind: string; data: string }>(
-        "SELECT rev, kind, data FROM outbox WHERE state = 'buffered' ORDER BY rev LIMIT ?",
-        count,
-      )) {
+      for (const r of waiting) {
         left -= r.data.length;
         if (left < 0 && out.length) break;
         out.push({ rev: r.rev, kind: r.kind, data: JSON.parse(r.data) as unknown } as Upload);
-        this.#run("UPDATE outbox SET state = ? WHERE rev = ?", next.state, r.rev);
+        taken.push(r.rev);
       }
+      for (const part of inParts(taken))
+        this.#db.update(outbox).set({ state: next.state }).where(inArray(outbox.rev, part)).run();
       return out;
     });
   }
 
   waitingUploads(): number {
-    return this.#row<{ n: number }>("SELECT COUNT(*) AS n FROM outbox")!.n;
+    this.#live();
+    const row = this.#db.select({ n: count() }).from(outbox).get();
+    return row?.n ?? 0;
+  }
+
+  /** How many reports wait that are a reason to call the frontend now. */
+  urgentUploads(): number {
+    this.#live();
+    const where = and(eq(outbox.state, "buffered"), notInArray(outbox.kind, KEPT_ONLY));
+    const row = this.#db.select({ n: count() }).from(outbox).where(where).get();
+    return row?.n ?? 0;
   }
 
   // Submitted packages, which never change.
 
   addPackage(p: Package): boolean {
-    return (
-      this.#run(
-        "INSERT OR IGNORE INTO packages VALUES (?, ?, ?, ?)",
-        p.seq,
-        p.id,
-        p.package,
-        JSON.stringify(p),
-      ) > 0
-    );
+    this.#live();
+    const there = this.#db.select().from(packages).where(eq(packages.id, p.id)).get();
+    if (there) return false;
+    const row = { id: p.id, seq: p.seq, package: p.package, data: JSON.stringify(p) };
+    this.tx(() => {
+      this.#db.insert(packages).values(row).run();
+      const last = this.#markOf("lastPackage");
+      this.#mark("lastPackage", Math.max(last, p.seq));
+    });
+    return true;
   }
 
   package(id: string): Package | null {
-    const row = this.#row<{ data: string }>("SELECT data FROM packages WHERE id = ?", id);
-    return row && (JSON.parse(row.data) as Package);
+    this.#live();
+    const row = this.#db.select().from(packages).where(eq(packages.id, id)).get();
+    return row ? (JSON.parse(row.data) as Package) : null;
   }
 
   /** Nothing of a draft is kept: its files, its state, what became of it. */
   forgetPackage(id: string): void {
     this.tx(() => {
-      this.#run("DELETE FROM packages WHERE id = ?", id);
-      this.#run("DELETE FROM history WHERE machine = 'packageVersion' AND id = ?", id);
-      this.#run("DELETE FROM things WHERE machine = 'packageVersion' AND id = ?", id);
+      this.#db.delete(packages).where(eq(packages.id, id)).run();
+      const lines = and(eq(history.machine, "packageVersion"), eq(history.id, id));
+      this.#db.delete(history).where(lines).run();
+      const kept = this.#row("packageVersion", id);
+      if (!kept) return;
+      const thing = and(eq(things.machine, "packageVersion"), eq(things.id, id));
+      this.#db.delete(things).where(thing).run();
+      const key = `packageVersion/${id}`;
+      this.#keep(
+        "packageVersion",
+        id,
+        `{"id":${JSON.stringify(key)},"state":"","data":null,"gone":true}`,
+      );
     });
   }
 
   versionsOf(name: string): string[] {
-    return this.#rows<{ id: string }>(
-      "SELECT id FROM packages WHERE package = ? ORDER BY seq",
-      name,
-    ).map((r) => r.id);
+    this.#live();
+    const rows = this.#db
+      .select({ id: packages.id })
+      .from(packages)
+      .where(eq(packages.package, name))
+      .orderBy(asc(packages.seq))
+      .all();
+    return rows.map((r) => r.id);
   }
 
   /** Notes that this one was handed over and is no version, so that it is not asked for again. */
-  passPackage(seq: number, given: unknown): void {
-    const row = [seq, `passed over ${seq}`, "", JSON.stringify(given)];
-    this.#run("INSERT OR IGNORE INTO packages VALUES (?, ?, ?, ?)", ...row);
+  passPackage(seq: number, _given: unknown): void {
+    this.#live();
+    const last = this.#markOf("lastPackage");
+    this.#mark("lastPackage", Math.max(last, seq));
   }
 
   lastPackage(): number {
-    return this.#row<{ n: number }>("SELECT COALESCE(MAX(seq), 0) AS n FROM packages")!.n;
+    this.#live();
+    return this.#markOf("lastPackage");
   }
 }

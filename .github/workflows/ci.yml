@@ -122,4 +122,4 @@ jobs:
           sleep 10
           docker logs engine
           test "$(docker inspect -f '{{.State.Running}}' engine)" = true
-          docker logs engine 2>&1 | grep -qE "sync: (ENOTFOUND|EAI_AGAIN|ConnectionRefused)"
+          docker logs engine 2>&1 | grep -qE "cannot start yet: .*(ENOTFOUND|EAI_AGAIN|ConnectionRefused)"

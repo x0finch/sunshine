@@ -7,10 +7,12 @@
 // deploy fail, the engine that runs is heard as before. Once it is deployed the credential becomes
 // the one the release was given, and the sessions given for another end.
 import { createHash } from "node:crypto";
+import { engineCredential } from "../../packages/shared/src/credential.ts";
 
-/** A credential as Better Auth keeps one: its SHA-256 in base64url. */
-const hashOf = (credential: string): string =>
-  createHash("sha256").update(credential).digest("base64url");
+/** The credential the engine shows for this ENGINE_TOKEN, as Better Auth keeps one: its SHA-256 in
+ * base64url. */
+const hashOf = (token: string): string =>
+  createHash("sha256").update(engineCredential(token)).digest("base64url");
 
 export function before(engineToken: string, now = Date.now()): string {
   const key = hashOf(engineToken);

@@ -9,6 +9,7 @@ import {
   engineLine,
   engineLink,
   logs,
+  points,
   notices,
   phones,
   pushes,
@@ -164,12 +165,22 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
+  // A figure's every point is kept for a week; of what is older, `metrics` has one an hour.
+  const week = iso(at - 7 * 86_400_000);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
+    ),
+    // A thousand at a time, as D1 asks of a large delete; ten thousand a day is more than its
+    // figures keep.
+    ...Array.from({ length: 10 }, () =>
+      db.run(
+        sql`DELETE FROM ${points} WHERE (strategy, name, at) IN
+            (SELECT strategy, name, at FROM ${points} WHERE at < ${week} ORDER BY at LIMIT 1000)`,
+      ),
     ),
   ]);
 }

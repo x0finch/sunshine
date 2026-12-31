@@ -13,26 +13,17 @@ const OLD = {
 
 /** Has the storage hold the trader as an engine of that time left it: with a manifest of its own form. */
 function age(s: Stage): void {
-  const db = new Database(join(s.config.data, "engine.db"));
-  const change = (table: string, where: string, edit: (data: Json) => void): void => {
-    const row = db.query(`SELECT data FROM ${table} WHERE ${where}`).get() as { data: string };
-    const data = JSON.parse(row.data) as Json;
-    edit(data);
-    db.query(`UPDATE ${table} SET data = ? WHERE ${where}`).run(JSON.stringify(data));
-  };
-  change("packages", "id = 'trader@1'", ({ files }) => {
-    files["manifest.json"] = JSON.stringify(OLD);
-    files["ui.json"] = "{}";
-    delete files["page.html"];
-  });
-  change("things", "machine = 'strategyRun' AND id = 'trader'", (d) =>
+  const { files } = s.front.packages.find((p) => p.id === "trader@1")!;
+  files["manifest.json"] = JSON.stringify(OLD);
+  files["ui.json"] = "{}";
+  delete files["page.html"];
+  s.front.edit("strategyRun", "trader", (d) =>
     Object.assign(d, {
       manifest: OLD,
       ...{ own: "holding", own_label: "持仓中", report: { a: 1 }, memory: { a: 1 }, metrics: [] },
       todo: [["order", [{ id: "1" }], 0]],
     }),
   );
-  db.close();
 }
 
 play("a strategy the engine can no longer run is taken off, and the owner is told", async (s) => {
@@ -112,22 +103,13 @@ play(
     await s.trading();
     await s.buy();
     await s.crash();
-    const db = new Database(join(s.config.data, "engine.db"));
-    const rows = db
-      .query("SELECT machine, id, data FROM things WHERE machine IN ('exchangeKey', 'order')")
-      .all() as { machine: string; id: string; data: string }[];
-    for (const { machine, id, data } of rows) {
-      const of = JSON.parse(data) as Json;
-      const named = machine === "order" ? of.shown : of;
-      named.service = named.capability;
-      delete named.capability;
-      db.query("UPDATE things SET data = ? WHERE machine = ? AND id = ?").run(
-        JSON.stringify(of),
-        machine,
-        id,
-      );
-    }
-    db.close();
+    for (const { thing } of [...s.front.kept.values()])
+      if (thing.machine === "exchangeKey" || thing.machine === "order")
+        s.front.edit(thing.machine, thing.id, (of) => {
+          const named = thing.machine === "order" ? of.shown : of;
+          named.service = named.capability;
+          delete named.capability;
+        });
     await s.up();
     expect((await s.order("void")).note).toBe("引擎读不懂这张单存下的样子");
     const keys = s.front.ids("key");
@@ -138,8 +120,10 @@ play(
   },
 );
 
-/** Has the storage be as an engine left it that wrote names with an underscore. */
+/** Has the disk be as an engine left it that wrote names with an underscore, and kept its things there
+ * and not at the frontend: the first engine that keeps them at the frontend brings them over. */
 function underscore(s: Stage): void {
+  s.toOldDisk();
   const snake = (name: string): string => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
   const old = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(old);
@@ -194,10 +178,9 @@ play("what an engine stored with underscores in its names is read as it is now",
   expect(await s.ask("lift", "engine")).toMatchObject(DONE);
   await s.sign(waiting);
   await s.order("filled");
-  const db = new Database(join(s.config.data, "engine.db"));
-  const machines = db.query("SELECT DISTINCT machine FROM things ORDER BY machine").all() as Json[];
-  expect(machines.map((m) => m.machine).filter((m: string) => m.includes("_"))).toEqual([]);
-  db.close();
+  const machines = [...s.front.kept.values()].map((k) => k.thing.machine);
+  expect(machines.filter((m) => m.includes("_"))).toEqual([]);
+  expect(s.front.imported).toBe(true);
 });
 
 play(

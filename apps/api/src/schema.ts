@@ -175,6 +175,8 @@ export const requests = sqliteTable(
     answer: text().notNull().default(""),
     deadline: text().notNull(),
     createdAt: text().notNull(),
+    /** To which engine it was handed, by the number that engine was given; null while to none. */
+    handedTo: integer(),
   },
   (t) => [index("requests_state").on(t.state, t.deadline)],
 );
@@ -191,6 +193,30 @@ export const engineLink = sqliteTable("engineLink", {
   id: text().primaryKey(),
   state: text().notNull(),
   lastSeen: text().notNull(),
+});
+
+/** What the engine keeps: every thing that has a state, as it stands now (0012_engine.sql). */
+export const engineThings = sqliteTable(
+  "engineThings",
+  {
+    machine: text().notNull(),
+    id: text().notNull(),
+    state: text().notNull(),
+    /** JSON. */
+    data: text().notNull(),
+    rev: integer().notNull(),
+    /** How many lines of its history there are. */
+    steps: integer().notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.machine, t.id] })],
+);
+
+/** Which engine is the one, by the number each is given when it starts. */
+export const engineGeneration = sqliteTable("engineGeneration", {
+  id: text().primaryKey(),
+  generation: integer().notNull(),
+  /** When what an engine kept on its own disk came over; null until then. */
+  importedAt: text(),
 });
 
 export const engineLine = sqliteTable("engineLine", {
@@ -242,6 +268,18 @@ export const metrics = sqliteTable(
     value: real().notNull(),
   },
   (t) => [primaryKey({ columns: [t.strategy, t.name, t.at] })],
+);
+
+/** Every point of a figure whose course a strategy keeps, for a week (0012_engine.sql). */
+export const points = sqliteTable(
+  "points",
+  {
+    strategy: text().notNull(),
+    name: text().notNull(),
+    at: text().notNull(),
+    value: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.strategy, t.name, t.at] }), index("points_at").on(t.at)],
 );
 
 export const logs = sqliteTable(

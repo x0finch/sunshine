@@ -1,6 +1,5 @@
 // The engine put together: one process, one thread, connecting out and opening no port.
 import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
 import { capabilityOf } from "@sunshine/capabilities/tools";
 import type { SyncAnswer, SyncBody } from "@sunshine/shared/records";
 import { Box, type StartBox } from "./box/box.ts";
@@ -13,6 +12,8 @@ import { checkOwner } from "./owner/owner.ts";
 import { Runs } from "./runs/runs.ts";
 import { Seal } from "./keys/seal.ts";
 import { Store } from "./store/store.ts";
+import { Kept, Superseded } from "./store/kept.ts";
+import { fromDisk } from "./store/older.ts";
 import type { CommandData } from "./store/things.ts";
 import { Bell, logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
 import { Capabilities } from "./capabilities/capabilities.ts";
@@ -26,6 +27,8 @@ import { markOf } from "./watchdog.ts";
 const log = logger("engine");
 const MOST_UPLOADS = 300;
 const MOST_BYTES = 700_000;
+/** How often bringing over what an engine before kept is tried before this engine stops. */
+const MOST_BRINGS = 10;
 
 export class Engine {
   readonly config: Config;
@@ -47,6 +50,8 @@ export class Engine {
   readonly pass: Pass;
   /** Its line to the frontend, over which it hears that there is something to fetch. */
   readonly line: Line;
+  /** What it keeps at the frontend, and only there. */
+  readonly kept: Kept;
   /** Rings when there is a reason to call the frontend now: it said so, or there is something to
    * tell it. */
   readonly #call = new Bell();
@@ -61,12 +66,14 @@ export class Engine {
     /** How a line to the frontend is opened; Bun's WebSocket where nothing else is said. */
     dial?: Dial,
   ) {
-    const data = config.prepare();
+    config.prepare();
     this.config = config;
     this.#http = http;
-    this.store = new Store(join(data, "engine.db"), now);
-    this.#seal = new Seal(join(data, "seal.key"));
     const { signal } = this.#tasks;
+    this.pass = new Pass(config, http, signal);
+    this.kept = new Kept(config, http, this.pass, signal);
+    this.store = new Store(now, (...asked) => this.kept.points(...asked));
+    this.#seal = Seal.of(config.token);
     const { store } = this;
     const door = new Door(http, now, signal, find);
     const start: StartBox = (files) => Box.start(files, config, confined);
@@ -92,7 +99,6 @@ export class Engine {
       asked: (id: string) => this.runs.show(id, "asked"),
       glanced: (ids: string[]) => ids.forEach((id) => this.runs.show(id, "glanced")),
     };
-    this.pass = new Pass(config, http, signal);
     this.line = new Line(config, this.pass, heard, signal, dial);
     listen(this);
   }
@@ -121,25 +127,16 @@ export class Engine {
   /** One exchange with the frontend. False when it did not take place. */
   async sync(): Promise<boolean> {
     const uploads = this.store.takeUploads(MOST_UPLOADS, MOST_BYTES);
-    const body: SyncBody = { after: this.store.lastPackage(), uploads };
+    const { generation } = this.store;
+    const body: SyncBody = { after: this.store.lastPackage(), uploads, generation };
     let answer: SyncAnswer;
     try {
-      const session = await this.pass.held();
-      const r = await this.#http(`${this.config.url}/engine/sync`, {
-        method: "POST",
-        body: JSON.stringify(body),
-        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
-        redirect: "manual",
-        signal: AbortSignal.any([this.#tasks.signal, AbortSignal.timeout(20_000)]),
-      });
-      // Its session is over: the next call shows the credential again.
-      if (r.status === 401) this.pass.refused(session);
-      if (r.status !== 200) throw new NoAnswer(`the frontend answered ${r.status}`);
-      answer = (await r.json()) as SyncAnswer;
+      answer = await this.kept.call<SyncAnswer>("/engine/sync", { method: "POST", body });
       if (!Array.isArray(answer.packages) || !Array.isArray(answer.requests))
         throw new NoAnswer("the frontend answered something else");
     } catch (e) {
       if (this.#tasks.signal.aborted) return false;
+      if (e instanceof Superseded) throw e;
       const said = e instanceof NoAnswer || e instanceof NoSession;
       const what = said ? messageOf(e) : ((e as { code?: string }).code ?? nameOf(e));
       log.warn(`sync: ${what}`);
@@ -170,9 +167,82 @@ export class Engine {
 
   // Running.
 
+  /** Starts as the one engine and reads back what it kept; until the frontend answers, it asks again. */
+  async #load(): Promise<void> {
+    const alive = (): void => this.turned();
+    let failedBrings = 0;
+    const longest = this.config.pace.retry;
+    for (let wait = Math.min(1, longest); ; wait = Math.min(wait * 2, longest)) {
+      this.turned();
+      try {
+        const begun = await this.kept.begin();
+        // The first engine that keeps it at the frontend brings over what the one before kept on
+        // its disk, and starts again: as the one engine, with what it brought.
+        if (!begun.imported) {
+          try {
+            await this.#bringOver(begun.generation);
+          } catch (e) {
+            failedBrings += 1;
+            if (failedBrings >= MOST_BRINGS) await this.#giveUp(e);
+            throw e;
+          }
+          continue;
+        }
+        const kept = await this.kept.read(begun, alive);
+        this.store.load(kept);
+        // What an engine before was handed and may have sent is looked up, before anything else.
+        for (const { request, assertion } of begun.handed)
+          await this.orders.handedBefore(request, assertion);
+        for (const { kind, data } of this.#untold.splice(0)) {
+          // A message it had not told keeps its number, and no new one is given it.
+          if (kind === "notice") {
+            const { id } = data as { id?: unknown };
+            const digits = String(id).slice(1);
+            const n = Number(digits);
+            if (Number.isSafeInteger(n)) this.store.atLeast("notice", n);
+          }
+          this.store.report(kind as never, data as never);
+        }
+        return;
+      } catch (e) {
+        if (this.#tasks.signal.aborted) throw e;
+        log.warn(`cannot start yet: ${messageOf(e)}`);
+      }
+      await sleep(wait, this.#tasks.signal);
+    }
+  }
+
+  /** What an engine before kept could not be brought over, however often it was tried: this one
+   * does nothing more, so that D1 is not asked again and again, and keeps the watchdog quiet. The
+   * frontend tells the owner that the engine is gone; a human starts it again. */
+  async #giveUp(why: unknown): Promise<never> {
+    log.error(`what the engine before kept did not come over ${MOST_BRINGS} times; stopped`, why);
+    for (;;) {
+      this.turned();
+      await sleep(30, this.#tasks.signal);
+    }
+  }
+
+  /** What an engine before had not told the frontend: told once this one has started. */
+  #untold: { kind: string; data: unknown }[] = [];
+
+  /** Brings over once what an engine before kept on its disk; where there is none, that there is
+   * none. Raises when what came over is not as it was there, and nothing counts as brought. */
+  async #bringOver(generation: number): Promise<void> {
+    const found = await fromDisk(this.config.data, this.store.now(), this.#seal);
+    this.turned();
+    if (found !== null) {
+      await this.kept.bring(generation, found, () => this.turned());
+      log.info(`brought over ${found.things.length} things from the disk`);
+    }
+    await this.kept.brought(generation);
+    this.#untold = found?.untold ?? [];
+  }
+
   /** What a restart means, before anything new is taken. */
   async begin(): Promise<void> {
     await checkOwner(this.config);
+    await this.#load();
     this.store.uploads("RESTARTED");
     const mark = markOf(this.config.data);
     if (existsSync(mark)) {
@@ -211,13 +281,18 @@ export class Engine {
       this.turned();
       // Taken before the call: what comes up while it is on its way is a reason for the next.
       const rung = this.#call.next;
+      let superseded = false;
       const ok = await this.sync().catch((e: unknown) => {
-        if (!this.#tasks.signal.aborted) log.error("sync", e);
+        superseded = e instanceof Superseded;
+        if (!this.#tasks.signal.aborted && !superseded) log.error("sync", e);
         return false;
       });
+      if (superseded) return this.#standDown();
       this.backoff = ok ? 0 : Math.min(15, Math.max(1, this.backoff * 2));
       if (this.#tasks.signal.aborted) return;
-      const busy = ok && this.store.waitingUploads() > 0;
+      // More than one call takes, or what the frontend is to hear at once: called again soon.
+      const waiting = this.store.waitingUploads() >= MOST_UPLOADS || this.store.urgentUploads() > 0;
+      const busy = ok && waiting;
       if (busy) await sleep(0.1, this.#tasks.signal);
       else await this.#rest(ok ? rung : null);
     }
@@ -242,6 +317,17 @@ export class Engine {
       await (rung === null ? due : Promise.race([rung, due]));
       clock.abort();
     }
+  }
+
+  /** Another engine started after this one: this one does nothing more, and keeps quiet. Were it to
+   * end, the machine would only start it again, and it would take over from the one that runs. */
+  #standDown(): void {
+    log.error("another engine took over; this one does nothing more");
+    this.store.close();
+    void this.#tasks.stop();
+    void Promise.all([this.desk.stop(), this.runs.stop(), this.orders.stop()]);
+    // The watchdog would take one that does nothing for one that hangs.
+    setInterval(() => this.turned(), 30_000);
   }
 
   /** The dead-man's switch. */

@@ -28,6 +28,8 @@ export const PACE = {
   ping: 25,
   pong: 10,
   poll: 2,
+  /** The longest it waits before it tries to start again, as the frontend did not answer. */
+  retry: 15,
   /** The longest a strategy may take over one call. */
   call: 60,
   load: 60,
