@@ -9,7 +9,7 @@ import {
   engineLine,
   engineLink,
   logs,
-  points,
+  pointMinutes,
   notices,
   phones,
   pushes,
@@ -162,11 +162,24 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
   if (beat.length) await move(db, "engineLink", "engine", "BEAT_LOST");
 }
 
+/** Minutes of points deleted in one statement. */
+const MINUTES_AT_ONCE = 1000;
+/** The most deleted in a night: each is two rows written, its own and its index's, of the 100,000 a
+ * day D1 allows. A minute a figure is 1,440 a day. */
+const MINUTES_A_NIGHT = 10_000;
+
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
-  // A figure's every point is kept for a week; of what is older, `metrics` has one an hour.
-  const week = iso(at - 7 * 86_400_000);
+  // A figure's every point is kept for a week, a minute to a row; of what is older, `metrics` has
+  // one an hour. A thousand rows to a statement, as D1 asks of a large delete, and no more in a night
+  // than D1's writes of a day allow: what is left goes the next night.
+  const week = iso(at - 7 * 86_400_000).slice(0, 16);
+  const counted = await db.get<{ n: number }>(
+    sql`SELECT count(*) n FROM ${pointMinutes} WHERE minute < ${week}`,
+  );
+  const oldMinutes = counted?.n ?? 0;
+  const parts = Math.ceil(Math.min(oldMinutes, MINUTES_A_NIGHT) / MINUTES_AT_ONCE);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
@@ -174,12 +187,11 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
     ),
-    // A thousand at a time, as D1 asks of a large delete; ten thousand a day is more than its
-    // figures keep.
-    ...Array.from({ length: 10 }, () =>
+    ...Array.from({ length: parts }, () =>
       db.run(
-        sql`DELETE FROM ${points} WHERE (strategy, name, at) IN
-            (SELECT strategy, name, at FROM ${points} WHERE at < ${week} ORDER BY at LIMIT 1000)`,
+        sql`DELETE FROM ${pointMinutes} WHERE (strategy, name, minute) IN
+            (SELECT strategy, name, minute FROM ${pointMinutes} WHERE minute < ${week}
+             ORDER BY minute LIMIT ${MINUTES_AT_ONCE})`,
       ),
     ),
   ]);

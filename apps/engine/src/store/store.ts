@@ -6,10 +6,10 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, count, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
-import type { StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
+import type { PointMinute, StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
 import {
   SCHEMA,
@@ -33,9 +33,14 @@ const log = logger("engine.store");
 const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine"]);
 /** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
  * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
-const KEPT_ONLY = ["thing", "point", "dropPoints"];
+const KEPT_ONLY = ["thing", "points", "dropPoints"];
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
+/** The most of a figure's course given at once, in characters of JSON: a value may be 8 KB, and the
+ * engine has a few hundred megabytes for everything. */
+export const HISTORY_CHARACTERS = 2_000_000;
+/** The most of a figure's minute in one report, in characters of JSON: a call carries a million. */
+const MINUTE_PART_BYTES = 100_000;
 /** Rows written in one statement when what was kept is read back. */
 const ROWS_AT_ONCE = 500;
 
@@ -47,7 +52,12 @@ export type ReadPoints = (
   field: string,
   since: string,
   most: number,
-) => Promise<[string, number][]>;
+) => Promise<ReadBack>;
+/** A figure's course as it is read back, the oldest first; `cut` where there is more before it. */
+export interface ReadBack {
+  points: [string, unknown][];
+  cut: boolean;
+}
 /** What the engine reads back when it starts. */
 export interface Loaded {
   generation: number;
@@ -95,7 +105,10 @@ export class Store {
   /** What is to be done once it is all stored. */
   #afterwards: (() => void)[] = [];
 
-  constructor(now: () => Date, read: ReadPoints = () => Promise.resolve([])) {
+  constructor(
+    now: () => Date,
+    read: ReadPoints = () => Promise.resolve({ points: [], cut: false }),
+  ) {
     this.now = now;
     this.#read = read;
     // A folder of its own that only this user may enter: package code runs under other users. Not
@@ -349,8 +362,10 @@ export class Store {
   // The figures a strategy keeps the history of.
 
   /** Keeps a point, unless the figure is as it was last; when it is of, or null. */
-  addPoint(strategy: string, field: string, value: number): string | null {
+  addPoint(strategy: string, field: string, said: unknown): string | null {
     this.#live();
+    // Whatever the strategy holds in the field: kept as JSON, and compared as JSON.
+    const value = JSON.stringify(said);
     const figure = and(eq(lastPoints.strategy, strategy), eq(lastPoints.field, field));
     const last = this.#db.select().from(lastPoints).where(figure).get();
     if (last?.value === value) return null;
@@ -361,15 +376,52 @@ export class Store {
         .values({ strategy, field, value })
         .onConflictDoUpdate({ target: [lastPoints.strategy, lastPoints.field], set: { value } })
         .run();
-      // Every point is kept here too, so that a course read back has all that is not in D1 yet.
+      // Kept here until its minute is over, and sent then with the rest of that minute.
+      const minute = at.slice(0, 16);
       this.#db
         .insert(points)
-        .values({ strategy, field, at, value })
+        .values({ strategy, field, at, value, minute, sent: false })
         .onConflictDoUpdate({ target: [points.strategy, points.field, points.at], set: { value } })
         .run();
-      this.report("point", { strategy, name: field, at, value });
     });
     return at;
+  }
+
+  /** Reports every minute that is over of the points not sent yet, a figure's minute in one: D1
+   * writes a figure at most once a minute, however often the engine calls. What is said in a minute
+   * that is not over waits for it. */
+  closeMinutes(): void {
+    this.#live();
+    const current = iso(this.now()).slice(0, 16);
+    const due = and(eq(points.sent, false), lt(points.minute, current));
+    this.tx(() => {
+      const rows = this.#db
+        .select()
+        .from(points)
+        .where(due)
+        .orderBy(asc(points.strategy), asc(points.field), asc(points.minute), asc(points.at))
+        .all();
+      // A figure's minute in one report, or in parts where it is too large for one: the frontend
+      // takes them in, one after the other, as one minute.
+      const parts: PointMinute[] = [];
+      let size = 0;
+      for (const r of rows) {
+        const last = parts.at(-1);
+        const point: [string, unknown] = [r.at, JSON.parse(r.value) as unknown];
+        const pointSize = r.at.length + r.value.length + 4;
+        const sameMinute =
+          last?.strategy === r.strategy && last.name === r.field && last.minute === r.minute;
+        if (sameMinute && size + pointSize <= MINUTE_PART_BYTES) {
+          last.points.push(point);
+          size += pointSize;
+          continue;
+        }
+        parts.push({ strategy: r.strategy, name: r.field, minute: r.minute, points: [point] });
+        size = pointSize;
+      }
+      for (const part of parts) this.report("points", part);
+      this.#db.update(points).set({ sent: true }).where(due).run();
+    });
   }
 
   dropPoints(strategy: string): void {
@@ -391,20 +443,20 @@ export class Store {
     field: string,
     since: string,
     most: number,
-  ): Promise<[string, number][]> {
+  ): Promise<[string, unknown][]> {
     this.#live();
     const answered = this.#answered(strategy, field, since, most);
     if (!answered) await this.#readCourse(strategy, field, since, most);
     this.#live();
-    const figure = and(eq(points.strategy, strategy), eq(points.field, field));
-    const rows = this.#db
-      .select()
-      .from(points)
-      .where(and(figure, gte(points.at, since)))
-      .orderBy(desc(points.at))
-      .limit(most)
-      .all();
-    return rows.reverse().map((r) => [r.at, r.value]);
+    // The newest first, as many as fit in what a strategy is given at once: a value may be 8 KB.
+    const rows = this.#db.all<{ at: string; value: string }>(
+      sql`SELECT at, value FROM (
+            SELECT at, value, sum(length(at) + length(value) + 6) OVER (ORDER BY at DESC) given
+            FROM ${points} WHERE strategy = ${strategy} AND field = ${field} AND at >= ${since}
+            ORDER BY at DESC LIMIT ${most})
+          WHERE given <= ${HISTORY_CHARACTERS} ORDER BY at DESC`,
+    );
+    return rows.reverse().map((r): [string, unknown] => [r.at, JSON.parse(r.value)]);
   }
 
   /** Whether what is here answers it: it is whole from then, or D1 answered with as many as were
@@ -415,20 +467,28 @@ export class Store {
     if (!course) return false;
     if (course.since <= since) return true;
     if (!course.cut) return false;
-    const ofFigure = and(eq(points.strategy, strategy), eq(points.field, field));
-    const held = this.#db.select({ n: count() }).from(points).where(ofFigure).get();
-    return (held?.n ?? 0) >= most;
+    // Cut, what is here is all newer than what was not given: enough of it answers any earlier since.
+    const held = this.#db.get<{ n: number; size: number | null }>(
+      sql`SELECT count(*) n, sum(length(at) + length(value) + 6) size FROM ${points}
+          WHERE strategy = ${strategy} AND field = ${field}`,
+    );
+    return (held?.n ?? 0) >= most || (held?.size ?? 0) >= HISTORY_CHARACTERS;
   }
 
   /** A figure's course from D1, kept here with what the engine kept itself. */
   async #readCourse(strategy: string, field: string, since: string, most: number): Promise<void> {
     const drops = this.#drops.get(strategy) ?? 0;
-    const kept = await this.#read(strategy, field, since, most);
+    const readBack = await this.#read(strategy, field, since, most);
     // Taken off while it was read: what was read is of no strategy any more.
     if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
-    const rows = kept.map(([at, value]) => ({ strategy, field, at, value }));
-    // Cut at `most`, it is whole only from its oldest point on.
-    const cut = kept.length >= most;
+    const kept = readBack.points;
+    const rows = kept.map(([at, said]) => {
+      const minute = at.slice(0, 16);
+      const value = JSON.stringify(said);
+      return { strategy, field, at, value, minute, sent: true };
+    });
+    // Cut where there was more, it is whole only from its oldest point on.
+    const cut = readBack.cut && kept.length > 0;
     const from = cut ? kept[0]![0] : since;
     this.tx(() => {
       for (const part of inParts(rows))

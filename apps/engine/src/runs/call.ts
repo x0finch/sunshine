@@ -1,5 +1,6 @@
 // One call into a strategy: it sees a snapshot, and what it did is stored whole or not at all.
 import { paramsOf, type Manifest } from "@sunshine/strategy/package";
+import { MOST_POINT_BYTES } from "@sunshine/shared/records";
 import { granted } from "@sunshine/strategy/use";
 import type { Said } from "../box/box.ts";
 import type { Capabilities } from "../capabilities/capabilities.ts";
@@ -35,6 +36,8 @@ export class Calls {
   readonly #store: Store;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
+  /** The figures, of each strategy, whose value is too large to keep now: it was told so. */
+  readonly #tooLarge = new Set<string>();
 
   constructor(
     ...[held, todos, health, capabilities, store]: [Held, Todos, Health, Capabilities, Store]
@@ -173,13 +176,25 @@ export class Calls {
     return rest;
   }
 
-  /** Notes every figure whose history is kept, when it changed. Null means that it is not known now. */
+  /** Notes every figure whose history is kept, when it changed: whatever the strategy holds in it.
+   * Only a number is drawn and counted. Nothing in it, or null, means that it is not known now. */
   #keep(run: Run, m: Manifest): void {
     const d = run.data;
     for (const [name, { history }] of Object.entries(m.state)) {
       const value = d.memory[name];
-      if (!history || typeof value !== "number") continue;
+      if (!history || value === undefined || value === null) continue;
+      const size = bytes(value);
+      const figure = `${run.id}/${name}`;
+      // Told once when it grows too large, not at every call: each line is written to D1.
+      if (size > MOST_POINT_BYTES) {
+        const told = `${name} 的值有 ${size} 字节，超过 ${MOST_POINT_BYTES} 字节，没有记进历史`;
+        if (!this.#tooLarge.has(figure)) this.#held.write(run.id, "error", told);
+        this.#tooLarge.add(figure);
+        continue;
+      }
+      this.#tooLarge.delete(figure);
       const at = this.#held.store.addPoint(run.id, name, value);
+      if (typeof value !== "number") continue;
       if (at !== null) this.#figure(run, name, value, at);
       else if (name === d.funds?.metric) d.has = value;
     }

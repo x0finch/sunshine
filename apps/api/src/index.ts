@@ -226,6 +226,22 @@ export const ROUTES: Route[] = (
         ),
     },
     {
+      // Every value of a figure that is no number, of the last days, for the strategy's page: a
+      // figure holds what its strategy chose. Kept a week.
+      method: "get",
+      path: "/api/strategies/:id/points",
+      roles: READERS,
+      run: async (c) => {
+        const days = Math.min(7, Math.max(1, Number(c.req.query("days")) || 7));
+        const since = new Date(Date.now() - days * 86_400_000).toISOString();
+        const field = c.req.query("field") ?? "";
+        const page = await keeping.points(c.env, c.req.param("id")!, field, since, "", 300);
+        const newest = page.points.slice(0, 300);
+        const course = newest.reverse().map(([at, value]) => ({ at, value }));
+        return c.json(course);
+      },
+    },
+    {
       method: "get",
       path: "/api/versions",
       roles: READERS,
@@ -350,16 +366,16 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const q = (name: string) => c.req.query(name) ?? "";
         const most = wholeOf(q("most"));
-        const until = q("until") || "9999";
-        const found = await keeping.points(
+        const strategy = q("strategy");
+        const page = await keeping.points(
           c.env,
-          q("strategy"),
+          strategy,
           q("name"),
           q("since"),
-          until,
+          q("before"),
           most,
         );
-        return c.json(found);
+        return c.json(page);
       },
     },
     {

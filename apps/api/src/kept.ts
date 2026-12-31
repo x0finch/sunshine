@@ -1,27 +1,34 @@
 // What the engine keeps here, and only here: the methods by which it reads it back when it starts and
 // brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
-import type { BeginAnswer, StoredThing } from "@sunshine/shared/records";
-
-/** Of a figure, every point is kept for a week; of what is older, one an hour (`metrics`). */
-const WEEK = 7 * 86_400_000;
-import { sql } from "drizzle-orm";
+import type { BeginAnswer, CoursePage, PointMinute, StoredThing } from "@sunshine/shared/records";
+import { sql, type SQL } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
+import { keepMinutes, soundMinute } from "./minutes.ts";
 import {
   engineGeneration,
   engineThings,
   metrics,
   notices,
-  points as kept,
+  pointMinutes,
   requests,
   transitions,
   versions,
 } from "./schema.ts";
 
+/** Of a figure, every point is kept for a week; of what is older, one an hour (`metrics`). */
+const WEEK = 7 * 86_400_000;
 /** About this many characters of things go into one page. */
 const PAGE_CHARACTERS = 500_000;
 /** No more than this many things in one page, nor points in one answer. */
 const MOST = 500;
+/** Where a course goes on before the week: one an hour. */
+const HOURS = "h:";
+/** Minutes of points read first for a page of a course; twice as many each time after. */
+const FIRST_MINUTES = 16;
+/** About the most characters of points opened for a page: a value may be 8 KB, and the free plan
+ * gives a call 10 ms. */
+const PAGE_CHARACTERS_OF_POINTS = 400_000;
 
 /** An engine starts: from now on only its calls are taken, and it is told what it needs before it
  * reads back what it kept. */
@@ -121,27 +128,115 @@ export async function packages(env: Env, after: number): Promise<string> {
   return `[${out.join(",")}]`;
 }
 
-/** The latest points of a figure from `since` and before `until`, at most so many, the newest first:
- * every point of the last week, and one an hour before it. A page at a time; the next is asked for
- * with `until` the oldest of this one. */
+/** A page of a figure's course from `since`, the newest first: whole minutes of the last week, each
+ * point once, as many as hold `most` points or about as many characters as the Worker can open in its
+ * time, at least one; then one an hour before the week. `before` is the `next` of the page before:
+ * `m:` and a minute, or `h:` and a time; empty for the first. */
 export async function points(
   env: Env,
   strategy: string,
   name: string,
   since: string,
-  until: string,
+  before: string,
   most: number,
-): Promise<[string, number][]> {
+): Promise<CoursePage> {
   const week = new Date(Date.now() - WEEK).toISOString();
-  const rows = await dbOf(env).all<{ at: string; value: number }>(
-    sql`SELECT at, value FROM ${kept} WHERE strategy = ${strategy} AND name = ${name}
-          AND at >= ${since} AND at < ${until}
-        UNION ALL
-        SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
-          AND at >= ${since} AND at < ${until} AND at < ${week}
-        ORDER BY at DESC LIMIT ${Math.max(1, Math.min(most, MOST))}`,
+  const answered = Math.max(1, Math.min(most, MOST));
+  const db = dbOf(env);
+  let found: [string, unknown][] = [];
+  // Before the week, one an hour, after the last minute given and before the oldest.
+  let hoursBefore = before.startsWith(HOURS) ? before.slice(HOURS.length) : week;
+  if (!before.startsWith(HOURS)) {
+    const upTo = before.startsWith("m:") ? before.slice(2) : null;
+    const minutes = await minutesPage(db, strategy, name, since, upTo, answered);
+    if (!minutes.ended) return { points: minutes.points, next: `m:${minutes.oldest}` };
+    found = minutes.points;
+    const oldestStart = minutes.oldest === null ? week : `${minutes.oldest}:00.000Z`;
+    hoursBefore = oldestStart < week ? oldestStart : week;
+  }
+  const wanted = answered - found.length;
+  if (since >= hoursBefore) return { points: found, next: null };
+  if (wanted <= 0) {
+    const left: unknown[] = await db.all(
+      sql`SELECT 1 FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
+          AND at >= ${since} AND at < ${hoursBefore} LIMIT 1`,
+    );
+    return { points: found, next: left.length > 0 ? `${HOURS}${hoursBefore}` : null };
+  }
+  const hourly: { at: string; value: number }[] = await db.all(
+    sql`SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
+        AND at >= ${since} AND at < ${hoursBefore}
+        ORDER BY at DESC LIMIT ${wanted}`,
   );
-  return rows.map((r): [string, number] => [r.at, r.value]);
+  const hourlyPoints = hourly.map((r): [string, unknown] => [r.at, r.value]);
+  const more = hourly.length === wanted;
+  const next = more ? `${HOURS}${hourly.at(-1)!.at}` : null;
+  return { points: [...found, ...hourlyPoints], next };
+}
+
+/** Whole minutes older than `upTo`, the newest first: first how many points each holds and how
+ * large it is, a few minutes at a time and more each time, no more than the points still wanted; then
+ * only those that fill the page are opened. D1 counts every row read, and a minute may hold one point
+ * or sixty of 8 KB. `ended`: no minute is left before the oldest given. */
+async function minutesPage(
+  db: Db,
+  strategy: string,
+  name: string,
+  since: string,
+  upTo: string | null,
+  answered: number,
+): Promise<{ points: [string, unknown][]; oldest: string | null; ended: boolean }> {
+  const fromMinute = since.slice(0, 16);
+  const chosen: string[] = [];
+  let held = 0;
+  let size = 0;
+  let ended = false;
+  let older: string | null = upTo;
+  for (let take = FIRST_MINUTES; held < answered && size < PAGE_CHARACTERS_OF_POINTS;) {
+    const newer: SQL = older === null ? sql`true` : sql`minute < ${older}`;
+    const sizes: { minute: string; n: number; size: number }[] = await db.all(
+      sql`SELECT minute, json_array_length(points) n, length(points) size FROM ${pointMinutes}
+          WHERE strategy = ${strategy} AND name = ${name} AND minute >= ${fromMinute} AND ${newer}
+          ORDER BY minute DESC LIMIT ${take}`,
+    );
+    for (const m of sizes) {
+      if (held >= answered || size >= PAGE_CHARACTERS_OF_POINTS) break;
+      chosen.push(m.minute);
+      held += m.n;
+      size += m.size;
+    }
+    // Fewer than asked for: there are no more; all of them given, the minutes are over.
+    if (sizes.length < take) {
+      ended = sizes.length === 0 || chosen.at(-1) === sizes.at(-1)!.minute;
+      break;
+    }
+    older = sizes.at(-1)!.minute;
+    const wanted = answered - held + 1;
+    take = Math.min(take * 2, wanted, MOST);
+  }
+  if (chosen.length === 0) return { points: [], oldest: upTo, ended: true };
+  const oldest = chosen.at(-1)!;
+  // Stopped where the page was full: whether a minute is left before it.
+  if (!ended) {
+    const left: unknown[] = await db.all(
+      sql`SELECT 1 FROM ${pointMinutes} WHERE strategy = ${strategy} AND name = ${name}
+          AND minute >= ${fromMinute} AND minute < ${oldest} LIMIT 1`,
+    );
+    ended = left.length === 0;
+  }
+  const newest = chosen[0]!;
+  const minutes: { points: string }[] = await db.all(
+    sql`SELECT points FROM ${pointMinutes}
+        WHERE strategy = ${strategy} AND name = ${name} AND minute >= ${oldest} AND minute <= ${newest}
+        ORDER BY minute DESC`,
+  );
+  const found: [string, unknown][] = [];
+  for (const m of minutes) {
+    const said = JSON.parse(m.points) as [string, unknown][];
+    const inWindow = said.filter(([at]) => at >= since);
+    found.push(...inWindow.reverse());
+  }
+  return { points: found, oldest, ended };
 }
 
 /** What an engine before brings over from its own disk, a part at a time: what it kept, how its
@@ -159,13 +254,14 @@ export interface Brought {
     to: string;
     at: string;
   }[];
-  points?: { strategy: string; name: string; at: string; value: number }[];
+  minutes?: PointMinute[];
 }
 export async function bring(env: Env, text: string): Promise<void> {
   const given = parse(text);
   const db = dbOf(env);
   await open(db, given.generation);
   const list = (of: unknown[] | undefined) => JSON.stringify(of ?? []);
+  const minutes = (given.minutes ?? []).filter((m) => soundMinute(m));
   const f = (path: string) => sql.raw(`j.value ->> '$.${path}'`);
   await db.batch([
     db.run(
@@ -183,9 +279,11 @@ export async function bring(env: Env, text: string): Promise<void> {
           FROM json_each(${list(given.transitions)}) j`,
     ),
     db.run(
-      sql`INSERT OR IGNORE INTO ${kept}
-          SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
-          FROM json_each(${list(given.points)}) j`,
+      // As the engine's own minutes are kept; a minute that is not sound is left out.
+      keepMinutes(
+        sql`SELECT ${f("strategy")}, ${f("name")}, ${f("minute")}, j.value -> '$.points'
+          FROM json_each(${list(minutes)}) j WHERE true`,
+      ),
     ),
   ]);
 }

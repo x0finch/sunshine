@@ -3,21 +3,30 @@ import { expect, test } from "bun:test";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store, type ReadPoints } from "../src/store/store.ts";
+import { HISTORY_CHARACTERS, Store, type ReadPoints } from "../src/store/store.ts";
 
 const START = Date.parse("2026-01-01T00:00:00Z");
 const MINUTE = 60_000;
 const at = (minute: number) => new Date(START + minute * MINUTE).toISOString();
 
 /** A stand-in for D1 holding a point a minute for so many minutes, newest first as it answers. */
-const keptFor = (minutes: number) => {
+/** A stand-in for D1 holding a point a minute for so many minutes, given as the engine reads it: the
+ * newest, as many as asked for or as fit what a strategy is given at once. */
+const keptFor = (minutes: number, valueOf: (m: number) => unknown = (m) => m) => {
   const asked: string[] = [];
   const read: ReadPoints = (_strategy, _field, since, most) => {
     asked.push(since);
-    const all: [string, number][] = [];
-    for (let m = 0; m < minutes; m++) all.push([at(m), m]);
-    const after = all.filter(([when]) => when >= since);
-    return Promise.resolve(after.slice(-most));
+    const newestFirst: [string, unknown][] = [];
+    for (let m = minutes - 1; m >= 0 && at(m) >= since; m--) newestFirst.push([at(m), valueOf(m)]);
+    const given: [string, unknown][] = [];
+    let characters = 0;
+    for (const p of newestFirst) {
+      if (given.length >= most || characters >= HISTORY_CHARACTERS) break;
+      given.push(p);
+      characters += p[0].length + JSON.stringify(p[1]).length + 6;
+    }
+    const cut = given.length < newestFirst.length;
+    return Promise.resolve({ points: given.reverse(), cut });
   };
   return { asked, read };
 };
@@ -91,5 +100,83 @@ test("a course read while its strategy is taken off is not kept", async () => {
   const again = await store.points("s", "f", at(0), 10_000);
   expect(again.length).toBe(10);
   expect(kept.asked.length).toBe(2);
+  store.close();
+});
+
+test("a figure's points of a minute are sent once it is over, every one of them, however often it calls", () => {
+  let second = 0;
+  const store = new Store(() => new Date(START + second * 1000));
+  const sent: { minute: string; points: [string, number][] }[] = [];
+  // A figure said every second, and the frontend called every second and a half.
+  for (second = 0; second < 125; second++) {
+    store.addPoint("s", "f", second);
+    if (second % 3 === 0) {
+      store.closeMinutes();
+      for (const u of store.takeUploads(100, 1_000_000))
+        if (u.kind === "points")
+          sent.push(u.data as { minute: string; points: [string, number][] });
+      store.uploads("CONFIRMED");
+    }
+  }
+  expect(sent.map((m) => m.minute)).toEqual([at(0).slice(0, 16), at(1).slice(0, 16)]);
+  expect(sent[0]!.points).toHaveLength(60);
+  expect(sent[0]!.points[59]).toEqual([new Date(START + 59_000).toISOString(), 59]);
+  expect(sent[1]!.points[0]).toEqual([at(1), 60]);
+  store.close();
+});
+
+test("a minute too large for one call goes in parts, every point of it, and nothing waits behind it", () => {
+  let ms = 0;
+  const store = new Store(() => new Date(START + ms));
+  // Values of about eight thousand bytes, three a second for most of a minute.
+  for (let i = 0; i < 180; i++) {
+    ms = i * 300;
+    store.addPoint("s", "f", `${i}:${"x".repeat(8000)}`);
+  }
+  ms = 61_000;
+  store.closeMinutes();
+  store.report("engine", { stop: "normal", sealKey: "k", version: "3", owner: [] });
+  const sent: number[] = [];
+  let points = 0;
+  let engine = false;
+  for (let call = 0; call < 20 && !engine; call++) {
+    for (const u of store.takeUploads(300, 700_000)) {
+      const body = JSON.stringify(u);
+      sent.push(body.length);
+      if (u.kind === "points") points += (u.data as { points: unknown[] }).points.length;
+      if (u.kind === "engine") engine = true;
+    }
+    store.uploads("CONFIRMED");
+  }
+  expect(Math.max(...sent)).toBeLessThan(200_000);
+  expect(points).toBe(180);
+  expect(engine).toBe(true);
+  store.close();
+});
+
+test("a course of large values is given as far as two million characters go, the newest", async () => {
+  let ms = 0;
+  const store = new Store(() => new Date(START + ms));
+  for (let i = 0; i < 1000; i++) {
+    ms = i * 60_000;
+    store.addPoint("s", "f", `${i}:${"x".repeat(8000)}`);
+  }
+  const answer = await store.points("s", "f", new Date(0).toISOString(), 10_000);
+  const size = JSON.stringify(answer).length;
+  expect(size).toBeLessThanOrEqual(2_000_000);
+  expect(answer.length).toBeGreaterThan(200);
+  expect(String(answer.at(-1)![1]).startsWith("999:")).toBe(true);
+  store.close();
+});
+
+test("a course cut at what a strategy is given at once is read from D1 once", async () => {
+  const kept = keptFor(2000, (m) => `${m}:${"x".repeat(8000)}`);
+  const store = new Store(() => new Date(START + 2000 * MINUTE), kept.read);
+  const weekAgo = at(0);
+  for (let call = 0; call < 5; call++) {
+    const answer = await store.points("s", "f", weekAgo, 10_000);
+    expect(String(answer.at(-1)![1]).startsWith("1999:")).toBe(true);
+  }
+  expect(kept.asked.length).toBe(1);
   store.close();
 });

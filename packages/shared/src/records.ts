@@ -161,6 +161,23 @@ export interface LogLine {
   level: "info" | "warning" | "error";
   text: string;
 }
+/** The points of a figure said in one minute. `minute`: the first sixteen characters of their `at`.
+ * A value is whatever the strategy holds in the field, as JSON: a number, a text, a list. */
+export interface PointMinute {
+  strategy: string;
+  name: string;
+  minute: string;
+  points: [at: string, value: unknown][];
+}
+/** A page of a figure's course, the newest first, and where the next starts: an opaque mark to give
+ * back as `before`; null after the last. */
+export interface CoursePage {
+  points: [at: string, value: unknown][];
+  next: string | null;
+}
+/** The most bytes of one value of a figure, as JSON: a minute of a figure said every second stays
+ * well inside what one call carries. */
+export const MOST_POINT_BYTES = 8192;
 export interface MetricPoint {
   strategy: string;
   name: string;
@@ -185,9 +202,9 @@ export type Upload =
   | { rev: number; kind: "transition"; data: Transition }
   | { rev: number; kind: "log"; data: LogLine }
   | { rev: number; kind: "metric"; data: MetricPoint }
-  /** Every point of a figure whose course a strategy keeps, as it is kept; `metric` is what of it is
-   * said with the strategy, seldom. */
-  | { rev: number; kind: "point"; data: MetricPoint }
+  /** Every point of a figure whose course a strategy keeps, of one minute, sent once it is over;
+   * `metric` is what of it is said with the strategy, seldom. */
+  | { rev: number; kind: "points"; data: PointMinute }
   | { rev: number; kind: "answer"; data: { id: string; ok: boolean; text: string } }
   | { rev: number; kind: "thing"; data: KeptThing }
   | { rev: number; kind: "dropPoints"; data: { strategy: string } };

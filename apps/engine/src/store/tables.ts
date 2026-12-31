@@ -1,6 +1,6 @@
 // The tables of the engine's own storage: a file on the machine's own disk, made new at every start
 // from what is kept in D1, and never kept itself.
-import { index, integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /** Every thing as it is now; `steps` is how many lines of history it has. */
 export const things = sqliteTable(
@@ -65,23 +65,31 @@ export const packages = sqliteTable(
   (t) => [index("packagesOf").on(t.package, t.seq)],
 );
 
-/** The last value kept of each figure. */
+/** The last value kept of each figure, as JSON. */
 export const lastPoints = sqliteTable(
   "lastPoints",
-  { strategy: text().notNull(), field: text().notNull(), value: real().notNull() },
+  { strategy: text().notNull(), field: text().notNull(), value: text().notNull() },
   (t) => [primaryKey({ columns: [t.strategy, t.field] })],
 );
 
-/** Every point this engine kept, and those read back from D1 for a strategy that asked. */
+/** Every point this engine kept, and those read back from D1 for a strategy that asked. The engine's
+ * own are sent a minute at a time, once the minute is over; `sent` once they are, or when read back. */
 export const points = sqliteTable(
   "points",
   {
     strategy: text().notNull(),
     field: text().notNull(),
     at: text().notNull(),
-    value: real().notNull(),
+    /** Whatever the strategy held in the field, as JSON. */
+    value: text().notNull(),
+    /** The first sixteen characters of `at`. */
+    minute: text().notNull(),
+    sent: integer({ mode: "boolean" }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.strategy, t.field, t.at] })],
+  (t) => [
+    primaryKey({ columns: [t.strategy, t.field, t.at] }),
+    index("pointsToSend").on(t.sent, t.minute),
+  ],
 );
 
 /** Of each figure whose course was read back, from when it is whole here; `cut` when D1 answered with
@@ -121,13 +129,14 @@ CREATE TABLE packages (
 );
 CREATE INDEX packagesOf ON packages (package, seq);
 CREATE TABLE lastPoints (
-  strategy TEXT NOT NULL, field TEXT NOT NULL, value REAL NOT NULL,
+  strategy TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL,
   PRIMARY KEY (strategy, field)
 ) WITHOUT ROWID;
 CREATE TABLE points (
-  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
-  PRIMARY KEY (strategy, field, at)
+  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value TEXT NOT NULL,
+  minute TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY (strategy, field, at)
 ) WITHOUT ROWID;
+CREATE INDEX pointsToSend ON points (sent, minute);
 CREATE TABLE courses (
   strategy TEXT NOT NULL, field TEXT NOT NULL, since TEXT NOT NULL, cut INTEGER NOT NULL,
   PRIMARY KEY (strategy, field)

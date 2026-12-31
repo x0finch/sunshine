@@ -27,8 +27,9 @@ declare module "sunshine" {
     readonly now: Date;
     /** A Telegram message to the owner; `what` is read right after the strategy's name. */
     notify(what: string, more?: string): void;
-    /** Of a field with history: true, the oldest first. */
-    history(field: string, since: Date): Promise<{ at: Date; value: number }[]>;
+    /** Of a field with history: true, the oldest first: each value as the strategy held it, a
+     * number, a text or a list, at most 8 KB of JSON. */
+    history(field: string, since: Date): Promise<{ at: Date; value: unknown }[]>;
     log(text: string): void;
   }
 

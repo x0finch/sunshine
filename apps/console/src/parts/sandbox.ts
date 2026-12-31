@@ -28,7 +28,7 @@ export interface Hosted {
   page: string;
   state: Record<string, unknown>;
   height: (px: number) => void;
-  history: (field: string, days: number) => Promise<{ at: string; value: number }[]>;
+  history: (field: string, days: number) => Promise<{ at: string; value: unknown }[]>;
   dispatch: (name: string, input: Record<string, string | number>) => void;
 }
 export class Sandbox {

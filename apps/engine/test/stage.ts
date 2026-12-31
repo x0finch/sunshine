@@ -306,12 +306,20 @@ class Frontend {
           .slice(0, 20);
       case "/engine/points":
         this.pointsAsked += 1;
-        return this.points
-          .filter((p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"))
-          .filter((p) => !q("until") || p.at < q("until"))
-          .map((p): [string, number] => [p.at, p.value])
-          .reverse()
-          .slice(0, Math.min(500, Number(q("most"))));
+        {
+          // A page of points, the newest first, and a mark where the next starts.
+          const before = q("before").replace(/^at:/, "");
+          const newestFirst = this.points
+            .filter(
+              (p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"),
+            )
+            .filter((p) => !before || p.at < before)
+            .map((p): [string, unknown] => [p.at, p.value])
+            .reverse();
+          const page = newestFirst.slice(0, Math.min(500, Number(q("most"))));
+          const more = page.length < newestFirst.length;
+          return { points: page, next: more ? `at:${page.at(-1)![0]}` : null };
+        }
       case "/engine/bring":
         for (const t of (given.things ?? []) as StoredThing[]) {
           const spoilt = this.spoil && t.machine === "exchangeKey";
@@ -345,7 +353,7 @@ class Frontend {
     change(kept.thing.data as Json);
   }
 
-  /** The points of figures the engine said, as they are kept. */
+  /** The points of figures the engine said, as they are kept: sent a minute at a time. */
   get points(): { strategy: string; name: string; at: string; value: number }[] {
     const dropped = (strategy: string, rev: number) =>
       [...this.uploads.values()].some(
@@ -353,8 +361,9 @@ class Frontend {
       );
     const out = new Map<string, Json>();
     for (const u of [...this.uploads.values()].sort((a, b) => a.rev - b.rev))
-      if (u.kind === "point" && !dropped(u.data.strategy, u.rev))
-        out.set(`${u.data.strategy}/${u.data.name}/${u.data.at}`, u.data);
+      if (u.kind === "points" && !dropped(u.data.strategy, u.rev))
+        for (const [at, value] of u.data.points as [string, number][])
+          out.set(`${u.data.strategy}/${u.data.name}/${at}`, { ...u.data, at, value });
     return [...out.values()].sort((a, b) => (a.at < b.at ? -1 : 1)) as never;
   }
 

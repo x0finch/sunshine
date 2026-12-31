@@ -1,12 +1,18 @@
 // How the engine reaches what it keeps at the frontend, and only there: when it starts it is given a
 // number, under which alone its calls are taken from then on, and reads back what it kept.
-import type { BeginAnswer, StoredThing, ThingsPage } from "@sunshine/shared/records";
+import type {
+  BeginAnswer,
+  CoursePage,
+  PointMinute,
+  StoredThing,
+  ThingsPage,
+} from "@sunshine/shared/records";
 import type { Config } from "../config.ts";
 import type { Http } from "../door.ts";
 import type { Pass } from "../pass.ts";
 import { NoAnswer } from "../util.ts";
 import type { FromDisk } from "./older.ts";
-import type { Loaded, Package } from "./store.ts";
+import { HISTORY_CHARACTERS, type Loaded, type Package, type ReadBack } from "./store.ts";
 
 /** Another engine started after this one: what this one says is refused from now on. */
 export class Superseded extends Error {}
@@ -16,8 +22,6 @@ const HISTORY_OF = ["packageVersion"];
 /** About this many characters of things, or this many lines or points, go over in one call. */
 const PART_CHARACTERS = 300_000;
 const PART_ROWS = 500;
-/** The most points the frontend gives in one answer. */
-const POINTS_PAGE = 500;
 
 /** The list in parts of no more than so many rows and so many characters. */
 function parts<T>(list: T[]): T[][] {
@@ -35,6 +39,20 @@ function parts<T>(list: T[]): T[][] {
   }
   if (part.length) out.push(part);
   return out;
+}
+
+/** The points of a figure a minute at a time, as the engine sends its own: `points` is in the order
+ * of figure and time. */
+function minutesOf(points: FromDisk["points"]): PointMinute[] {
+  const minutes: PointMinute[] = [];
+  for (const p of points) {
+    const minute = p.at.slice(0, 16);
+    const last = minutes.at(-1);
+    const same = last?.strategy === p.strategy && last.name === p.name && last.minute === minute;
+    if (same) last.points.push([p.at, p.value]);
+    else minutes.push({ strategy: p.strategy, name: p.name, minute, points: [[p.at, p.value]] });
+  }
+  return minutes;
 }
 
 export class Kept {
@@ -87,30 +105,28 @@ export class Kept {
     return things;
   }
 
-  /** The latest points of a figure since then, at most so many, the oldest first, a page at a time. */
-  async points(
-    strategy: string,
-    field: string,
-    since: string,
-    most: number,
-  ): Promise<[string, number][]> {
-    const out: [string, number][] = [];
-    let until = "";
-    while (out.length < most) {
-      const q = new URLSearchParams({
-        strategy,
-        name: field,
-        since,
-        until,
-        most: String(most - out.length),
-      });
-      const page = await this.call<[string, number][]>(`/engine/points?${q}`);
-      out.push(...page);
-      // A page holds no more than the frontend gives at a time; one that holds less is the last.
-      if (page.length < Math.min(POINTS_PAGE, most - out.length + page.length)) break;
-      until = page.at(-1)![0];
+  /** The latest points of a figure since then, the oldest first, a page at a time: as many as asked
+   * for or as fit what a strategy is given at once. `cut` where there is more before them. */
+  async points(strategy: string, field: string, since: string, most: number): Promise<ReadBack> {
+    const out: [string, unknown][] = [];
+    let before = "";
+    let characters = 0;
+    for (;;) {
+      const q = new URLSearchParams({ strategy, name: field, since, before, most: String(most) });
+      const page = await this.call<CoursePage>(`/engine/points?${q}`);
+      let taken = 0;
+      for (const p of page.points) {
+        if (out.length >= most || characters >= HISTORY_CHARACTERS) break;
+        out.push(p);
+        characters += p[0].length + JSON.stringify(p[1]).length + 6;
+        taken += 1;
+      }
+      // Cut where something is left that was not taken: of this page, or after it.
+      const left = taken < page.points.length || page.next !== null;
+      const full = out.length >= most || characters >= HISTORY_CHARACTERS;
+      if (full || page.next === null) return { points: out.reverse(), cut: full && left };
+      before = page.next;
     }
-    return out.reverse();
   }
 
   /** Everything that was kept, for the engine that just began. */
@@ -150,9 +166,9 @@ export class Kept {
       alive();
       await post({ transitions });
     }
-    for (const points of parts(from.points)) {
+    for (const minutes of parts(minutesOf(from.points))) {
       alive();
-      await post({ points });
+      await post({ minutes });
     }
     const read = await this.things(alive);
     const there = new Map(read.map((t) => [`${t.machine}/${t.id}`, t]));
