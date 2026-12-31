@@ -1,17 +1,20 @@
 // The signing sheet: every state it can be in is brought about and looked at.
 import { MACHINES } from "@sunshine/shared/machine";
+import type { OrderPage } from "@sunshine/shared/views";
 import { expect, it } from "vite-plus/test";
 import { drill } from "../src/drill.ts";
 import { CONSOLE } from "../src/stack.ts";
 
 const d = drill((d) => d.trading());
 const seen = new Set<string>();
-/** What the browser is told of a request, whatever became of it. */
-const say = (state: string, answer = "") => {
-  d.s.tamper = (body, path) =>
-    path.startsWith("/api/requests")
-      ? JSON.stringify({ ...JSON.parse(body), state, answer })
-      : body;
+/** What the browser is told became of what it asks the engine; and of an order's page, if `read`. */
+const say = (state: string, answer = "", read?: (page: OrderPage) => OrderPage) => {
+  d.s.tamper = (body, path) => {
+    if (path.startsWith("/api/requests"))
+      return JSON.stringify({ ...JSON.parse(body), state, answer });
+    const isPage = read !== undefined && /^\/api\/orders\/[^/?]+$/.test(path);
+    return isPage ? JSON.stringify(read(JSON.parse(body) as OrderPage)) : body;
+  };
 };
 const dialog = () => d.owner.page.getByRole("dialog");
 const button = (name: string) => d.owner.page.getByRole("button", { name, exact: true });
@@ -65,7 +68,9 @@ it("the signing sheet goes through every state it has", async () => {
   const close = await d.next();
   await d.owner.toSign(close);
   await d.owner.slider().waitFor();
-  say("expired");
+  // No word of it at all: its request runs out, and the order reads as it stood. The engine, told at
+  // once, may have the order on its way before the page reads it again, and that would be word of it.
+  say("expired", "", (page) => ({ ...page, order: { ...page.order, state: "waiting" } }));
   await d.owner.slide();
   await d.owner.sees("引擎没有回复");
   d.s.tamper = undefined;
