@@ -12,6 +12,7 @@ import {
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import * as release from "../release.ts";
 
 export const ORIGIN = "https://console.sunshine.test";
 const CODE = "the-code-a-human-typed-once-000000";
@@ -52,6 +53,7 @@ export async function start(
         config: {
           name: "api",
           compatibilityDate: "2026-12-01",
+          compatibilityFlags: ["nodejs_als"],
           manifest: {
             mainModule: "index.js",
             modules: { "index.js": { type: "esm", contents: out.outputFiles[0]!.text } },
@@ -78,20 +80,14 @@ export async function start(
     await before[f]?.(db as unknown as D1Database);
     for (const s of statements(`../migrations/${f}`)) await db.prepare(s).run();
   }
-  // As the release does: what was kept before Better Auth is carried over, and once the Worker is
-  // deployed it has taken over. `before["handover"]` is what the Worker of then still did meanwhile.
-  await carry(db as unknown as D1Database);
+  // As the release does, with what it itself writes (release.ts). `before.handover` is what the
+  // Worker of then still did between the two.
+  const run = async (text: string) => {
+    for (const s of release.statements(text)) await db.prepare(s).run();
+  };
+  await run(release.before(ENGINE));
   await before.handover?.(db as unknown as D1Database);
-  await carry(db as unknown as D1Database);
-  await db.prepare(HANDOVER).bind(Date.now()).run();
-  // The engine's credential, as the release puts it there: its SHA-256 in base64url.
-  const hashed = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(ENGINE)));
-  await db
-    .prepare(
-      "INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt) VALUES ('engine', 'engine', ?1, 'engine', ?2, ?2)",
-    )
-    .bind(hashed.toString("base64url"), Date.now())
-    .run();
+  await run(release.after(ENGINE));
   const send = async (path: string, h: Headers, rest: RequestInit) =>
     (await mf.dispatchFetch(ORIGIN + path, {
       ...rest,
@@ -119,17 +115,13 @@ export async function start(
   return { mf, db, call, engine: asEngine };
 }
 export type Worker = Awaited<ReturnType<typeof start>>;
-/** The statements of a file of SQL, one by one. */
+/** The statements of a migration, one by one. */
 const statements = (file: string): string[] =>
-  readFileSync(at(file), "utf8")
-    .replace(/^\s*--.*$/gm, "")
-    .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)
-    .filter((x) => x.trim());
-/** What the release writes down once the new Worker is deployed. */
-const HANDOVER = "INSERT OR IGNORE INTO handovers (id, at) VALUES ('better-auth', ?)";
-/** Carries over what the tables of before Better Auth hold, as the release does until then. */
-export async function carry(db: D1Database): Promise<void> {
-  for (const s of statements("../carried/from-before-better-auth.sql")) await db.prepare(s).run();
+  release.statements(readFileSync(at(file), "utf8").replace(/^\s*--.*$/gm, ""));
+/** A release that comes later: what it writes, before and after its deploy. */
+export async function releaseAgain(db: D1Database, engine: string = ENGINE): Promise<void> {
+  for (const s of release.statements(release.before(engine))) await db.prepare(s).run();
+  for (const s of release.statements(release.after(engine))) await db.prepare(s).run();
 }
 export interface Session {
   cookie: string;

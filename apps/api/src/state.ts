@@ -138,7 +138,8 @@ export const BEAT_MS = 30_000;
 const ANSWER_MS = 15_000;
 
 /** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
- * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four,
+ * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs up to
+ * five (the state, the move, its line of history and what it ends),
  * and the one every five minutes sends a message too. */
 export async function sweep(db: Db, at = Date.now()): Promise<void> {
   const late = iso(at);

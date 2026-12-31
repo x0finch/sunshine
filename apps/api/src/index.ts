@@ -21,6 +21,8 @@ export interface Route {
   method: "get" | "post";
   path: string;
   roles: Role[];
+  /** False where the route itself looks at what the caller shows, and nobody is asked who calls. */
+  identifies?: false;
   run: (c: C) => Promise<Response>;
 }
 
@@ -99,14 +101,18 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const a = Assertion.safeParse(await body(c));
         if (!a.success) throw new Refusal(400, "看不懂这个通行密钥的回应");
-        return kept(c, await auth.signIn(c.env, c.req.raw.headers, a.data));
+        const cookies = await auth.signIn(c.env, c.req.raw.headers, a.data);
+        return kept(c, cookies);
       },
     },
     {
       method: "post",
       path: "/api/session/end",
       roles: ANYONE,
-      run: async (c) => kept(c, await auth.signOut(c.env, c.req.raw.headers)),
+      run: async (c) => {
+        const cookies = await auth.signOut(c.env, c.req.raw.headers);
+        return kept(c, cookies);
+      },
     },
     {
       method: "post",
@@ -125,7 +131,8 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const b = await body(c);
         await setupCode(c, b.code);
-        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response, OWNER));
+        const cookies = await auth.addPasskey(c.env, c.req.raw.headers, b.response, OWNER);
+        return kept(c, cookies);
       },
     },
     {
@@ -147,7 +154,8 @@ export const ROUTES: Route[] = (
         const b = await body(c);
         const u = await invited(c, b.token);
         const who = { id: u.id, name: u.name, as: "viewer" } as const;
-        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response, who));
+        const cookies = await auth.addPasskey(c.env, c.req.raw.headers, b.response, who);
+        return kept(c, cookies);
       },
     },
     {
@@ -300,8 +308,11 @@ export const ROUTES: Route[] = (
       method: "post",
       path: "/engine/session",
       roles: ANYONE,
+      // The credential is looked up once, by what gives the session.
+      identifies: false,
       run: async (c) => {
-        const token = await auth.engineSession(c.env, bearerOf(c) ?? "");
+        const shown = bearerOf(c) ?? "";
+        const token = await auth.engineSession(c.env, shown);
         if (token === null) throw new Refusal(403, "not the engine's credential");
         return c.json({ token });
       },
@@ -320,8 +331,9 @@ const bearerOf = (c: C): string | undefined =>
 
 /** Who calls: by a session, which the console keeps as a cookie and the engine sends in the header,
  * or by an agent's credential. */
+const NOBODY: Caller = { role: "anyone", id: "", name: "" };
 async function whoIs(c: C): Promise<Caller> {
-  const nobody: Caller = { role: "anyone", id: "", name: "" };
+  const nobody = NOBODY;
   const held = await auth.holder(c.env, c.req.raw.headers);
   if (held !== null) return held;
   const key = bearerOf(c);
@@ -358,7 +370,7 @@ for (const r of ROUTES) {
   app[r.method](r.path, async (c) => {
     // What answers a line is handed on as it is.
     if (r.path !== LINE.path) c.header("cache-control", "no-store");
-    const caller = await whoIs(c);
+    const caller = r.identifies === false ? NOBODY : await whoIs(c);
     if (!r.roles.includes(caller.role))
       throw new Refusal(
         caller.role === "anyone" ? 401 : 403,

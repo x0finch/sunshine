@@ -15,7 +15,9 @@ import { APIError } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { bearer } from "better-auth/plugins/bearer";
 import { eq, sql } from "drizzle-orm";
-import { dbOf } from "./db.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { drizzle } from "drizzle-orm/d1";
+import { dbOf, watched } from "./db.ts";
 import { DAY, Refusal, type Env } from "./env.ts";
 import * as schema from "./schema.ts";
 import { move } from "./state.ts";
@@ -33,27 +35,21 @@ export const addressOf = (id: string): string => `${id}@sunshine.invalid`;
 
 /** What went wrong on this side while Better Auth was asked: it is no fault of the caller's. */
 export class Fault extends Error {}
-/** Whether an error is the database's, as Drizzle and D1 word one, by itself or as what caused it. */
-function isOurs(e: unknown, depth = 0): boolean {
-  if (!(e instanceof Error) || depth > 5) return false;
-  if (e.name === "DrizzleQueryError" || /D1_|SQLITE_/.test(e.message)) return true;
-  return isOurs(e.cause, depth + 1);
-}
+/** The call that is being answered: whether the database failed while Better Auth was asked for it.
+ * Each call has its own, so that one's failure is not another's. */
+const calling = new AsyncLocalStorage<{ failed: boolean }>();
 
 function make(env: Env) {
-  const db = dbOf(env);
+  // Better Auth catches a failure of the database in several places, logs it and goes on as if the
+  // caller had been wrong. The database it is given says so itself, to the call it happened in.
+  const db = drizzle(
+    watched(env.DB, () => {
+      const call = calling.getStore();
+      if (call) call.failed = true;
+    }),
+  );
   const secure = env.ORIGIN.startsWith("https:");
-  // Better Auth catches a failure of the database in several places, writes it to its log and goes
-  // on as if the caller had been wrong. Its log is read here, so that such a call fails as what it
-  // is (`tried`).
-  const faults = { seen: 0 };
   const auth = betterAuth({
-    logger: {
-      log: (level, message, ...more: unknown[]) => {
-        if (level === "error" && more.some((e) => isOurs(e))) faults.seen += 1;
-        console[level === "error" ? "error" : "log"](`[Better Auth] ${message}`, ...more);
-      },
-    },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.ORIGIN,
     basePath: "/api/auth",
@@ -67,6 +63,16 @@ function make(env: Env) {
     },
     // A session ends thirty days after it began, however much it is used.
     session: { expiresIn: SESSION_SECONDS, disableSessionRefresh: true },
+    // Of who signs in, neither the address nor the browser is kept: nothing here goes by them, and
+    // the address would be what the caller says it is.
+    databaseHooks: {
+      session: {
+        create: {
+          before: (session) =>
+            Promise.resolve({ data: { ...session, ipAddress: null, userAgent: null } }),
+        },
+      },
+    },
     advanced: {
       cookiePrefix: "sunshine",
       useSecureCookies: secure,
@@ -102,8 +108,10 @@ function make(env: Env) {
                 .insert(schema.user)
                 .values({ ...owner, role: "owner", state: "active", createdAt: at, updatedAt: at })
                 .onConflictDoNothing();
-            } else if ((await move(db, "viewer", who.id, "PASSKEY_ADDED")) === null)
-              throw new APIError("CONFLICT", { message: "邀请用过了" });
+              return;
+            }
+            const moved = await move(db, "viewer", who.id, "PASSKEY_ADDED");
+            if (moved === null) throw new APIError("CONFLICT", { message: "邀请用过了" });
           },
         },
         authentication: {
@@ -134,7 +142,7 @@ function make(env: Env) {
       bearer({ requireSignature: true }),
     ],
   });
-  return { auth, faults };
+  return auth;
 }
 function joining(context: string | null | undefined): Joining {
   return JSON.parse(context ?? "null") as Joining;
@@ -143,27 +151,25 @@ function joining(context: string | null | undefined): Joining {
  * from the caller. */
 const LET_IN = "x-sunshine-let-in";
 
-const made = new WeakMap<D1Database, ReturnType<typeof make>>();
-function keptOf(env: Env): ReturnType<typeof make> {
-  const kept = made.get(env.DB) ?? make(env);
-  made.set(env.DB, kept);
-  return kept;
+const made = new WeakMap<D1Database, Auth>();
+function authOf(env: Env): Auth {
+  const auth = made.get(env.DB) ?? make(env);
+  made.set(env.DB, auth);
+  return auth;
 }
-type Auth = ReturnType<typeof make>["auth"];
-/** Asks Better Auth. Where the database failed meanwhile, the call fails as that, whatever Better
- * Auth made of it. The count is of this Worker's one instance: two calls at the very moment of a
- * failure may both fail for it, which errs to the right side. */
+type Auth = ReturnType<typeof make>;
+/** Asks Better Auth. Where the database failed while it was asked, the call fails as that, whatever
+ * Better Auth made of it. */
 async function tried<T>(env: Env, work: (auth: Auth) => Promise<T>): Promise<T> {
-  const { auth, faults } = keptOf(env);
-  const before = faults.seen;
+  const call = { failed: false };
   let done: T;
   try {
-    done = await work(auth);
+    done = await calling.run(call, () => work(authOf(env)));
   } catch (e) {
-    if (faults.seen !== before || isOurs(e)) throw new Fault("the database failed", { cause: e });
+    if (call.failed) throw new Fault("the database failed", { cause: e });
     throw e;
   }
-  if (faults.seen !== before) throw new Fault("the database failed");
+  if (call.failed) throw new Fault("the database failed");
   return done;
 }
 
@@ -217,9 +223,9 @@ export async function giveKey(env: Env, agent: string, name: string): Promise<st
 export async function engineSession(env: Env, key: string): Promise<string | null> {
   const whose = await keyHolder(env, key);
   if (whose !== "engine") return null;
-  const { internalAdapter, secret } = await keptOf(env).auth.$context;
+  const { internalAdapter, secret } = await authOf(env).$context;
   const forADay = true;
-  const session = await internalAdapter.createSession("engine", forADay);
+  const session = await tried(env, () => internalAdapter.createSession("engine", forADay));
   const signature = await createHMAC("SHA-256", "base64").sign(secret, session.token);
   return `${session.token}.${signature}`;
 }
@@ -227,7 +233,7 @@ export async function engineSession(env: Env, key: string): Promise<string | nul
 /** What comes with a call, without whose session it is: a passkey is asked and answered for whom the
  * route let in, whoever is signed in where it happens. What was asked of the passkey stays. */
 async function unsigned(env: Env, headers: Headers): Promise<Headers> {
-  const { authCookies } = await keptOf(env).auth.$context;
+  const { authCookies } = await authOf(env).$context;
   const session = `${authCookies.sessionToken.name}=`;
   const kept = (headers.get("cookie") ?? "")
     .split(/;\s*/)
@@ -309,21 +315,20 @@ export async function addPasskey(
       returnHeaders: true,
     }),
   );
-  const { headers: set } = await asked(verify, 400, "通行密钥没有通过验证");
-  if (who.as === "owner") await first(env, who, response, set);
+  const { headers: set, response: stored } = await asked(verify, 400, "通行密钥没有通过验证");
+  if (who.as === "owner") await first(env, who, stored.credentialID, set);
   return cookiesOf(set);
 }
 
 /** The setup makes one passkey. Of two answered at the same moment both are stored, for Better Auth
  * stores each by itself; then the later one takes itself away again, in one statement, and with it
- * the session it was given. */
-async function first(env: Env, who: Joining, response: unknown, set: Headers): Promise<void> {
-  const { id } = Object(response) as { id?: unknown };
+ * the session it was given. By the name Better Auth stored it under, not by what the caller sent. */
+async function first(env: Env, who: Joining, credential: string, set: Headers): Promise<void> {
   const { passkey } = schema;
   const earlier = sql`(SELECT MIN(rowid) FROM ${passkey} WHERE userId = ${who.id})`;
   const late = await dbOf(env).run(
     sql`DELETE FROM ${passkey}
-        WHERE userId = ${who.id} AND credentialID = ${String(id)} AND rowid > ${earlier}`,
+        WHERE userId = ${who.id} AND credentialID = ${credential} AND rowid > ${earlier}`,
   );
   if (!late.meta.changes) return;
   const given = cookiesOf(set).map((cookie) => cookie.split(";")[0]);

@@ -3,6 +3,8 @@
   "name": "sunshine",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  // For auth.ts, which keeps to each call whether the database failed in it.
+  "compatibility_flags": ["nodejs_als"],
   "workers_dev": false,
   "preview_urls": false,
   "assets": {
@@ -42,4 +44,11 @@
   // as the tables of before Better Auth stand in `passkeys`, `sessions` and `users` too, so that
   // nothing of it is there for a Worker that is put back. Then open /setup with the setup code, put
   // the new public key in OWNER_KEYS and release again.
+  //
+  // Going back a release: release the commit before, Worker and engine together. The Worker of
+  // before Better Auth finds people as they stood when this one took over, less whoever was removed
+  // since. Coming forward again, a release brings here whoever that Worker removed and the agents it
+  // added, and nothing else: a viewer it let in is invited anew. A phone lost while gone back is
+  // dealt with here too, by the steps above, once come forward: that Worker's own steps name its
+  // tables alone, and this one would still know the lost passkey.
 }

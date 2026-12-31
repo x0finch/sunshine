@@ -4,9 +4,11 @@
 -- everything, and after that whatever the Worker of then did while it still served. Run twice it
 -- changes nothing. Sessions are not carried: everybody signs in once more.
 --
--- Once this Worker has taken over, every statement here does nothing. What is missing from its
--- tables then is missing on purpose, as a passkey taken away after a phone was lost, and is not
--- brought back.
+-- Once this Worker has taken over, nobody and no passkey is brought here any more: what is missing
+-- from its tables then is missing on purpose, as a passkey taken away after a phone was lost. What
+-- goes on being carried, for as long as the old tables stand, is what takes away and what cannot
+-- bring anything back: whoever the Worker of then removed, should it have served again, and the
+-- credential of an agent it added.
 
 -- People: whoever is not there yet, and how each stands.
 INSERT INTO user (id, name, email, createdAt, updatedAt, role, state, inviteHash, deadline)
@@ -16,7 +18,13 @@ FROM users WHERE id NOT IN (SELECT id FROM user) AND NOT EXISTS (SELECT 1 FROM h
 UPDATE user SET state = (SELECT state FROM users WHERE users.id = user.id)
 WHERE id IN (SELECT id FROM users)
   AND state != (SELECT state FROM users WHERE users.id = user.id) AND NOT EXISTS (SELECT 1 FROM handovers WHERE id = 'better-auth');
-DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE state != 'active') AND NOT EXISTS (SELECT 1 FROM handovers WHERE id = 'better-auth');
+-- Whoever is removed or ran out there is so here, before this Worker took over and after: this
+-- Worker writes there whenever it lets somebody in or removes them, so "gone there, standing here"
+-- can only be the doing of the Worker of then.
+UPDATE user SET state = (SELECT state FROM users WHERE users.id = user.id)
+WHERE id IN (SELECT id FROM users WHERE state IN ('removed', 'expired'))
+  AND state != (SELECT state FROM users WHERE users.id = user.id);
+DELETE FROM session WHERE userId IN (SELECT id FROM user WHERE state != 'active');
 
 -- Passkeys. The key as Better Auth writes it: base64 with its padding, where it was base64url
 -- without. What kind of device holds it nobody wrote down; nothing goes by it.
@@ -28,12 +36,12 @@ FROM passkeys WHERE id NOT IN (SELECT credentialID FROM passkey) AND NOT EXISTS 
 -- An agent's credential, kept as its SHA-256 in hexadecimal, is kept by Better Auth as the same hash
 -- in base64url: three digits make two characters, and the last digit one. Only of an agent that
 -- stands, and only a hash: what this Worker or that one wrote in its place when the credential was
--- taken away, or made by Better Auth, is none.
+-- taken away, or made by Better Auth, is none. So this brings back nothing that was taken away, and
+-- is done after this Worker took over too, for an agent the Worker of then added.
 WITH RECURSIVE part (id, h, g, out) AS (
   SELECT id, credentialHash, 0, '' FROM agents
   WHERE state IN ('added', 'active') AND length(credentialHash) = 64
     AND credentialHash NOT GLOB '*[^0-9a-f]*' AND id NOT IN (SELECT id FROM apikey)
-    AND NOT EXISTS (SELECT 1 FROM handovers WHERE id = 'better-auth')
   UNION ALL
   SELECT id, h, g + 1, out
     || substr('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',
@@ -54,4 +62,4 @@ SELECT part.id, agents.name,
 FROM part JOIN agents ON agents.id = part.id WHERE g = 21;
 -- And of an agent that stands no more, none is kept.
 DELETE FROM apikey
-WHERE referenceId IN (SELECT id FROM agents WHERE state NOT IN ('added', 'active')) AND NOT EXISTS (SELECT 1 FROM handovers WHERE id = 'better-auth');
+WHERE referenceId IN (SELECT id FROM agents WHERE state NOT IN ('added', 'active'));

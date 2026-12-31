@@ -7,7 +7,7 @@ import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import {
   add,
   ask,
-  carry,
+  releaseAgain,
   cookieOf,
   ENGINE,
   join,
@@ -195,14 +195,14 @@ describe("while the Worker before this one still serves, and once this one has t
     });
   }, 60_000);
   afterAll(() => w.mf.dispose());
-  const everything = async () =>
-    JSON.stringify(
-      await w.db.batch([
-        w.db.prepare("SELECT * FROM user ORDER BY id"),
-        w.db.prepare("SELECT * FROM passkey ORDER BY id"),
-        w.db.prepare("SELECT id, key, referenceId FROM apikey ORDER BY id"),
-      ]),
-    ).replace(/"meta":\{[^}]*\}/g, "");
+  const everything = async () => {
+    const all = await w.db.batch([
+      w.db.prepare("SELECT * FROM user ORDER BY id"),
+      w.db.prepare("SELECT * FROM passkey ORDER BY id"),
+      w.db.prepare("SELECT id, key, referenceId FROM apikey ORDER BY id"),
+    ]);
+    return JSON.stringify(all.map((found) => found.results));
+  };
 
   it("what that Worker did before the deploy came with it", async () => {
     expect((await signIn(w, late)).status).toBe(200);
@@ -228,7 +228,7 @@ describe("while the Worker before this one still serves, and once this one has t
 
   it("once this Worker has taken over, nothing is carried: a lost phone's passkey stays gone", async () => {
     const before = await everything();
-    await carry(w.db as unknown as D1Database);
+    await releaseAgain(w.db as unknown as D1Database);
     expect(await everything()).toBe(before);
     // The phone is lost. As the steps say: the owner's rows go, here and in the tables of before.
     await w.db.batch([
@@ -238,13 +238,32 @@ describe("while the Worker before this one still serves, and once this one has t
     ]);
     // A release in between, and one after the setup: neither brings anything back, with the old
     // rows still there as with them gone.
-    await carry(w.db as unknown as D1Database);
+    await releaseAgain(w.db as unknown as D1Database);
     expect((await signIn(w, owner)).status).toBe(401);
     const again = await setUp(w);
-    await carry(w.db as unknown as D1Database);
+    await releaseAgain(w.db as unknown as D1Database);
     expect((await signIn(w, owner)).status).toBe(401);
     const { owner: who } = await json<People>(w.call("/api/people", { as: again }));
     expect(who.keys.map((k) => k.id)).toEqual([again.key.id]);
+  });
+
+  it("gone back to and come forward from: who that Worker removed is removed, and its new agent heard", async () => {
+    const LATER = "an-agent-added-while-gone-back-000000000000";
+    const session = { cookie: cookieOf(await signIn(w, late)), key: late };
+    expect((await w.call("/api/board", { as: session })).status).toBe(200);
+    // The Worker of then serves again for a while, and writes as it writes.
+    await w.db.batch([
+      w.db.prepare("UPDATE users SET state = 'removed' WHERE id = 'v2'"),
+      w.db
+        .prepare("INSERT INTO agents VALUES ('a5', 'while back', 'added', ?, ?, ?)")
+        .bind(await secretHash(LATER), FAR, AT),
+    ]);
+    await releaseAgain(w.db as unknown as D1Database);
+    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+    expect((await signIn(w, late)).status).toBe(401);
+    expect((await tool(w, LATER, "list_strategies")).error).toBe(false);
+    // And still nobody it knew is brought back: the owner's lost passkey stays gone.
+    expect((await signIn(w, owner)).status).toBe(401);
   });
 });
 
@@ -288,6 +307,51 @@ describe("a failure on this side is one, whatever Better Auth makes of it", () =
     expect((await signIn(w, stranger)).status).toBe(401);
   });
 
+  it("is the call's own that it happened in, and not what a caller writes into an error", async () => {
+    const guest = await join(w, await add(w, owner, "invite", "捣乱的"));
+    const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
+    await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "捣乱的")!.id));
+    // Removed, he answers with words of the database's in what the passkey signed, again and again,
+    // while the owner and the engine call.
+    const noise = async (): Promise<number> => {
+      const asked = await w.call("/api/session/challenge", post({}));
+      const { challenge } = await json<{ challenge: string }>(asked);
+      const answer = post(await guest.key.assert(challenge, "D1_ERROR: SQLITE_ERROR"));
+      const told = await w.call("/api/session", {
+        ...answer,
+        headers: { cookie: cookieOf(asked) },
+      });
+      return told.status;
+    };
+    const sync = { ...post({ after: 0, uploads: [] }), as: ENGINE };
+    const loops = async <T>(n: number, times: number, one: () => Promise<T>): Promise<T[]> => {
+      const each = Array.from({ length: n }, async () => {
+        const out: T[] = [];
+        for (let i = 0; i < times; i++) out.push(await one());
+        return out;
+      });
+      return (await Promise.all(each)).flat();
+    };
+    const [his, mine, engines] = await Promise.all([
+      loops(20, 6, noise),
+      loops(4, 15, async () => (await w.call("/api/me", { as: owner })).status),
+      loops(4, 15, async () => (await w.call("/engine/sync", sync)).status),
+    ]);
+    expect([...new Set(his)]).toEqual([401]);
+    expect([...new Set(mine)]).toEqual([200]);
+    expect([...new Set(engines)]).toEqual([200]);
+    // And where the database does fail for one, as for an agent whose credential cannot be looked
+    // up, it fails for that one: the owner, who calls meanwhile, is answered.
+    await failing("UPDATE ON apikey", async () => {
+      const [agents, owners] = await Promise.all([
+        loops(12, 8, async () => (await w.call("/mcp", { ...post({}), as: agent })).status),
+        loops(6, 16, async () => (await w.call("/api/me", { as: owner })).status),
+      ]);
+      expect([...new Set(agents)]).toEqual([500]);
+      expect([...new Set(owners)]).toEqual([200]);
+    });
+  }, 60_000);
+
   it("a sign-out that could not be stored is not called done", async () => {
     const session: Session = { cookie: cookieOf(await signIn(w, owner.key)), key: owner.key };
     await failing("DELETE ON session", async () => {
@@ -314,7 +378,9 @@ describe("the setup", () => {
       const key = await SoftPasskey.create("sunshine.test", ORIGIN);
       const asked = await fresh.call("/api/setup/options", post({ code: CODE }));
       const { challenge } = await json<{ challenge: string }>(asked);
-      const answer = post({ code: CODE, response: await key.register(challenge) });
+      // Under another name than the passkey's own, which nothing of what it signed says.
+      const response = { ...(await key.register(challenge)), id: "AAAA", rawId: "AAAA" };
+      const answer = post({ code: CODE, response });
       const done = await fresh.call("/api/setup", {
         ...answer,
         headers: { cookie: cookieOf(asked) },
@@ -550,6 +616,23 @@ describe("who is let in", () => {
     const again = await signIn(w, guest.key);
     expect(again.status).toBe(401);
     expect(again.headers.getSetCookie().some((c) => /session_token=[^;]/.test(c))).toBe(false);
+  });
+
+  it("of who signs in, neither the address nor the browser is kept", async () => {
+    const asked = await w.call("/api/session/challenge", post({}));
+    const { challenge } = await json<{ challenge: string }>(asked);
+    const from = {
+      cookie: cookieOf(asked),
+      "x-forwarded-for": "203.0.113.9",
+      "user-agent": "ua-1",
+    };
+    const signedIn = await w.call("/api/session", {
+      ...post(await owner.key.assert(challenge)),
+      headers: from,
+    });
+    expect(signedIn.status).toBe(200);
+    const kept = await w.db.prepare("SELECT DISTINCT ipAddress, userAgent FROM session").all();
+    expect(kept.results).toEqual([{ ipAddress: null, userAgent: null }]);
   });
 
   it("signed out, the session opens nothing", async () => {

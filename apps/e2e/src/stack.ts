@@ -19,6 +19,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as release from "../../api/release.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
 const RP = "sunshine.test";
@@ -63,8 +64,6 @@ export const KEYS_AS_THEY_ARE = {
   "read-key": { perm: "read_only", ip: "", label: "engine" },
 };
 
-/** What every release carries over after the migrations, from the tables of before Better Auth. */
-const CARRIED = "carried/from-before-better-auth.sql";
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function until(what: () => Promise<boolean>, name: string, log: () => string): Promise<void> {
@@ -185,19 +184,11 @@ export class Stack {
       stdio: "pipe",
       env: { ...process.env, ...QUIET },
     });
-    execFileSync(
-      wrangler,
-      [...["d1", "execute", "sunshine", "--local", ...kept], "--file", CARRIED],
-      { cwd: join(ROOT, "apps/api"), stdio: "pipe", env: { ...process.env, ...QUIET } },
-    );
-    // The engine's credential as the release puts it there: its SHA-256, as Better Auth keeps one.
-    const hash = createHash("sha256").update(this.engineToken).digest("base64url");
-    const engine = `INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt)
-      VALUES ('engine', 'engine', '${hash}', 'engine', ${Date.now()}, ${Date.now()});
-      INSERT OR IGNORE INTO handovers (id, at) VALUES ('better-auth', ${Date.now()});`;
+    // What a release writes besides the migrations, as the release writes it (release.ts).
+    const released = `${release.before(this.engineToken)}\n${release.after(this.engineToken)}\n`;
     {
       const file = join(this.dir, "before.sql");
-      writeFileSync(file, `${engine}\n${before ?? ""}`);
+      writeFileSync(file, `${released}${before ?? ""}`);
       execFileSync(wrangler, ["d1", "execute", "sunshine", "--local", ...kept, "--file", file], {
         cwd: join(ROOT, "apps/api"),
         stdio: "pipe",
