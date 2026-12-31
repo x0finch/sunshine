@@ -24,6 +24,9 @@ import * as schema from "./schema.ts";
 import { move } from "./state.ts";
 
 const SESSION_SECONDS = (30 * DAY) / 1000;
+/** How long a call that only reads goes by what the browser holds of a session, without asking the
+ * database whether it still stands. */
+const REMEMBERED_SECONDS = 5 * 60;
 /** Who registers a passkey, as the route that let them in says it. */
 export interface Joining {
   id: string;
@@ -41,6 +44,9 @@ export class Fault extends Error {}
 const calling = new AsyncLocalStorage<{ failed: boolean }>();
 
 function make(env: Env) {
+  // Without one Better Auth would sign with a secret everybody knows.
+  if ((env.BETTER_AUTH_SECRET ?? "").length < 32)
+    throw new Error("BETTER_AUTH_SECRET is missing or too short");
   // Better Auth catches a failure of the database in several places, logs it and goes on as if the
   // caller had been wrong. The database it is given says so itself, to the call it happened in.
   const db = drizzle(
@@ -63,7 +69,15 @@ function make(env: Env) {
       },
     },
     // A session ends thirty days after it began, however much it is used.
-    session: { expiresIn: SESSION_SECONDS, disableSessionRefresh: true },
+    session: {
+      expiresIn: SESSION_SECONDS,
+      disableSessionRefresh: true,
+      // Who holds a session is kept beside it in a cookie Better Auth signs, for a few minutes: a
+      // call that only reads asks the database nothing meanwhile. The owner's choice, and its
+      // price: who was removed goes on reading for as long, though not changing anything
+      // (`holder`).
+      cookieCache: { enabled: true, maxAge: REMEMBERED_SECONDS },
+    },
     // Of who signs in, neither the address nor the browser is kept: nothing here goes by them, and
     // the address would be what the caller says it is.
     databaseHooks: {
@@ -165,10 +179,52 @@ const LET_IN = "x-sunshine-let-in";
 const CHALLENGE = "passkey-asked";
 
 const made = new WeakMap<D1Database, Auth>();
+/** The one the Worker built where it started, which every call of that Worker uses. */
+let started: Auth | undefined;
 function authOf(env: Env): Auth {
+  if (started) return started;
   const auth = made.get(env.DB) ?? make(env);
   made.set(env.DB, auth);
   return auth;
+}
+/** Builds Better Auth where the Worker starts, and not in its first call: building it costs more
+ * CPU than the free plan allows a call, and starting up has a second of its own. Asks the database
+ * nothing. */
+export async function start(env: Env): Promise<void> {
+  const auth = make(env);
+  await auth.$context;
+  await rehearsed(env);
+  started = auth;
+}
+
+/** A database that holds nothing and is asked nothing of: every statement finds no row. */
+const EMPTY = { success: true, results: [], meta: { changes: 0 } };
+const nothing = (): D1PreparedStatement =>
+  ({
+    bind: nothing,
+    first: () => Promise.resolve(null),
+    run: () => Promise.resolve(EMPTY),
+    all: () => Promise.resolve(EMPTY),
+    raw: () => Promise.resolve([]),
+  }) as unknown as D1PreparedStatement;
+const NOWHERE = {
+  prepare: nothing,
+  batch: (list: unknown[]) => Promise.resolve(list.map(() => EMPTY)),
+} as unknown as D1Database;
+/** Asks a Better Auth that has no database who comes with a session and with a credential, once,
+ * where the Worker starts: what a first asking costs beyond the usual is paid there. It finds
+ * nobody, and nothing is kept of it. */
+async function rehearsed(env: Env): Promise<void> {
+  const auth = make({ ...env, DB: NOWHERE });
+  const { authCookies, secret } = await auth.$context;
+  const token = "rehearsal";
+  const signature = await createHMAC("SHA-256", "base64").sign(secret, token);
+  const cookie = `${authCookies.sessionToken.name}=${encodeURIComponent(`${token}.${signature}`)}`;
+  await auth.api.getSession({ headers: new Headers({ cookie }) });
+  await auth.api.getSession({
+    headers: new Headers({ authorization: `Bearer ${token}.${signature}` }),
+  });
+  await auth.api.verifyApiKey({ body: { key: token.repeat(5) } });
 }
 type Auth = ReturnType<typeof make>;
 /** Asks Better Auth. Where the database failed while it was asked, the call fails as that, whatever
@@ -211,12 +267,23 @@ export interface Held {
   name: string;
   role: "owner" | "viewer" | "engine";
 }
-/** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's. */
-export async function holder(env: Env, headers: Headers): Promise<Held | null> {
-  const found = await tried(env, (auth) => auth.api.getSession({ headers }));
-  if (!found || found.user.state !== "active") return null;
+/** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's.
+ * `fresh`: by the database as it stands now, whatever the browser holds of the session; so it is
+ * asked for whatever changes something. With it, what Better Auth has the browser keep of the
+ * session from here on, for the answer. */
+export async function holder(
+  env: Env,
+  headers: Headers,
+  fresh: boolean,
+): Promise<{ held: Held | null; cookies: string[] }> {
+  const query = fresh ? { disableCookieCache: true } : {};
+  const { headers: set, response: found } = await tried(env, (auth) =>
+    auth.api.getSession({ headers, query, returnHeaders: true }),
+  );
+  const cookies = cookiesOf(set);
+  if (!found || found.user.state !== "active") return { held: null, cookies };
   const { id, name, role } = found.user;
-  return { id, name, role: role as Held["role"] };
+  return { held: { id, name, role: role as Held["role"] }, cookies };
 }
 
 /** Whose credential this is: an agent's id, or `engine`; null when it is nobody's. */
@@ -300,8 +367,8 @@ export async function signOut(env: Env, headers: Headers): Promise<string[]> {
   const { headers: set } = await tried(env, (auth) =>
     auth.api.signOut({ headers, returnHeaders: true }),
   );
-  const still = await holder(env, headers);
-  if (still !== null) throw new Fault("the session did not end");
+  const still = await holder(env, headers, true);
+  if (still.held !== null) throw new Fault("the session did not end");
   return cookiesOf(set);
 }
 

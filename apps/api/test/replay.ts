@@ -1,5 +1,6 @@
 // The back end called in this process, its database answering for real once and from memory after
 // that: what is left is the Worker's own work.
+import { start } from "../src/auth.ts";
 import { app } from "../src/index.ts";
 import type { Env } from "../src/env.ts";
 import type { Call } from "./load.ts";
@@ -103,6 +104,12 @@ function databaseOf(tape: Tape) {
     }),
   );
   return { DB, again: () => void (turn = {}) };
+}
+/** What the Worker does where it starts, before its first call (src/worker.ts). */
+export async function started(tape: Tape, vars: Vars): Promise<void> {
+  const kept = played.get(tape) ?? databaseOf(tape);
+  played.set(tape, kept);
+  await start({ ...vars, DB: kept.DB, HUB });
 }
 export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
   const kept = played.get(tape) ?? databaseOf(tape);

@@ -27,6 +27,8 @@ import {
   tool,
   type Session,
   type Worker,
+  later,
+  writes,
 } from "./worker.ts";
 
 let w: Worker;
@@ -122,8 +124,10 @@ describe("who may do what", () => {
     const guest = await join(w, await add(w, owner, "invite", "走了的人"));
     expect((await w.call("/api/board", { as: guest })).status).toBe(200);
     expect((await w.call("/api/session/end", { ...post({}), as: guest })).status).toBe(200);
-    // The cookie it had is worth nothing now, also to whoever kept a copy.
-    expect((await w.call("/api/board", { as: guest })).status).toBe(401);
+    // The cookie it had changes nothing any more, also for whoever kept a copy; and reads nothing
+    // once the few minutes are over for which a browser remembers who it was.
+    expect((await writes(w, guest)).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(guest) })).status).toBe(401);
   });
   it("an invitation is used once", async () => {
     const token = await add(w, owner, "invite", "Ken");
@@ -656,10 +660,11 @@ describe("an agent telling a strategy something", () => {
   });
 });
 
-it("a viewer removed is out at once", async () => {
+it("a viewer removed changes nothing from then on, and reads nothing a few minutes later", async () => {
   const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
   await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "林晓")!.id));
-  expect((await w.call("/api/board", { as: viewer })).status).toBe(401);
+  expect((await writes(w, viewer)).status).toBe(401);
+  expect((await w.call("/api/board", { as: later(viewer) })).status).toBe(401);
 });
 it("signs in again with the passkey, and a challenge is answered once", async () => {
   const asked = await w.call("/api/session/challenge", post({}));

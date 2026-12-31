@@ -11,6 +11,8 @@ import {
   cookieOf,
   ENGINE,
   join,
+  writes,
+  later,
   ORIGIN,
   post,
   request,
@@ -209,9 +211,9 @@ describe("a failure on this side is one, whatever Better Auth makes of it", () =
     await failing("DELETE ON session", async () => {
       expect((await w.call("/api/session/end", { ...post({}), as: session })).status).toBe(500);
     });
-    expect((await w.call("/api/board", { as: session })).status).toBe(200);
+    expect((await w.call("/api/board", { as: later(session) })).status).toBe(200);
     expect((await w.call("/api/session/end", { ...post({}), as: session })).status).toBe(200);
-    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(session) })).status).toBe(401);
   });
 });
 
@@ -437,7 +439,8 @@ describe("who is let in", () => {
       .prepare("UPDATE session SET expiresAt = ? WHERE token = ?")
       .bind(Date.now() - 1, id)
       .run();
-    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+    expect((await writes(w, session)).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(session) })).status).toBe(401);
   });
 
   it("the owner and the engine are not removed as one who looks on, and a long name is a name", async () => {
@@ -531,7 +534,8 @@ describe("who is let in", () => {
     expect((await w.call("/api/board", { as: guest })).status).toBe(200);
     const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
     await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "客人")!.id));
-    expect((await w.call("/api/board", { as: guest })).status).toBe(401);
+    expect((await writes(w, guest)).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(guest) })).status).toBe(401);
     const again = await signIn(w, guest.key);
     expect(again.status).toBe(401);
     expect(again.headers.getSetCookie().some((c) => /session_token=[^;]/.test(c))).toBe(false);
@@ -558,8 +562,35 @@ describe("who is let in", () => {
     const signedIn = await signIn(w, owner.key);
     const session: Session = { cookie: cookieOf(signedIn), key: owner.key };
     expect((await w.call("/api/board", { as: session })).status).toBe(200);
-    expect((await w.call("/api/session/end", { ...post({}), as: session })).status).toBe(200);
-    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+    const out = await w.call("/api/session/end", { ...post({}), as: session });
+    expect(out.status).toBe(200);
+    // The browser is told to forget both what opens the session and what it remembered of it.
+    const cleared = out.headers.getSetCookie().filter((c) => /=;|Max-Age=0/i.test(c));
+    expect(cleared.some((c) => c.includes("session_token"))).toBe(true);
+    expect(cleared.some((c) => c.includes("session_data"))).toBe(true);
+    expect((await writes(w, session)).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(session) })).status).toBe(401);
+  });
+
+  it("what a browser remembers of a session answers a read for a few minutes, and never a write", async () => {
+    const guest = await join(w, await add(w, owner, "invite", "被记住的"));
+    expect(guest.cookie).toContain("session_data=");
+    const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
+    await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "被记住的")!.id));
+    // The owner's choice: removed, he goes on reading for as long as the browser remembers him.
+    expect((await w.call("/api/board", { as: guest })).status).toBe(200);
+    expect((await writes(w, guest)).status).toBe(401);
+    // What it remembers is Better Auth's to sign: changed, it is worth nothing, and the database is
+    // asked, which knows him removed.
+    const forged = guest.cookie.replace(/session_data=([^;]{12})/, "session_data=AAAAAAAAAAAA");
+    expect(forged).not.toBe(guest.cookie);
+    expect((await w.call("/api/board", { as: { ...guest, cookie: forged } })).status).toBe(401);
+    // And it says how long it is good for: five minutes.
+    const again = await signIn(w, owner.key);
+    const remembered = again.headers.getSetCookie().find((c) => c.includes("session_data="));
+    expect(remembered).toMatch(/Max-Age=300/i);
+    for (const part of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"])
+      expect(remembered!.split("; ")).toContain(part);
   });
 
   it("an invitation makes one passkey, and none of Better Auth's own addresses is served", async () => {
