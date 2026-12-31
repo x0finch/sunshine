@@ -115,3 +115,32 @@ test("a figure's points of a minute are sent once it is over, every one of them,
   expect(sent[1]!.points[0]).toEqual([at(1), 60]);
   store.close();
 });
+
+test("a minute too large for one call goes in parts, every point of it, and nothing waits behind it", () => {
+  let ms = 0;
+  const store = new Store(() => new Date(START + ms));
+  // Values of about eight thousand bytes, three a second for most of a minute.
+  for (let i = 0; i < 180; i++) {
+    ms = i * 300;
+    store.addPoint("s", "f", `${i}:${"x".repeat(8000)}`);
+  }
+  ms = 61_000;
+  store.closeMinutes();
+  store.report("engine", { stop: "normal", sealKey: "k", version: "3", owner: [] });
+  const sent: number[] = [];
+  let points = 0;
+  let engine = false;
+  for (let call = 0; call < 20 && !engine; call++) {
+    for (const u of store.takeUploads(300, 700_000)) {
+      const body = JSON.stringify(u);
+      sent.push(body.length);
+      if (u.kind === "points") points += (u.data as { points: unknown[] }).points.length;
+      if (u.kind === "engine") engine = true;
+    }
+    store.uploads("CONFIRMED");
+  }
+  expect(Math.max(...sent)).toBeLessThan(200_000);
+  expect(points).toBe(180);
+  expect(engine).toBe(true);
+  store.close();
+});

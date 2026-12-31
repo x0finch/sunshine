@@ -36,6 +36,8 @@ const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "
 const KEPT_ONLY = ["thing", "points", "dropPoints"];
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
+/** The most of a figure's minute in one report, in characters of JSON: a call carries a million. */
+const MINUTE_PART_BYTES = 100_000;
 /** Rows written in one statement when what was kept is read back. */
 const ROWS_AT_ONCE = 500;
 
@@ -388,20 +390,25 @@ export class Store {
         .where(due)
         .orderBy(asc(points.strategy), asc(points.field), asc(points.minute), asc(points.at))
         .all();
-      const minutes = new Map<string, PointMinute>();
+      // A figure's minute in one report, or in parts where it is too large for one: the frontend
+      // takes them in, one after the other, as one minute.
+      const parts: PointMinute[] = [];
+      let size = 0;
       for (const r of rows) {
-        const key = JSON.stringify([r.strategy, r.field, r.minute]);
-        const known = minutes.get(key);
-        const minute = known ?? {
-          strategy: r.strategy,
-          name: r.field,
-          minute: r.minute,
-          points: [],
-        };
-        minute.points.push([r.at, JSON.parse(r.value) as unknown]);
-        minutes.set(key, minute);
+        const last = parts.at(-1);
+        const point: [string, unknown] = [r.at, JSON.parse(r.value) as unknown];
+        const pointSize = r.at.length + r.value.length + 4;
+        const sameMinute =
+          last?.strategy === r.strategy && last.name === r.field && last.minute === r.minute;
+        if (sameMinute && size + pointSize <= MINUTE_PART_BYTES) {
+          last.points.push(point);
+          size += pointSize;
+          continue;
+        }
+        parts.push({ strategy: r.strategy, name: r.field, minute: r.minute, points: [point] });
+        size = pointSize;
       }
-      for (const minute of minutes.values()) this.report("points", minute);
+      for (const part of parts) this.report("points", part);
       this.#db.update(points).set({ sent: true }).where(due).run();
     });
   }
