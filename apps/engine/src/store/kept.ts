@@ -1,12 +1,18 @@
 // How the engine reaches what it keeps at the frontend, and only there: when it starts it is given a
 // number, under which alone its calls are taken from then on, and reads back what it kept.
-import type { BeginAnswer, PointMinute, StoredThing, ThingsPage } from "@sunshine/shared/records";
+import type {
+  BeginAnswer,
+  CoursePage,
+  PointMinute,
+  StoredThing,
+  ThingsPage,
+} from "@sunshine/shared/records";
 import type { Config } from "../config.ts";
 import type { Http } from "../door.ts";
 import type { Pass } from "../pass.ts";
 import { NoAnswer } from "../util.ts";
 import type { FromDisk } from "./older.ts";
-import { HISTORY_CHARACTERS, type Loaded, type Package } from "./store.ts";
+import { HISTORY_CHARACTERS, type Loaded, type Package, type ReadBack } from "./store.ts";
 
 /** Another engine started after this one: what this one says is refused from now on. */
 export class Superseded extends Error {}
@@ -99,33 +105,28 @@ export class Kept {
     return things;
   }
 
-  /** The latest points of a figure since then, at most so many, the oldest first, a page at a time. */
-  async points(
-    strategy: string,
-    field: string,
-    since: string,
-    most: number,
-  ): Promise<[string, unknown][]> {
+  /** The latest points of a figure since then, the oldest first, a page at a time: as many as asked
+   * for or as fit what a strategy is given at once. `cut` where there is more before them. */
+  async points(strategy: string, field: string, since: string, most: number): Promise<ReadBack> {
     const out: [string, unknown][] = [];
-    let until = "";
+    let before = "";
     let characters = 0;
-    // Until the frontend has no more, or as many or as much as a strategy is given at once: a page
-    // may hold fewer than asked for where its values are large.
-    while (out.length < most && characters < HISTORY_CHARACTERS) {
-      const q = new URLSearchParams({
-        strategy,
-        name: field,
-        since,
-        until,
-        most: String(most - out.length),
-      });
-      const page = await this.call<[string, unknown][]>(`/engine/points?${q}`);
-      if (page.length === 0) break;
-      out.push(...page);
-      for (const [at, said] of page) characters += at.length + JSON.stringify(said).length + 6;
-      until = page.at(-1)![0];
+    for (;;) {
+      const q = new URLSearchParams({ strategy, name: field, since, before, most: String(most) });
+      const page = await this.call<CoursePage>(`/engine/points?${q}`);
+      let taken = 0;
+      for (const p of page.points) {
+        if (out.length >= most || characters >= HISTORY_CHARACTERS) break;
+        out.push(p);
+        characters += p[0].length + JSON.stringify(p[1]).length + 6;
+        taken += 1;
+      }
+      // Cut where something is left that was not taken: of this page, or after it.
+      const left = taken < page.points.length || page.next !== null;
+      const full = out.length >= most || characters >= HISTORY_CHARACTERS;
+      if (full || page.next === null) return { points: out.reverse(), cut: full && left };
+      before = page.next;
     }
-    return out.reverse();
   }
 
   /** Everything that was kept, for the engine that just began. */

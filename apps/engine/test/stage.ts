@@ -306,12 +306,20 @@ class Frontend {
           .slice(0, 20);
       case "/engine/points":
         this.pointsAsked += 1;
-        return this.points
-          .filter((p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"))
-          .filter((p) => !q("until") || p.at < q("until"))
-          .map((p): [string, number] => [p.at, p.value])
-          .reverse()
-          .slice(0, Math.min(500, Number(q("most"))));
+        {
+          // A page of points, the newest first, and a mark where the next starts.
+          const before = q("before").replace(/^at:/, "");
+          const newestFirst = this.points
+            .filter(
+              (p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"),
+            )
+            .filter((p) => !before || p.at < before)
+            .map((p): [string, unknown] => [p.at, p.value])
+            .reverse();
+          const page = newestFirst.slice(0, Math.min(500, Number(q("most"))));
+          const more = page.length < newestFirst.length;
+          return { points: page, next: more ? `at:${page.at(-1)![0]}` : null };
+        }
       case "/engine/bring":
         for (const t of (given.things ?? []) as StoredThing[]) {
           const spoilt = this.spoil && t.machine === "exchangeKey";

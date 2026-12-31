@@ -68,6 +68,24 @@ const minuteOf = (rev: number, strategy: string, name: string, points: [string, 
   kind: "points",
   data: { strategy, name, minute: points[0]![0].slice(0, 16), points },
 });
+/** A page of a figure's course, the newest first, and where the next is to start. */
+interface Page {
+  points: [string, unknown][];
+  next: string | null;
+}
+/** Every page of a figure's course from `query`, as the engine reads it. */
+const courseOf = async (query: string, most = 500): Promise<Page[]> => {
+  const pages: Page[] = [];
+  let before = "";
+  for (let n = 0; n < 1000; n++) {
+    const q = `${query}&most=${most}&before=${encodeURIComponent(before)}`;
+    const page = await get<Page>(`/engine/points?${q}`);
+    pages.push(page);
+    if (page.next === null) break;
+    before = page.next;
+  }
+  return pages;
+};
 const stored = () =>
   w.db.prepare("SELECT machine, id, state, data, rev FROM engineThings ORDER BY machine, id").all();
 
@@ -244,19 +262,22 @@ it("keeps every point of a figure, gives the latest of them, and forgets them ap
     uploads: [1, 2, 3].map((m) => minuteOf(base + m, "s", "funds", [[at(m), m]])),
   });
   const q = `strategy=s&name=funds&since=${encodeURIComponent(at(2))}&most=5`;
-  // The newest first: the engine asks for the page before with `until`.
-  const latest = await get(`/engine/points?${q}`);
-  expect(latest).toEqual([
-    [at(3), 3],
-    [at(2), 2],
-  ]);
+  // The newest first, and nothing before it.
+  const latest = await get<Page>(`/engine/points?${q}`);
+  expect(latest).toEqual({
+    points: [
+      [at(3), 3],
+      [at(2), 2],
+    ],
+    next: null,
+  });
   await w.db.prepare("INSERT INTO metrics VALUES ('s', 'funds', ?, 1)").bind(at(0)).run();
   await synced({
     generation,
     uploads: [{ rev: base + 9, kind: "dropPoints", data: { strategy: "s" } }],
   });
-  const dropped = await get(`/engine/points?${q}`);
-  expect(dropped).toEqual([]);
+  const dropped = await get<Page>(`/engine/points?${q}`);
+  expect(dropped.points).toEqual([]);
   // What the chart shows stays.
   const chart = await valueOf("SELECT count(*) n FROM metrics WHERE strategy = 's'", "n");
   expect(chart).toBe(1);
@@ -313,16 +334,12 @@ it("keeps every point of a week apart from the chart, and gives a figure's cours
     .first("n");
   expect(chart).toBe(1);
   const since = encodeURIComponent(new Date(now - 30 * 86_400_000).toISOString());
-  const first = await get<[string, number][]>(
-    `/engine/points?strategy=c&name=funds&since=${since}&most=1000`,
-  );
-  expect(first).toHaveLength(500);
-  expect(first[0]).toEqual([at(0), 0]);
-  const until = encodeURIComponent(first.at(-1)![0]);
-  const rest = await get<[string, number][]>(
-    `/engine/points?strategy=c&name=funds&since=${since}&until=${until}&most=1000`,
-  );
-  expect(rest.map(([, v]) => v)).toEqual([...Array.from({ length: 200 }, (_, i) => 500 + i), 99]);
+  const pages = await courseOf(`strategy=c&name=funds&since=${since}`);
+  expect(pages[0]!.points).toHaveLength(500);
+  expect(pages[0]!.points[0]).toEqual([at(0), 0]);
+  // Every minute of the week, then one an hour before it, with no gap between.
+  const values = pages.flatMap((p) => p.points.map(([, v]) => v));
+  expect(values).toEqual([...Array.from({ length: 700 }, (_, i) => i), 99]);
 });
 
 it("keeps a figure's points a minute to a row, every one of them as it was said", async () => {
@@ -348,19 +365,53 @@ it("keeps a figure's points a minute to a row, every one of them as it was said"
   expect(rows).toBe(2);
   // From the middle of a minute: what was said in it from then on is there.
   const since = encodeURIComponent(`${minute}:15.000Z`);
-  const course = await get(`/engine/points?strategy=m&name=funds&since=${since}&most=10`);
-  expect(course).toEqual([
+  const course = await get<Page>(`/engine/points?strategy=m&name=funds&since=${since}&most=10`);
+  expect(course.points).toEqual([
     [`${next}:05.000Z`, 4],
     [`${minute}:50.000Z`, 3],
     [`${minute}:20.000Z`, 2],
   ]);
-  // A page before a time in the middle of a minute: what was said in it before then.
-  const until = encodeURIComponent(`${minute}:50.000Z`);
-  const before = await get(`/engine/points?strategy=m&name=funds&since=&until=${until}&most=10`);
-  expect(before).toEqual([
-    [`${minute}:20.000Z`, 2],
-    [`${minute}:10.000Z`, 1],
-  ]);
+});
+
+it("gives a course of full minutes page after page, every point once, however many a minute holds", async () => {
+  const { generation } = await begin();
+  const base = generation * 2 ** 32 + 600;
+  const start = Date.now() - 2 * 3600_000;
+  const minuteAt = (m: number) => new Date(start + m * 60_000).toISOString().slice(0, 16);
+  const said = (m: number, s: number) => `${minuteAt(m)}:${String(s).padStart(2, "0")}.000Z`;
+  // Forty minutes of sixty points, and three of sixty points of 8 KB.
+  const dense = Array.from({ length: 40 }, (_, m) =>
+    minuteOf(
+      base + m,
+      "q",
+      "dense",
+      Array.from({ length: 60 }, (_, s) => [said(m, s), m * 60 + s]),
+    ),
+  );
+  const large = Array.from({ length: 3 }, (_, m) =>
+    minuteOf(
+      base + 100 + m,
+      "q",
+      "large",
+      Array.from({ length: 60 }, (_, s) => [
+        said(m, s),
+        `${m * 60 + s}:${"x".repeat(8000)}`,
+      ]) as never,
+    ),
+  );
+  for (const upload of [...dense, ...large]) await synced({ generation, uploads: [upload] });
+  for (const most of [500, 7, 10_000]) {
+    const pages = await courseOf("strategy=q&name=dense&since=", most);
+    const values = pages.flatMap((p) => p.points.map(([, v]) => v));
+    expect(values).toEqual(Array.from({ length: 2400 }, (_, i) => 2399 - i));
+    expect(pages.every((p) => p.points.length > 0)).toBe(true);
+  }
+  const largePages = await courseOf("strategy=q&name=large&since=");
+  const largeValues = largePages.flatMap((p) =>
+    p.points.map(([, v]) => Number(String(v).split(":")[0])),
+  );
+  expect(largeValues).toEqual(Array.from({ length: 180 }, (_, i) => 179 - i));
+  expect(largePages.every((p) => p.points.length > 0)).toBe(true);
 });
 
 it("keeps whatever a figure holds, as the strategy said it, and no value too large", async () => {
@@ -379,8 +430,8 @@ it("keeps whatever a figure holds, as the strategy said it, and no value too lar
       minuteOf(base + 1, "n", "big", tooLarge as [string, number][]),
     ],
   });
-  const course = await get(`/engine/points?strategy=n&name=news&since=&most=10`);
-  expect(course).toEqual([...said].reverse());
+  const course = await get<Page>(`/engine/points?strategy=n&name=news&since=&most=10`);
+  expect(course.points).toEqual([...said].reverse());
   const big = await valueOf("SELECT count(*) n FROM pointMinutes WHERE name = 'big'", "n");
   expect(big).toBe(0);
   // The strategy's page reads it too.

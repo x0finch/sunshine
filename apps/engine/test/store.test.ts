@@ -3,21 +3,30 @@ import { expect, test } from "bun:test";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Store, type ReadPoints } from "../src/store/store.ts";
+import { HISTORY_CHARACTERS, Store, type ReadPoints } from "../src/store/store.ts";
 
 const START = Date.parse("2026-01-01T00:00:00Z");
 const MINUTE = 60_000;
 const at = (minute: number) => new Date(START + minute * MINUTE).toISOString();
 
 /** A stand-in for D1 holding a point a minute for so many minutes, newest first as it answers. */
-const keptFor = (minutes: number) => {
+/** A stand-in for D1 holding a point a minute for so many minutes, given as the engine reads it: the
+ * newest, as many as asked for or as fit what a strategy is given at once. */
+const keptFor = (minutes: number, valueOf: (m: number) => unknown = (m) => m) => {
   const asked: string[] = [];
   const read: ReadPoints = (_strategy, _field, since, most) => {
     asked.push(since);
-    const all: [string, number][] = [];
-    for (let m = 0; m < minutes; m++) all.push([at(m), m]);
-    const after = all.filter(([when]) => when >= since);
-    return Promise.resolve(after.slice(-most));
+    const newestFirst: [string, unknown][] = [];
+    for (let m = minutes - 1; m >= 0 && at(m) >= since; m--) newestFirst.push([at(m), valueOf(m)]);
+    const given: [string, unknown][] = [];
+    let characters = 0;
+    for (const p of newestFirst) {
+      if (given.length >= most || characters >= HISTORY_CHARACTERS) break;
+      given.push(p);
+      characters += p[0].length + JSON.stringify(p[1]).length + 6;
+    }
+    const cut = given.length < newestFirst.length;
+    return Promise.resolve({ points: given.reverse(), cut });
   };
   return { asked, read };
 };
@@ -157,5 +166,17 @@ test("a course of large values is given as far as two million characters go, the
   expect(size).toBeLessThanOrEqual(2_000_000);
   expect(answer.length).toBeGreaterThan(200);
   expect(String(answer.at(-1)![1]).startsWith("999:")).toBe(true);
+  store.close();
+});
+
+test("a course cut at what a strategy is given at once is read from D1 once", async () => {
+  const kept = keptFor(2000, (m) => `${m}:${"x".repeat(8000)}`);
+  const store = new Store(() => new Date(START + 2000 * MINUTE), kept.read);
+  const weekAgo = at(0);
+  for (let call = 0; call < 5; call++) {
+    const answer = await store.points("s", "f", weekAgo, 10_000);
+    expect(String(answer.at(-1)![1]).startsWith("1999:")).toBe(true);
+  }
+  expect(kept.asked.length).toBe(1);
   store.close();
 });

@@ -52,7 +52,12 @@ export type ReadPoints = (
   field: string,
   since: string,
   most: number,
-) => Promise<[string, unknown][]>;
+) => Promise<ReadBack>;
+/** A figure's course as it is read back, the oldest first; `cut` where there is more before it. */
+export interface ReadBack {
+  points: [string, unknown][];
+  cut: boolean;
+}
 /** What the engine reads back when it starts. */
 export interface Loaded {
   generation: number;
@@ -100,7 +105,10 @@ export class Store {
   /** What is to be done once it is all stored. */
   #afterwards: (() => void)[] = [];
 
-  constructor(now: () => Date, read: ReadPoints = () => Promise.resolve([])) {
+  constructor(
+    now: () => Date,
+    read: ReadPoints = () => Promise.resolve({ points: [], cut: false }),
+  ) {
     this.now = now;
     this.#read = read;
     // A folder of its own that only this user may enter: package code runs under other users. Not
@@ -459,28 +467,28 @@ export class Store {
     if (!course) return false;
     if (course.since <= since) return true;
     if (!course.cut) return false;
-    const ofFigure = and(eq(points.strategy, strategy), eq(points.field, field));
-    const held = this.#db.select({ n: count() }).from(points).where(ofFigure).get();
-    return (held?.n ?? 0) >= most;
+    // Cut, what is here is all newer than what was not given: enough of it answers any earlier since.
+    const held = this.#db.get<{ n: number; size: number | null }>(
+      sql`SELECT count(*) n, sum(length(at) + length(value) + 6) size FROM ${points}
+          WHERE strategy = ${strategy} AND field = ${field}`,
+    );
+    return (held?.n ?? 0) >= most || (held?.size ?? 0) >= HISTORY_CHARACTERS;
   }
 
   /** A figure's course from D1, kept here with what the engine kept itself. */
   async #readCourse(strategy: string, field: string, since: string, most: number): Promise<void> {
     const drops = this.#drops.get(strategy) ?? 0;
-    const kept = await this.#read(strategy, field, since, most);
+    const readBack = await this.#read(strategy, field, since, most);
     // Taken off while it was read: what was read is of no strategy any more.
     if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
+    const kept = readBack.points;
     const rows = kept.map(([at, said]) => {
       const minute = at.slice(0, 16);
       const value = JSON.stringify(said);
       return { strategy, field, at, value, minute, sent: true };
     });
-    // Cut at `most`, or at what is given at once, it is whole only from its oldest point on.
-    const keptCharacters = kept.reduce(
-      (n, [at, said]) => n + at.length + JSON.stringify(said).length + 6,
-      0,
-    );
-    const cut = kept.length >= most || keptCharacters >= HISTORY_CHARACTERS;
+    // Cut where there was more, it is whole only from its oldest point on.
+    const cut = readBack.cut && kept.length > 0;
     const from = cut ? kept[0]![0] : since;
     this.tx(() => {
       for (const part of inParts(rows))

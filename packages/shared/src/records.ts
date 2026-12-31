@@ -169,6 +169,12 @@ export interface PointMinute {
   minute: string;
   points: [at: string, value: unknown][];
 }
+/** A page of a figure's course, the newest first, and where the next starts: an opaque mark to give
+ * back as `before`; null after the last. */
+export interface CoursePage {
+  points: [at: string, value: unknown][];
+  next: string | null;
+}
 /** The most bytes of one value of a figure, as JSON: a minute of a figure said every second stays
  * well inside what one call carries. */
 export const MOST_POINT_BYTES = 8192;
