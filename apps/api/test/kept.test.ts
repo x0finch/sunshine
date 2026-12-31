@@ -7,6 +7,7 @@ import {
   add,
   ask,
   ENGINE,
+  ENGINE_TOKEN,
   post,
   request,
   setUp,
@@ -196,28 +197,35 @@ it("counts on from what was given out, and hands back the versions it took in", 
   expect(await get(`/engine/packages?after=${version!.seq}`)).toEqual([]);
 });
 
-it("keeps every point of a figure, and gives the latest of them", async () => {
+it("keeps every point of a figure, gives the latest of them, and forgets them apart from the chart", async () => {
   const { generation } = await begin();
   const base = generation * 2 ** 32 + 200;
-  const at = (minute: number) => new Date(Date.UTC(2026, 11, 30, 8, minute)).toISOString();
+  const start = Date.now() - 3600_000;
+  const at = (minute: number) => new Date(start + minute * 60_000).toISOString();
   await synced({
     generation,
     uploads: [1, 2, 3].map((m) => ({
       rev: base + m,
-      kind: "metric",
+      kind: "point",
       data: { strategy: "s", name: "funds", at: at(m), value: m },
     })),
   });
   const q = `strategy=s&name=funds&since=${encodeURIComponent(at(2))}&most=5`;
+  // The newest first: the engine asks for the page before with `until`.
   expect(await get(`/engine/points?${q}`)).toEqual([
-    [at(2), 2],
     [at(3), 3],
+    [at(2), 2],
   ]);
+  await w.db.prepare("INSERT INTO metrics VALUES ('s', 'funds', ?, 1)").bind(at(0)).run();
   await synced({
     generation,
     uploads: [{ rev: base + 9, kind: "dropPoints", data: { strategy: "s" } }],
   });
   expect(await get(`/engine/points?${q}`)).toEqual([]);
+  // What the chart shows stays.
+  expect(await w.db.prepare("SELECT count(*) n FROM metrics WHERE strategy = 's'").first("n")).toBe(
+    1,
+  );
 });
 
 it("brings over what an engine kept on its disk once, and only from the engine that may call", async () => {
@@ -234,4 +242,98 @@ it("brings over what an engine kept on its disk once, and only from the engine t
   );
   expect((await bring({ generation, things })).status).toBe(409);
   expect((await begin()).imported).toBe(true);
+});
+
+it("keeps every point of a week apart from the chart, and gives a figure's course a page at a time", async () => {
+  const { generation } = await begin();
+  const base = generation * 2 ** 32 + 300;
+  const now = Date.now();
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  // Every point of the last hours, and of what is older one an hour in what the chart reads.
+  await synced({
+    generation,
+    uploads: Array.from({ length: 700 }, (_, i) => ({
+      rev: base + i,
+      kind: "point",
+      data: { strategy: "c", name: "funds", at: at(i), value: i },
+    })),
+  });
+  const old = new Date(now - 10 * 86_400_000).toISOString().replace(/:.*/, ":00:00.000Z");
+  await w.db.prepare("INSERT INTO metrics VALUES ('c', 'funds', ?, 99)").bind(old).run();
+  // The chart is as it was: no point of them is in it.
+  const chart = await w.db
+    .prepare("SELECT count(*) n FROM metrics WHERE strategy = 'c'")
+    .first("n");
+  expect(chart).toBe(1);
+  const since = encodeURIComponent(new Date(now - 30 * 86_400_000).toISOString());
+  const first = await get<[string, number][]>(
+    `/engine/points?strategy=c&name=funds&since=${since}&most=1000`,
+  );
+  expect(first).toHaveLength(500);
+  expect(first[0]).toEqual([at(0), 0]);
+  const until = encodeURIComponent(first.at(-1)![0]);
+  const rest = await get<[string, number][]>(
+    `/engine/points?strategy=c&name=funds&since=${since}&until=${until}&most=1000`,
+  );
+  expect(rest.map(([, v]) => v)).toEqual([...Array.from({ length: 200 }, (_, i) => 500 + i), 99]);
+});
+
+it("forgets points older than a week by their time, and only those", async () => {
+  const now = Date.now();
+  const at = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  for (const days of [8, 7.5, 6, 1])
+    await w.db.prepare("INSERT INTO points VALUES ('p', 'funds', ?, 1)").bind(at(days)).run();
+  const hour = at(8).replace(/:.*/, ":00:00.000Z");
+  await w.db.prepare("INSERT INTO metrics VALUES ('p', 'funds', ?, 1)").bind(hour).run();
+  const three = new Date(now);
+  three.setUTCHours(3, 1, 0, 0);
+  await (await w.mf.getWorker()).scheduled({ cron: "* * * * *", scheduledTime: three });
+  const left = await w.db.prepare("SELECT at FROM points WHERE strategy = 'p' ORDER BY at").all();
+  expect(left.results.map((r) => r.at)).toEqual([at(6), at(1)]);
+  expect(await w.db.prepare("SELECT count(*) n FROM metrics WHERE strategy = 'p'").first("n")).toBe(
+    1,
+  );
+  // By the time alone, through its index: what it reads does not grow with what is kept.
+  const plan = await w.db
+    .prepare("EXPLAIN QUERY PLAN DELETE FROM points WHERE at < ?")
+    .bind(at(7))
+    .all();
+  expect(JSON.stringify(plan.results)).toContain("points_at");
+});
+
+it("hands an engine that starts every signature one before it was handed and did not answer", async () => {
+  const order = request("signOrder", "1001", {
+    hash: "f".repeat(64),
+    signedAt: new Date().toISOString(),
+  });
+  expect((await ask(w, owner, order)).status).toBe(200);
+  const { generation } = await begin();
+  await synced({ generation });
+  // Its deadline passes before another engine starts.
+  await w.db.prepare("UPDATE requests SET state = 'expired' WHERE id = ?").bind(order.id).run();
+  const next = await begin();
+  expect(next.handed.map((h) => (h.request as { id: string }).id)).toContain(order.id);
+  expect(next.handed.every((h) => h.sealed === null)).toBe(true);
+  // One answered is not.
+  await w.db.prepare("UPDATE requests SET state = 'applied' WHERE id = ?").bind(order.id).run();
+  expect((await begin()).handed.map((h) => (h.request as { id: string }).id)).not.toContain(
+    order.id,
+  );
+});
+
+it("writes nothing an engine that was taken over from says", async () => {
+  const { generation } = await begin();
+  await begin();
+  const base = generation * 2 ** 32 + 900;
+  const r = await call({ generation, uploads: [thing(base, "order/7777", "proposed", {})] });
+  expect(r.status).toBe(409);
+  const kept = w.db.prepare("SELECT count(*) n FROM engineThings WHERE id = '7777'");
+  expect(await kept.first("n")).toBe(0);
+});
+
+it("is never shown ENGINE_TOKEN itself, only what the engine works out of it", async () => {
+  const shown = await w.call("/engine/session", { method: "POST", as: ENGINE_TOKEN });
+  expect(shown.status).toBe(403);
+  expect(ENGINE).not.toBe(ENGINE_TOKEN);
+  expect((await w.call("/engine/session", { method: "POST", as: ENGINE })).status).toBe(200);
 });

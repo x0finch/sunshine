@@ -222,6 +222,9 @@ export interface BeginAnswer {
   /** Of each thing, by `machine/id`, how many lines of its history there are: the next goes on from
    * there. */
   steps: { id: string; seq: number }[];
+  /** Signatures an engine before was handed and did not answer, their deadline passed or not: they
+   * may have been sent, and are looked up before anything else. What was sealed is not among them. */
+  handed: { request: unknown; assertion: unknown; sealed: null }[];
 }
 /** A page of what the engine kept, from the thing after `after` on; `next` is empty after the last. */
 export interface ThingsPage {

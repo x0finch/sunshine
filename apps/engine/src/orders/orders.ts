@@ -9,10 +9,16 @@ import type { Ended, OrderWanted } from "@sunshine/capabilities/tools";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { label } from "@sunshine/shared/machine";
 import type { ShownOrder } from "@sunshine/shared/records";
-import type { Keys as Chosen, OwnerRequest, Sealed } from "@sunshine/shared/requests";
+import {
+  OwnerRequest,
+  type Assertion,
+  type Keys as Chosen,
+  type Sealed,
+} from "@sunshine/shared/requests";
 import type { Config } from "../config.ts";
 import { NO_KEY, type Keys } from "../keys/keys.ts";
 import type { Seal } from "../keys/seal.ts";
+import { signedByOwner } from "../owner/owner.ts";
 import type { Store } from "../store/store.ts";
 import type { EndedOrder, OrderData, Thing } from "../store/things.ts";
 import {
@@ -259,6 +265,20 @@ export class Orders {
     const deliver = () => this.#signed(o, onMessage, request, signed, () => resolve(""));
     void this.#tasks.run(`signed ${o.id}`, async () => resolve(await deliver()));
     return unless(this.#tasks.signal, promise);
+  }
+
+  /** A signature an engine before this one was handed and did not answer, found when this one starts,
+   * however late: it is taken as sent and looked up. Not for one that is not the owner's. */
+  async handedBefore(given: unknown, assertion: unknown): Promise<void> {
+    const read = OwnerRequest.safeParse(given);
+    if (!read.success || read.data.kind !== "signOrder") return;
+    const request = read.data;
+    const asked = given as Parameters<typeof signedByOwner>[0];
+    if (!(await signedByOwner(asked, assertion as Assertion | null, this.#config))) return;
+    const o = this.#store.get("order", request.target);
+    if (o === null || o.data.signedBy === request.id || !UNSIGNED.includes(o.state)) return;
+    if (request.hash !== o.data.hash) return;
+    this.#perhapsSent(o, request);
   }
 
   /** An engine before this one was handed the signature and is gone: whether it sent it nobody knows.

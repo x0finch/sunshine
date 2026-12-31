@@ -12,11 +12,14 @@ import {
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
+import { engineCredential } from "@sunshine/shared/credential";
 import * as release from "../release.ts";
 
 export const ORIGIN = "https://console.sunshine.test";
 const CODE = "the-code-a-human-typed-once-000000";
-export const ENGINE = "the-engine-credential-0000000000000";
+/** The engine's ENGINE_TOKEN, and the credential it shows for it. */
+export const ENGINE_TOKEN = "the-engine-token-00000000000000000000";
+export const ENGINE = engineCredential(ENGINE_TOKEN);
 export const SETUP_HASH = await secretHash(CODE);
 /** What Better Auth signs its cookies with here. */
 export const BETTER_AUTH_SECRET = "a-secret-for-the-tests-0000000000000000";
@@ -113,7 +116,7 @@ export type Worker = Awaited<ReturnType<typeof start>>;
 const statements = (file: string): string[] =>
   release.statements(readFileSync(at(file), "utf8").replace(/^\s*--.*$/gm, ""));
 /** A release that comes later: what it writes, before and after its deploy. */
-export async function releaseAgain(db: D1Database, engine: string = ENGINE): Promise<void> {
+export async function releaseAgain(db: D1Database, engine: string = ENGINE_TOKEN): Promise<void> {
   for (const s of release.statements(release.before(engine))) await db.prepare(s).run();
   for (const s of release.statements(release.after(engine))) await db.prepare(s).run();
 }

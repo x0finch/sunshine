@@ -1,6 +1,9 @@
 // What the engine keeps here, and only here: the methods by which it reads it back when it starts and
 // brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
 import type { BeginAnswer, StoredThing } from "@sunshine/shared/records";
+
+/** Of a figure, every point is kept for a week; of what is older, one an hour (`metrics`). */
+const WEEK = 7 * 86_400_000;
 import { sql } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
@@ -9,6 +12,8 @@ import {
   engineThings,
   metrics,
   notices,
+  points as kept,
+  requests,
   transitions,
   versions,
 } from "./schema.ts";
@@ -22,7 +27,7 @@ const MOST = 500;
  * reads back what it kept. */
 export async function begin(env: Env): Promise<BeginAnswer> {
   const db = dbOf(env);
-  const [turned, order, notice, version, history, steps] = await db.batch([
+  const [turned, order, notice, version, history, steps, handed] = await db.batch([
     db.all<{ generation: number; importedAt: string | null }>(
       sql`UPDATE ${engineGeneration} SET generation = generation + 1 WHERE id = 'engine'
           RETURNING generation, importedAt`,
@@ -46,6 +51,13 @@ export async function begin(env: Env): Promise<BeginAnswer> {
     db.all<{ id: string; seq: number }>(
       sql`SELECT machine || '/' || id id, MAX(seq) seq FROM ${transitions} GROUP BY machine, id`,
     ),
+    // A signature an engine before was handed and did not answer, its deadline passed or not: it
+    // may have been sent. The new number is the one just given.
+    db.all<{ request: string; assertion: string | null; sealed: string | null }>(
+      sql`SELECT request, assertion, sealed FROM ${requests}
+          WHERE kind = 'signOrder' AND state IN ('waiting', 'expired') AND handedTo IS NOT NULL
+            AND handedTo < (SELECT generation FROM ${engineGeneration} WHERE id = 'engine')`,
+    ),
   ]);
   const [one] = turned;
   if (one === undefined) throw new Error("engineGeneration has no row");
@@ -55,6 +67,11 @@ export async function begin(env: Env): Promise<BeginAnswer> {
     counters: { order: order[0]!.n, notice: notice[0]!.n, package: version[0]!.n },
     history,
     steps,
+    handed: handed.map((r) => ({
+      request: JSON.parse(r.request) as unknown,
+      assertion: r.assertion === null ? null : (JSON.parse(r.assertion) as unknown),
+      sealed: null,
+    })),
   };
 }
 
@@ -101,19 +118,27 @@ export async function packages(env: Env, after: number): Promise<string> {
   return `[${out.join(",")}]`;
 }
 
-/** The latest points of a figure since then, at most so many, the oldest first. */
+/** The latest points of a figure from `since` and before `until`, at most so many, the newest first:
+ * every point of the last week, and one an hour before it. A page at a time; the next is asked for
+ * with `until` the oldest of this one. */
 export async function points(
   env: Env,
   strategy: string,
   name: string,
   since: string,
+  until: string,
   most: number,
 ): Promise<[string, number][]> {
+  const week = new Date(Date.now() - WEEK).toISOString();
   const rows = await dbOf(env).all<{ at: string; value: number }>(
-    sql`SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
-        AND at >= ${since} ORDER BY at DESC LIMIT ${Math.max(1, Math.min(most, MOST))}`,
+    sql`SELECT at, value FROM ${kept} WHERE strategy = ${strategy} AND name = ${name}
+          AND at >= ${since} AND at < ${until}
+        UNION ALL
+        SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
+          AND at >= ${since} AND at < ${until} AND at < ${week}
+        ORDER BY at DESC LIMIT ${Math.max(1, Math.min(most, MOST))}`,
   );
-  return rows.map((r): [string, number] => [r.at, r.value]).reverse();
+  return rows.map((r): [string, number] => [r.at, r.value]);
 }
 
 /** What an engine before brings over from its own disk, a part at a time: what it kept, how its
@@ -152,7 +177,7 @@ export async function bring(env: Env, text: string): Promise<void> {
           FROM json_each(${list(given.transitions)}) j`,
     ),
     db.run(
-      sql`INSERT OR IGNORE INTO ${metrics}
+      sql`INSERT OR IGNORE INTO ${kept}
           SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
           FROM json_each(${list(given.points)}) j`,
     ),

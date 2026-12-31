@@ -19,6 +19,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { engineCredential } from "@sunshine/shared/credential";
 import * as release from "../../api/release.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
@@ -219,7 +220,7 @@ export class Stack {
   private async beat(): Promise<void> {
     // As the engine does: a session for the credential, the number it starts under, and the call
     // with the session and the number.
-    const asEngine = { authorization: `Bearer ${this.engineToken}` };
+    const asEngine = { authorization: `Bearer ${engineCredential(this.engineToken)}` };
     const given = await fetch(`${WORKER}/engine/session`, { method: "POST", headers: asEngine });
     if (!given.ok) throw new Error(`the engine's session: ${given.status} ${await given.text()}`);
     const { token } = (await given.json()) as { token: string };

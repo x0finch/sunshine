@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
+import { engineCredential } from "@sunshine/shared/credential";
 import { LINE } from "@sunshine/shared/link";
 import { SESSION_PATH } from "../src/pass.ts";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
@@ -234,7 +235,7 @@ class Frontend {
       this.sessions += 1;
       // One from before sessions has none to give, and takes the credential itself.
       if (this.old) return void r.writeHead(404).end();
-      const known = q.headers.authorization === "Bearer engine-token";
+      const known = q.headers.authorization === `Bearer ${engineCredential("engine-token")}`;
       if (!known || this.down) return void r.writeHead(known ? 503 : 403).end();
       return void r.end(JSON.stringify({ token: SESSION }));
     }
@@ -248,7 +249,7 @@ class Frontend {
       const url = new URL(q.url ?? "/", "http://frontend");
       const syncs = url.pathname === "/engine/sync";
       if (syncs) this.calls += 1;
-      const comesWith = this.old ? "engine-token" : SESSION;
+      const comesWith = this.old ? engineCredential("engine-token") : SESSION;
       this.authorized &&= q.headers.authorization === `Bearer ${comesWith}`;
       if (this.over) {
         // Its session is over: it has to show its credential again.
@@ -306,8 +307,10 @@ class Frontend {
       case "/engine/points":
         return this.points
           .filter((p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"))
+          .filter((p) => !q("until") || p.at < q("until"))
           .map((p): [string, number] => [p.at, p.value])
-          .slice(-Number(q("most")));
+          .reverse()
+          .slice(0, Math.min(500, Number(q("most"))));
       case "/engine/bring":
         for (const t of (given.things ?? []) as StoredThing[]) {
           const spoilt = this.spoil && t.machine === "exchangeKey";
@@ -329,6 +332,8 @@ class Frontend {
   handBefore(id: string): void {
     this.#handed.set(id, this.generation - 1);
   }
+  /** Requests whose deadline passed: no longer handed, and answered no more. */
+  readonly late = new Set<string>();
 
   /** Changes what is kept of a thing, as an engine of another time may have left it. */
   edit(machine: string, id: string, change: (data: Json) => void): void {
@@ -352,6 +357,7 @@ class Frontend {
 
   #begin(): Json {
     this.generation += 1;
+    const answered = new Set(this.of("answer").map((a) => a.id));
     const numbers = (ids: string[]) => Math.max(0, ...ids.map(Number).filter(Number.isFinite));
     const things = [...this.kept.values()].map((k) => k.thing);
     const history = this.of("transition")
@@ -371,6 +377,10 @@ class Frontend {
       },
       history,
       steps: [...stepsOf(this.of("transition"))].map(([id, seq]) => ({ id, seq })),
+      handed: this.requests
+        .filter((r) => r.request.kind === "signOrder" && !answered.has(r.request.id))
+        .filter((r) => (this.#handed.get(r.request.id) ?? this.generation) < this.generation)
+        .map((r) => ({ request: r.request, assertion: r.assertion, sealed: null })),
     };
   }
 
@@ -392,7 +402,7 @@ class Frontend {
     }
     const answered = new Set(this.of("answer").map((a) => a.id));
     const requests = this.requests
-      .filter((r) => !answered.has(r.request.id))
+      .filter((r) => !answered.has(r.request.id) && !this.late.has(r.request.id))
       .map((r) => {
         const handed = this.#handed.get(r.request.id);
         this.#handed.set(r.request.id, this.generation);

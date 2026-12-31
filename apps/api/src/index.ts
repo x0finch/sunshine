@@ -339,7 +339,16 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const q = (name: string) => c.req.query(name) ?? "";
         const most = wholeOf(q("most"));
-        return c.json(await keeping.points(c.env, q("strategy"), q("name"), q("since"), most));
+        const until = q("until") || "9999";
+        const found = await keeping.points(
+          c.env,
+          q("strategy"),
+          q("name"),
+          q("since"),
+          until,
+          most,
+        );
+        return c.json(found);
       },
     },
     {
@@ -347,7 +356,8 @@ export const ROUTES: Route[] = (
       path: "/engine/bring",
       roles: ["engine"],
       run: async (c) => {
-        await keeping.bring(c.env, await c.req.text());
+        const text = await c.req.text();
+        await keeping.bring(c.env, text);
         return c.json({});
       },
     },
@@ -356,7 +366,8 @@ export const ROUTES: Route[] = (
       path: "/engine/brought",
       roles: ["engine"],
       run: async (c) => {
-        await keeping.brought(c.env, await c.req.text());
+        const text = await c.req.text();
+        await keeping.brought(c.env, text);
         return c.json({});
       },
     },

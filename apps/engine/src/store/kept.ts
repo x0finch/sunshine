@@ -16,6 +16,8 @@ const HISTORY_OF = ["packageVersion"];
 /** About this many characters of things, or this many lines or points, go over in one call. */
 const PART_CHARACTERS = 300_000;
 const PART_ROWS = 500;
+/** The most points the frontend gives in one answer. */
+const POINTS_PAGE = 500;
 
 /** The list in parts of no more than so many rows and so many characters. */
 function parts<T>(list: T[]): T[][] {
@@ -83,6 +85,32 @@ export class Kept {
     return things;
   }
 
+  /** The latest points of a figure since then, at most so many, the oldest first, a page at a time. */
+  async points(
+    strategy: string,
+    field: string,
+    since: string,
+    most: number,
+  ): Promise<[string, number][]> {
+    const out: [string, number][] = [];
+    let until = "";
+    while (out.length < most) {
+      const q = new URLSearchParams({
+        strategy,
+        name: field,
+        since,
+        until,
+        most: String(most - out.length),
+      });
+      const page = await this.call<[string, number][]>(`/engine/points?${q}`);
+      out.push(...page);
+      // A page holds no more than the frontend gives at a time; one that holds less is the last.
+      if (page.length < Math.min(POINTS_PAGE, most - out.length + page.length)) break;
+      until = page.at(-1)![0];
+    }
+    return out.reverse();
+  }
+
   /** Everything that was kept, for the engine that just began. */
   async read(begun: BeginAnswer): Promise<Loaded> {
     const things = await this.things();
@@ -130,16 +158,5 @@ export class Kept {
   /** What was brought over is all there. */
   async brought(generation: number): Promise<void> {
     await this.call("/engine/brought", { method: "POST", body: { generation } });
-  }
-
-  /** The latest points of a figure since then, at most so many, the oldest first. */
-  points(
-    strategy: string,
-    field: string,
-    since: string,
-    most: number,
-  ): Promise<[string, number][]> {
-    const q = new URLSearchParams({ strategy, name: field, since, most: String(most) });
-    return this.call<[string, number][]>(`/engine/points?${q}`);
   }
 }

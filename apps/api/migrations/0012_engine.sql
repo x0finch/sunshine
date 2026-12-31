@@ -24,3 +24,14 @@ INSERT INTO engineGeneration VALUES ('engine', 0, NULL);
 -- To which engine a request was handed, by its number; null while to none. An engine that is
 -- handed one that was handed to an engine before it does not know whether that one acted on it.
 ALTER TABLE requests ADD COLUMN handedTo INTEGER;
+
+-- Every point of a figure whose course a strategy keeps, as the engine kept it, for a week: a
+-- strategy reads its course from here. Of what is older, `metrics` has one an hour.
+CREATE TABLE points (
+  strategy TEXT NOT NULL,
+  name TEXT NOT NULL,
+  at TEXT NOT NULL,
+  value REAL NOT NULL,
+  PRIMARY KEY (strategy, name, at)
+) WITHOUT ROWID;
+CREATE INDEX points_at ON points (at);

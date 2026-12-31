@@ -1,6 +1,7 @@
 // The engine's session with the frontend. It shows its credential once and is given a session, with
 // which its calls and its line come; when the frontend takes that no more, it shows the credential
 // again. So the credential goes over the wire seldom, and the frontend looks it up seldom.
+import { engineCredential } from "@sunshine/shared/credential";
 import { step } from "@sunshine/shared/machine";
 import type { Config } from "./config.ts";
 import type { Http } from "./door.ts";
@@ -52,9 +53,11 @@ export class Pass {
 
   async #ask(): Promise<string> {
     try {
+      // Never ENGINE_TOKEN itself: the engine's key is worked out from it.
+      const credential = engineCredential(this.#config.token);
       const r = await this.#http(this.#config.url + SESSION_PATH, {
         method: "POST",
-        headers: { authorization: `Bearer ${this.#config.token}` },
+        headers: { authorization: `Bearer ${credential}` },
         redirect: "manual",
         signal: AbortSignal.any([this.#signal, AbortSignal.timeout(20_000)]),
       });
@@ -63,7 +66,7 @@ export class Pass {
       // for the frontend that gives sessions looks a credential up at a cost.
       if (r.status === 404) {
         this.#move("NOT_GIVEN");
-        return this.#config.token;
+        return credential;
       }
       if (r.status !== 200) throw new NoSession(`the frontend gave no session: ${r.status}`);
       const { token } = (await r.json()) as { token?: unknown };

@@ -10,9 +10,10 @@ import { seal, unseal } from "@sunshine/shared/seal";
 const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
 const CURVE = { name: "ECDH", namedCurve: "P-256" };
 
-/** The private key that belongs to this credential, and to no other. ENGINE_TOKEN is no password but
- * 32 random bytes, so one step of HKDF is all it takes; the frontend knows only the credential's
- * SHA-256, from which this cannot be worked out. */
+/** The private key that belongs to this ENGINE_TOKEN, and to no other. ENGINE_TOKEN is no password
+ * but 32 random bytes, so one step of HKDF is all it takes. The frontend never sees ENGINE_TOKEN,
+ * only the credential worked out from it in another way (`engineCredential`), from which this
+ * cannot be worked out. */
 function privateOf(token: string): Buffer {
   for (let n = 0; ; n++) {
     const bytes = Buffer.from(hkdfSync("sha256", token, "sunshine", `engine seal key ${n}`, 32));

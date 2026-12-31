@@ -66,7 +66,9 @@ export class Desk {
   /** Takes up what was not done; `turned` is called after each. */
   async restarted(turned: () => void): Promise<void> {
     for (const c of this.#store.all("command", "received")) {
-      this.#store.move(c, "RESTARTED");
+      // Taken by an engine before this one, which may have done it: an order is looked up, never
+      // sent again.
+      this.#store.move(c, "RESTARTED", {}, { before: true });
       await this.#start(c);
       turned();
     }
@@ -89,7 +91,9 @@ export class Desk {
     const request = read(given);
     let event = "INVALID";
     let why: string;
-    if (!(Date.parse(given.expiresAt) > this.#store.now().getTime()))
+    // A signature an engine before may have sent is looked up however late: looking up sends nothing.
+    const lookedUp = before === true && given.kind === "signOrder";
+    if (!lookedUp && !(Date.parse(given.expiresAt) > this.#store.now().getTime()))
       [event, why] = ["EXPIRED", "引擎收到时已经过期"];
     else if (request === null) why = "引擎不认识这个请求";
     else if (

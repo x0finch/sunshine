@@ -268,6 +268,18 @@ export const metrics = sqliteTable(
   (t) => [primaryKey({ columns: [t.strategy, t.name, t.at] })],
 );
 
+/** Every point of a figure whose course a strategy keeps, for a week (0012_engine.sql). */
+export const points = sqliteTable(
+  "points",
+  {
+    strategy: text().notNull(),
+    name: text().notNull(),
+    at: text().notNull(),
+    value: real().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.strategy, t.name, t.at] }), index("points_at").on(t.at)],
+);
+
 export const logs = sqliteTable(
   "logs",
   {

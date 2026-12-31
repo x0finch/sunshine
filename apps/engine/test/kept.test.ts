@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { fromBase64Url } from "@sunshine/shared/bytes";
 import { seal } from "@sunshine/shared/seal";
 import { Seal } from "../src/keys/seal.ts";
-import { play } from "./stage.ts";
+import { play, type Stage } from "./stage.ts";
 
 const DONE = { ok: true };
 
@@ -96,3 +96,62 @@ play("what does not come over as it was on the disk counts as not brought over",
   expect(s.front.imported).toBe(true);
   await s.until(() => s.trader.state === "running");
 });
+
+/** An order signed and sent, and the power gone before the frontend heard that it was: what the
+ * frontend kept is all the next engine has. `kept`: what of the request reached it. */
+async function cutWhileSent(s: Stage, kept: "command" | "nothing") {
+  let sends = 0;
+  const reached = Promise.withResolvers<void>();
+  s.onOrder(async (go) => {
+    sends++;
+    if (sends > 1) return go();
+    // Nothing more reaches the frontend from here on.
+    s.front.down = true;
+    const sent = await go();
+    reached.resolve();
+    return sent;
+  });
+  await s.trading();
+  const o = await s.buy();
+  const [request, assertion, sealed] = await s.signature(o);
+  const id = request.id as string;
+  // The work on it waits until the frontend has the request as taken, as when a call went out
+  // while the strategy was asked about the order.
+  const desk = s.engine.desk;
+  const act = desk.act.bind(desk);
+  desk.act = async (...given) => {
+    await s.until(() => s.front.kept.has(`command/${id}`));
+    return act(...given);
+  };
+  s.front.requests.push({ request, assertion, sealed });
+  await reached.promise;
+  await s.crash();
+  expect(s.front.kept.get(`order/${o.id}`)?.thing.state).toBe("waiting");
+  if (kept === "nothing") s.front.kept.delete(`command/${id}`);
+  s.front.down = false;
+  return { o, id, sends: () => sends };
+}
+
+play(
+  "an order sent as the power went is sent once though the frontend had the request taken",
+  async (s) => {
+    const { o, sends } = await cutWhileSent(s, "command");
+    await s.up();
+    await s.until(() => s.front.find("order", o.id)?.state === "filled");
+    expect(sends()).toBe(1);
+    expect(s.okx.sent).toHaveLength(1);
+  },
+);
+
+play(
+  "an order sent as the power went is looked up, not signed again, once its deadline passed",
+  async (s) => {
+    const { o, id, sends } = await cutWhileSent(s, "nothing");
+    // Too late to be handed again: the engine that starts finds it all the same.
+    s.front.late.add(id);
+    await s.up();
+    await s.until(() => s.front.find("order", o.id)?.state === "filled");
+    expect(sends()).toBe(1);
+    expect(s.okx.sent).toHaveLength(1);
+  },
+);

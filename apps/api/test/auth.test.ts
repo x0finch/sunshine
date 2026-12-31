@@ -1,3 +1,4 @@
+import { engineCredential } from "@sunshine/shared/credential";
 // Who somebody is, is Better Auth's to say: what was kept before it stands as it stood, and what it
 // lets in and keeps out.
 import { secretHash, toBase64Url } from "@sunshine/shared/bytes";
@@ -231,11 +232,11 @@ describe("a release with another credential for the engine", () => {
       const first = (await session(ENGINE)) as string;
       await releaseAgain(db);
       expect(await heard(first)).toBe(200);
-      const other = "another-engine-credential-0000000000000000";
+      const other = "another-engine-token-00000000000000000000";
       await releaseAgain(db, other);
       expect(await heard(first)).toBe(401);
       expect(await session(ENGINE)).toBe(403);
-      const second = await session(other);
+      const second = await session(engineCredential(other));
       expect(typeof second).toBe("string");
       expect(await heard(second as string)).toBe(200);
     } finally {

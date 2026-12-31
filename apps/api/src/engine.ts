@@ -12,6 +12,7 @@ import {
   logs,
   metrics,
   notices,
+  points,
   records,
   requests,
   transitions,
@@ -68,8 +69,11 @@ export async function sync(
   }
   if (!Array.isArray(body.uploads) || !Number.isInteger(body.after))
     throw new Refusal(400, "not a sync body");
+  if (body.generation !== undefined && !Number.isSafeInteger(body.generation))
+    throw new Refusal(400, "not a number");
   const db = dbOf(env);
-  const generation = await theOne(db, body.generation);
+  // An engine of before numbers says none, and is heard while no engine that has one has started.
+  const generation = body.generation ?? 0;
   const uploads = body.uploads.filter(sound);
   const left = body.uploads.length - uploads.length;
   if (left) console.error(`sync: ${left} uploads cannot be stored and are left out`);
@@ -159,14 +163,23 @@ export async function sync(
         ),
         db.delete(versions).where(eq(versions.state, FORGOTTEN)),
       );
-    if (of("metric", "point"))
+    if (of("point"))
       statements.push(
-        // Every point as it was said; after a week one an hour is kept (`prune`). What a strategy asks
-        // of a figure's course is read from here.
+        // Every point of a figure whose course a strategy keeps, for a week (`prune`).
+        db.run(
+          sql`INSERT INTO ${points}
+            SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
+            ${each(sql`= 'point'`)} ORDER BY j.value ->> '$.rev'
+            ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
+        ),
+      );
+    if (of("metric"))
+      statements.push(
+        // One point an hour, its last: a strategy says a figure at every tick, and a chart reads months.
         db.run(
           sql`INSERT INTO ${metrics}
-            SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
-            ${each(sql`IN ('metric', 'point')`)} ORDER BY j.value ->> '$.rev'
+            SELECT ${f("strategy")}, ${f("name")}, strftime('%Y-%m-%dT%H:00:00.000Z', ${f("at")}), ${f("value")}
+            ${each(sql`= 'metric'`)} ORDER BY j.value ->> '$.rev'
             ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
         ),
       );
@@ -195,7 +208,7 @@ export async function sync(
     if (of("dropPoints"))
       statements.push(
         db.run(
-          sql`DELETE FROM ${metrics} WHERE strategy IN
+          sql`DELETE FROM ${points} WHERE strategy IN
               (SELECT ${f("strategy")} ${each(sql`= 'dropPoints'`)})`,
         ),
       );
@@ -207,15 +220,24 @@ export async function sync(
             ${each(sql`= 'log'`)}`,
         ),
       );
-    const [first, ...rest] = statements;
-    if (first) await db.batch([first, ...rest]);
+    // Written only by the engine that may call, in the same transaction that stores it all: one that
+    // started meanwhile has none of it written over what it read (`guard`).
+    try {
+      await db.batch([guard(db, generation), ...statements]);
+    } catch (e) {
+      await theOne(db, generation);
+      throw e;
+    }
     for (const u of uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
-  const link = await firstOf<{ state: string; linked: number; lastSeen: string }>(
+  const link = await firstOf<{ state: string; linked: number; lastSeen: string; one: number }>(
     db,
-    sql`SELECT state, lastSeen, ${ON_LINE} linked FROM ${engineLink} WHERE id = 'engine'`,
+    sql`SELECT state, lastSeen, ${ON_LINE} linked,
+          (SELECT generation FROM ${engineGeneration} WHERE id = 'engine') one
+        FROM ${engineLink} WHERE id = 'engine'`,
   );
+  if ((link?.one ?? 0) !== generation) throw new Refusal(409, "another engine took over");
   // On its line the engine shows that it is there without this, and calls seldom. Without one it
   // calls every second or two: D1 counts every row written, so this is noted every ten seconds, and
   // what has a time is looked at as often as it calls.
@@ -244,17 +266,23 @@ export async function sync(
     anyDue(db),
   ]);
   // Written down before the engine has them: one that starts after it knows that this one may have
-  // acted on them.
-  const handed = asked.filter((r) => r.handedTo !== generation).map((r) => r.id);
-  if (handed.length)
-    await db.run(
+  // acted on them. Only while this engine is the one, and never over one that started after it.
+  const mine = asked.filter((r) => r.handedTo === null || r.handedTo <= generation);
+  const handed = mine.filter((r) => r.handedTo !== generation).map((r) => r.id);
+  if (handed.length) {
+    const marked = await db.all<{ id: string }>(
       sql`UPDATE ${requests} SET handedTo = ${generation}
-          WHERE id IN (SELECT value FROM json_each(${JSON.stringify(handed)}))`,
+          WHERE id IN (SELECT value FROM json_each(${JSON.stringify(handed)}))
+            AND (handedTo IS NULL OR handedTo < ${generation})
+            AND (SELECT generation FROM ${engineGeneration} WHERE id = 'engine') = ${generation}
+          RETURNING id`,
     );
+    if (marked.length < handed.length) throw new Refusal(409, "another engine took over");
+  }
   if (due.length) later(tell(env));
   return {
     now: iso(),
-    requests: asked.map((r) => ({
+    requests: mine.map((r) => ({
       request: read(r.request),
       assertion: read(r.assertion),
       sealed: read(r.sealed),
@@ -282,15 +310,19 @@ const packagesAfter = (db: Db, where: SQL) =>
         WHERE before < ${PACKAGE_CHARACTERS}`,
   );
 
-/** The number of the engine that may call, which has to be the caller's. An engine of before numbers
- * says none, and is heard while no engine that has one has started. */
-async function theOne(db: Db, said: unknown): Promise<number> {
-  if (said !== undefined && !Number.isSafeInteger(said)) throw new Refusal(400, "not a number");
+/** Raises unless the caller's number is that of the engine that may call. */
+async function theOne(db: Db, generation: number): Promise<void> {
   const row = await firstOf<{ generation: number }>(
     db,
     sql`SELECT generation FROM ${engineGeneration} WHERE id = 'engine'`,
   );
-  const generation = row?.generation ?? 0;
-  if ((said ?? 0) !== generation) throw new Refusal(409, "another engine took over");
-  return generation;
+  if ((row?.generation ?? 0) !== generation) throw new Refusal(409, "another engine took over");
 }
+
+/** A statement that fails, and with it its whole batch, unless the caller's number is that of the
+ * engine that may call: `json` raises on what is no JSON. */
+const guard = (db: Db, generation: number) =>
+  db.run(
+    sql`SELECT CASE WHEN (SELECT generation FROM ${engineGeneration} WHERE id = 'engine') IS NOT ${generation}
+          THEN json('another engine took over') END`,
+  );

@@ -177,7 +177,11 @@ export class Engine {
           await this.#bringOver(begun.generation);
           continue;
         }
-        this.store.load(await this.kept.read(begun));
+        const kept = await this.kept.read(begun);
+        this.store.load(kept);
+        // What an engine before was handed and may have sent is looked up, before anything else.
+        for (const { request, assertion } of begun.handed)
+          await this.orders.handedBefore(request, assertion);
         for (const { kind, data } of this.#untold.splice(0)) {
           // A message it had not told keeps its number, and no new one is given it.
           const n =

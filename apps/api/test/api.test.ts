@@ -408,7 +408,7 @@ describe("what the engine reports", () => {
     expect(page.steps).toHaveLength(1);
     expect(
       (await json<Metrics>(w.call("/api/strategies/vol-watch/metrics", { as: viewer }))).iv,
-    ).toEqual({ at: [at], value: [52.4] });
+    ).toEqual({ at: [at.replace(/:.*/, ":00:00.000Z")], value: [52.4] });
     expect(page.versions.find((v) => v.id === "vol-watch@1")).toMatchObject({
       state: "current",
       result: 12.5,
