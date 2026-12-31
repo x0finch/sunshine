@@ -76,8 +76,13 @@ export class Line {
   /** One line from asking for it to its end. Whether it was ever up. */
   async #once(): Promise<boolean> {
     // Asked for with the engine's session; without one there is no line to ask for yet.
-    const session = await this.#pass.held();
-    if (session === null) return false;
+    let session: string;
+    try {
+      session = await this.#pass.held();
+    } catch {
+      // Why there is none the engine's calls say, which ask for it as well.
+      return false;
+    }
     return this.#with(session);
   }
 

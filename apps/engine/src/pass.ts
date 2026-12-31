@@ -10,10 +10,13 @@ const log = logger("engine.pass");
 /** Where the engine is given a session for its credential. */
 export const SESSION_PATH = "/engine/session";
 
+/** The frontend answered, and gave none. */
+export class NoSession extends Error {}
+
 export class Pass {
   state = "none";
   #session = "";
-  #asking: Promise<string | null> | null = null;
+  #asking: Promise<string> | null = null;
   readonly #config: Config;
   readonly #http: Http;
   readonly #signal: AbortSignal;
@@ -27,17 +30,19 @@ export class Pass {
   #move(event: string): boolean {
     const next = step("enginePass", this.state, event);
     if (next === null) return false;
-    if (next.state !== this.state) log.info(`${this.state} -> ${next.state} (${event})`);
+    // Asking in vain is the caller's to say, as often as it calls; here only what changes for good.
+    if (next.state === "held" || this.state === "held")
+      log.info(`${this.state} -> ${next.state} (${event})`);
     this.state = next.state;
     return true;
   }
 
-  /** The session to call with, asked for where there is none. Null when the frontend gave none: the
-   * caller's call did not take place, and its next asks again. */
-  held(): Promise<string | null> {
+  /** The session to call with, asked for where there is none. Fails as the asking failed when the
+   * frontend gave none: the caller's call did not take place, and its next asks again. */
+  held(): Promise<string> {
     if (this.state === "held") return Promise.resolve(this.#session);
     if (this.#move("ASKED")) this.#asking = this.#ask();
-    return this.#asking ?? Promise.resolve(null);
+    return this.#asking ?? Promise.reject(new NoSession("no session was asked for"));
   }
 
   /** The frontend turned away a call that came with this session. One asked for since stands. */
@@ -45,7 +50,7 @@ export class Pass {
     if (session === this.#session) this.#move("REFUSED");
   }
 
-  async #ask(): Promise<string | null> {
+  async #ask(): Promise<string> {
     try {
       const r = await this.#http(this.#config.url + SESSION_PATH, {
         method: "POST",
@@ -53,17 +58,16 @@ export class Pass {
         redirect: "manual",
         signal: AbortSignal.any([this.#signal, AbortSignal.timeout(20_000)]),
       });
-      if (r.status !== 200) throw new Error(`the frontend answered ${r.status}`);
+      if (r.status !== 200) throw new NoSession(`the frontend gave no session: ${r.status}`);
       const { token } = (await r.json()) as { token?: unknown };
-      if (typeof token !== "string" || token === "") throw new Error("no session in the answer");
+      if (typeof token !== "string" || token === "")
+        throw new NoSession("the frontend's answer holds no session");
       this.#session = token;
       this.#move("GIVEN");
       return token;
     } catch (e) {
-      if (!this.#signal.aborted)
-        log.warn(`no session: ${e instanceof Error ? e.message : String(e)}`);
       this.#move("NOT_GIVEN");
-      return null;
+      throw e;
     }
   }
 }

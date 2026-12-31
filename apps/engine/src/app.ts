@@ -18,7 +18,7 @@ import { Bell, logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.
 import { Capabilities } from "./capabilities/capabilities.ts";
 import { Door, resolve, type Http, type Resolve } from "./door.ts";
 import { Line, type Dial } from "./line.ts";
-import { Pass } from "./pass.ts";
+import { NoSession, Pass } from "./pass.ts";
 import { listen } from "./listeners.ts";
 import { Versions } from "./versions/versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -124,7 +124,6 @@ export class Engine {
     let answer: SyncAnswer;
     try {
       const session = await this.pass.held();
-      if (session === null) throw new NoAnswer("the frontend gave no session");
       const r = await this.#http(`${this.config.url}/engine/sync`, {
         method: "POST",
         body: JSON.stringify(body),
@@ -140,8 +139,8 @@ export class Engine {
         throw new NoAnswer("the frontend answered something else");
     } catch (e) {
       if (this.#tasks.signal.aborted) return false;
-      const what =
-        e instanceof NoAnswer ? messageOf(e) : ((e as { code?: string }).code ?? nameOf(e));
+      const said = e instanceof NoAnswer || e instanceof NoSession;
+      const what = said ? messageOf(e) : ((e as { code?: string }).code ?? nameOf(e));
       log.warn(`sync: ${what}`);
       this.store.uploads("ERROR");
       return false;
