@@ -5,7 +5,7 @@ import { CHANGED, first, type Db, type Statement } from "./db.ts";
 import { iso } from "./env.ts";
 import {
   agents,
-  challenges,
+  apikey,
   engineLine,
   engineLink,
   logs,
@@ -13,14 +13,15 @@ import {
   phones,
   pushes,
   requests,
-  sessions,
+  session,
   transitions,
-  users,
+  user,
+  verification,
 } from "./schema.ts";
 
 /** Where each of the frontend's own machines keeps its state, under the name `id`. */
 const TABLE = {
-  viewer: users,
+  viewer: user,
   agent: agents,
   request: requests,
   engineLink,
@@ -72,13 +73,9 @@ export async function move(
       : []),
   ]);
   if (!changed.meta.changes) return null;
-  if (next.effects.includes("endSessions"))
-    await db.delete(sessions).where(eq(sessions.userId, id));
+  if (next.effects.includes("endSessions")) await db.delete(session).where(eq(session.userId, id));
   if (next.effects.includes("revokeCredential"))
-    await db
-      .update(agents)
-      .set({ credentialHash: sql`'revoked:' || id` })
-      .where(eq(agents.id, id));
+    await db.delete(apikey).where(eq(apikey.referenceId, id));
   return next.state;
 }
 
@@ -121,9 +118,9 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
       .where(and(eq(requests.state, "waiting"), lt(requests.deadline, iso(at - ANSWER_MS))))
       .limit(2),
     db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.state, "invited"), lt(users.deadline, late)))
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.state, "invited"), lt(user.deadline, late)))
       .limit(1),
     db
       .select({ id: agents.id })
@@ -151,8 +148,8 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
   await db.batch([
-    db.delete(sessions).where(lt(sessions.expiresAt, iso(at))),
-    db.delete(challenges).where(lt(challenges.expiresAt, iso(at))),
+    db.delete(session).where(lt(session.expiresAt, new Date(at))),
+    db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,

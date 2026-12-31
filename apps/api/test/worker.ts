@@ -17,7 +17,8 @@ export const ORIGIN = "https://console.sunshine.test";
 const CODE = "the-code-a-human-typed-once-000000";
 export const ENGINE = "the-engine-credential-0000000000000";
 export const SETUP_HASH = await secretHash(CODE);
-export const ENGINE_HASH = await secretHash(ENGINE);
+/** What Better Auth signs its cookies with here. */
+export const BETTER_AUTH_SECRET = "a-secret-for-the-tests-0000000000000000";
 /** Nobody listens there. */
 export const TELEGRAM = {
   TELEGRAM_URL: "http://127.0.0.1:9",
@@ -56,7 +57,7 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) 
             RP_ID: text("sunshine.test"),
             ORIGIN: text(ORIGIN),
             SETUP_HASH: text(SETUP_HASH),
-            ENGINE_HASH: text(ENGINE_HASH),
+            BETTER_AUTH_SECRET: text(BETTER_AUTH_SECRET),
             TELEGRAM_URL: text(telegram),
             TELEGRAM_CHAT: text(TELEGRAM.TELEGRAM_CHAT),
             TELEGRAM_TOKEN: text(TELEGRAM.TELEGRAM_TOKEN),
@@ -70,23 +71,43 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) 
   for (const f of readdirSync(at("../migrations")).sort()) {
     const sql = readFileSync(at(`../migrations/${f}`), "utf8").replace(/^\s*--.*$/gm, "");
     for (const s of sql
-      .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|\s*$)/)
+      .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)
       .filter((x) => x.trim()))
       await db.prepare(s).run();
   }
-  const call = async (path: string, init: RequestInit & { as?: Session | string } = {}) => {
-    const { as, headers, ...rest } = init;
-    const h = new Headers(headers as Record<string, string>);
-    if (typeof as === "string") h.set("authorization", `Bearer ${as}`);
-    else if (as) h.set("cookie", as.cookie);
-    if (!h.has("origin") && typeof as !== "string") h.set("origin", ORIGIN);
-    if (rest.body && !h.has("content-type")) h.set("content-type", "application/json");
-    return (await mf.dispatchFetch(ORIGIN + path, {
+  // The engine's credential, as the release puts it there: its SHA-256 in base64url.
+  const hashed = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(ENGINE)));
+  await db
+    .prepare(
+      "INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt) VALUES ('engine', 'engine', ?1, 'engine', ?2, ?2)",
+    )
+    .bind(hashed.toString("base64url"), Date.now())
+    .run();
+  const send = async (path: string, h: Headers, rest: RequestInit) =>
+    (await mf.dispatchFetch(ORIGIN + path, {
       ...rest,
       headers: h,
     } as never)) as unknown as Response;
+  /** The session the engine is given for its credential, asked for once. */
+  let engine: Promise<string> | undefined;
+  const asEngine = (): Promise<string> =>
+    (engine ??= (async () => {
+      const h = new Headers({ authorization: `Bearer ${ENGINE}` });
+      const given = await send("/engine/session", h, { method: "POST" });
+      return ((await given.json()) as { token: string }).token;
+    })());
+  const call = async (path: string, init: RequestInit & { as?: Session | string } = {}) => {
+    const { as, headers, ...rest } = init;
+    const h = new Headers(headers as Record<string, string>);
+    // As the engine, a call comes with its session, which it has for its credential.
+    const sent = as === ENGINE && path !== "/engine/session" ? await asEngine() : as;
+    if (typeof sent === "string") h.set("authorization", `Bearer ${sent}`);
+    else if (sent) h.set("cookie", sent.cookie);
+    if (!h.has("origin") && typeof as !== "string") h.set("origin", ORIGIN);
+    if (rest.body && !h.has("content-type")) h.set("content-type", "application/json");
+    return send(path, h, rest);
   };
-  return { mf, db, call };
+  return { mf, db, call, engine: asEngine };
 }
 export type Worker = Awaited<ReturnType<typeof start>>;
 export interface Session {
@@ -97,29 +118,32 @@ export const post = (value: unknown): RequestInit => ({
   method: "POST",
   body: JSON.stringify(value),
 });
-const cookieOf = (r: Response) => r.headers.get("set-cookie")!.split(";")[0]!;
+/** What an answer has the browser keep, as the browser sends it back. */
+export const cookieOf = (r: Response): string =>
+  r.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0]!)
+    .filter((c) => !c.endsWith("="))
+    .join("; ");
+/** Asks for what a passkey is made with, then stores the one made: the second call comes with what
+ * the first had the browser keep. */
+async function register(w: Worker, path: string, body: object): Promise<Session> {
+  const key = await SoftPasskey.create("sunshine.test", ORIGIN);
+  const asked = await w.call(`${path}/options`, post(body));
+  if (asked.status !== 200) throw new Error(await asked.text());
+  const { challenge } = (await asked.json()) as { challenge: string };
+  const response = await key.register(challenge);
+  const r = await w.call(path, {
+    ...post({ ...body, response }),
+    headers: { cookie: cookieOf(asked) },
+  });
+  if (r.status !== 200) throw new Error(await r.text());
+  return { cookie: cookieOf(r), key };
+}
 
-export async function setUp(w: Worker): Promise<Session> {
-  const key = await SoftPasskey.create("sunshine.test", ORIGIN);
-  const o = (await (await w.call("/api/setup/options", post({ code: CODE }))).json()) as {
-    challenge: string;
-  };
-  const r = await w.call(
-    "/api/setup",
-    post({ code: CODE, response: await key.register(o.challenge) }),
-  );
-  if (r.status !== 200) throw new Error(await r.text());
-  return { cookie: cookieOf(r), key };
-}
-export async function join(w: Worker, token: string): Promise<Session> {
-  const key = await SoftPasskey.create("sunshine.test", ORIGIN);
-  const o = (await (await w.call("/api/invite/options", post({ token }))).json()) as {
-    challenge: string;
-  };
-  const r = await w.call("/api/invite", post({ token, response: await key.register(o.challenge) }));
-  if (r.status !== 200) throw new Error(await r.text());
-  return { cookie: cookieOf(r), key };
-}
+export const setUp = (w: Worker): Promise<Session> => register(w, "/api/setup", { code: CODE });
+export const join = (w: Worker, token: string): Promise<Session> =>
+  register(w, "/api/invite", { token });
 
 export const request = (
   kind: RequestKind,

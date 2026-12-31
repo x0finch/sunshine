@@ -1,0 +1,218 @@
+// Who somebody is. Better Auth says it: it keeps the people, their passkeys and sessions, and the
+// credentials of agents and of the engine. This is the only file that knows it; the rest of the
+// Worker asks here, and what somebody may do stays with the routes (index.ts).
+//
+// None of Better Auth's own addresses is served. The Worker's routes call it, so that nobody reaches
+// a passkey's registration but through the setup code or an invitation.
+import { apiKey } from "@better-auth/api-key";
+import { drizzleAdapter } from "@better-auth/drizzle-adapter";
+import { passkey as passkeys } from "@better-auth/passkey";
+import { newSecret } from "@sunshine/shared/bytes";
+import type { Assertion } from "@sunshine/shared/requests";
+import { APIError } from "better-auth/api";
+import { betterAuth } from "better-auth/minimal";
+import { bearer } from "better-auth/plugins/bearer";
+import { eq } from "drizzle-orm";
+import { dbOf } from "./db.ts";
+import { DAY, Refusal, type Env } from "./env.ts";
+import * as schema from "./schema.ts";
+import { move } from "./state.ts";
+
+const SESSION_SECONDS = (30 * DAY) / 1000;
+/** Who registers a passkey, as the route that let them in says it. */
+export interface Joining {
+  id: string;
+  name: string;
+  /** The owner is made with the first passkey; one who looks on was invited before. */
+  as: "owner" | "viewer";
+}
+/** Nobody has an address here; Better Auth asks for one. */
+const addressOf = (id: string): string => `${id}@sunshine.invalid`;
+
+function make(env: Env) {
+  const db = dbOf(env);
+  const secure = env.ORIGIN.startsWith("https:");
+  return betterAuth({
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: env.ORIGIN,
+    basePath: "/api/auth",
+    telemetry: { enabled: false },
+    database: drizzleAdapter(db, { provider: "sqlite", schema }),
+    user: {
+      additionalFields: {
+        role: { type: "string", input: false },
+        state: { type: "string", input: false },
+      },
+    },
+    session: { expiresIn: SESSION_SECONDS, updateAge: DAY / 1000 },
+    advanced: {
+      cookiePrefix: "sunshine",
+      useSecureCookies: secure,
+      // Sent only with what the console itself asks.
+      defaultCookieAttributes: { sameSite: "strict", httpOnly: true, secure, path: "/" },
+    },
+    plugins: [
+      passkeys({
+        rpID: env.RP_ID,
+        rpName: "Sunshine",
+        origin: env.ORIGIN,
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+        registration: {
+          requireSession: false,
+          // ES256 alone: the engine checks the same key.
+          supportedAlgorithmIDs: [-7],
+          // Asked for now or never: the phone keeps the trade key under a secret of this passkey.
+          extensions: { prf: {} } as never,
+          resolveUser: ({ context }) => joining(context),
+          // The passkey is good: now, and before it is stored, whoever it is for is let in.
+          afterVerification: async ({ context }) => {
+            const who = joining(context);
+            if (who.as === "owner") {
+              const at = new Date();
+              const owner = { id: who.id, name: who.name, email: addressOf(who.id) };
+              await db
+                .insert(schema.user)
+                .values({ ...owner, role: "owner", state: "active", createdAt: at, updatedAt: at })
+                .onConflictDoNothing();
+            } else if ((await move(db, "viewer", who.id, "PASSKEY_ADDED")) === null)
+              throw new APIError("CONFLICT", { message: "邀请用过了" });
+          },
+        },
+        authentication: {
+          // One who was removed keeps a passkey that opens nothing.
+          afterVerification: async ({ clientData }) => {
+            const [held] = await db
+              .select({ state: schema.user.state })
+              .from(schema.passkey)
+              .innerJoin(schema.user, eq(schema.user.id, schema.passkey.userId))
+              .where(eq(schema.passkey.credentialID, clientData.id));
+            if (held?.state !== "active")
+              throw new APIError("UNAUTHORIZED", { message: "没有认出这个通行密钥" });
+          },
+        },
+      }),
+      apiKey({
+        // As long as the credentials there were before it, and made the same way.
+        defaultKeyLength: 43,
+        customKeyGenerator: () => newSecret(),
+        rateLimit: { enabled: false },
+      }),
+      // The engine's session comes in the header an agent's credential comes in.
+      bearer(),
+    ],
+  });
+}
+function joining(context: string | null | undefined): Joining {
+  return JSON.parse(context ?? "null") as Joining;
+}
+
+const made = new WeakMap<D1Database, ReturnType<typeof make>>();
+function authOf(env: Env): ReturnType<typeof make> {
+  const auth = made.get(env.DB) ?? make(env);
+  made.set(env.DB, auth);
+  return auth;
+}
+
+const OVER = "这次验证已经过期，请再试一次";
+/** What Better Auth turned away, said as the Worker says it. */
+async function asked<T>(work: Promise<T>, status: Refusal["status"], why: string): Promise<T> {
+  try {
+    return await work;
+  } catch (e) {
+    if (!(e instanceof APIError)) throw e;
+    // What was asked of the passkey is answered once, and within a few minutes.
+    if (e.statusCode === 400 && status !== 400) throw new Refusal(400, OVER);
+    const said = e.statusCode === 409 && e.message ? e.message : why;
+    throw new Refusal(e.statusCode === 409 ? 409 : status, said);
+  }
+}
+/** The cookies an answer of Better Auth sets, for the answer of the route that asked it. */
+const cookiesOf = (headers: Headers): string[] => headers.getSetCookie();
+
+export interface Held {
+  id: string;
+  name: string;
+  role: "owner" | "viewer" | "engine";
+}
+/** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's. */
+export async function holder(env: Env, headers: Headers): Promise<Held | null> {
+  const found = await authOf(env).api.getSession({ headers });
+  if (!found || found.user.state !== "active") return null;
+  const { id, name, role } = found.user;
+  return { id, name, role: role as Held["role"] };
+}
+
+/** Whose credential this is: an agent's id, or `engine`; null when it is nobody's. */
+export async function keyHolder(env: Env, key: string): Promise<string | null> {
+  const checked = await authOf(env).api.verifyApiKey({ body: { key } });
+  return checked.valid && checked.key ? checked.key.referenceId : null;
+}
+/** A credential for an agent, said once and kept as its hash. */
+export async function giveKey(env: Env, agent: string, name: string): Promise<string> {
+  const made = await authOf(env).api.createApiKey({ body: { userId: agent, name } });
+  return made.key;
+}
+
+/** The engine, showing its credential, is given a session for a day, after which it shows it again.
+ * One it had before stands until its day is over: while one engine takes over from another, both
+ * are heard. Null when the credential is not the engine's. */
+export async function engineSession(env: Env, key: string): Promise<string | null> {
+  if ((await keyHolder(env, key)) !== "engine") return null;
+  const { internalAdapter } = await authOf(env).$context;
+  const forADay = true;
+  const session = await internalAdapter.createSession("engine", forADay);
+  return session.token;
+}
+
+/** What a passkey is asked to sign in with. */
+export async function askSignIn(env: Env, headers: Headers) {
+  const { headers: set, response } = await authOf(env).api.generatePasskeyAuthenticationOptions({
+    headers,
+    returnHeaders: true,
+  });
+  return { challenge: response.challenge, cookies: cookiesOf(set) };
+}
+/** Signs in with what the passkey answered. The cookies hold the session. */
+export async function signIn(env: Env, headers: Headers, a: Assertion): Promise<string[]> {
+  const response = {
+    ...{ id: a.credentialId, rawId: a.credentialId, type: "public-key" as const },
+    clientExtensionResults: {},
+    response: {
+      authenticatorData: a.authenticatorData,
+      clientDataJSON: a.clientDataJson,
+      signature: a.signature,
+    },
+  };
+  const verify = authOf(env).api.verifyPasskeyAuthentication({
+    body: { response },
+    headers,
+    returnHeaders: true,
+  });
+  const { headers: set } = await asked(verify, 401, "没有认出这个通行密钥");
+  return cookiesOf(set);
+}
+/** Ends the session these headers come with. */
+export async function signOut(env: Env, headers: Headers): Promise<string[]> {
+  const { headers: set } = await authOf(env).api.signOut({ headers, returnHeaders: true });
+  return cookiesOf(set);
+}
+
+/** What a new passkey is made with, for one the route has let in. */
+export async function askPasskey(env: Env, headers: Headers, who: Joining) {
+  const { headers: set, response } = await authOf(env).api.generatePasskeyRegistrationOptions({
+    query: { context: JSON.stringify(who) },
+    headers,
+    returnHeaders: true,
+  });
+  return { options: response, cookies: cookiesOf(set) };
+}
+/** Stores the passkey that was made and signs its holder in. */
+export async function addPasskey(env: Env, headers: Headers, response: unknown): Promise<string[]> {
+  const verify = authOf(env).api.verifyPasskeyRegistration({
+    body: { response, createSession: true },
+    headers,
+    returnHeaders: true,
+  });
+  const { headers: set } = await asked(verify, 400, "通行密钥没有通过验证");
+  return cookiesOf(set);
+}

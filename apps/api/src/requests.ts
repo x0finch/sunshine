@@ -12,11 +12,12 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { and, eq, inArray } from "drizzle-orm";
+import { giveKey } from "./auth.ts";
 import { CHANGED, dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { nudge } from "./line.ts";
 import { signer } from "./passkeys.ts";
-import { agents, lockedKeys, requests, users } from "./schema.ts";
+import { agents, lockedKeys, requests, user } from "./schema.ts";
 import { move } from "./state.ts";
 
 const stored = async (env: Env, id: string): Promise<RequestState | null> => {
@@ -124,25 +125,26 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
       .where(and(eq(agents.name, r.target), inArray(agents.state, ["added", "active"])))
       .limit(1),
     db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.name, r.target), inArray(users.state, ["invited", "active"])))
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.name, r.target), inArray(user.state, ["invited", "active"])))
       .limit(1),
   ]);
   if (named.length + called.length > 0) throw new Refusal(409, "这个名字已经用了");
+  const id = crypto.randomUUID();
+  const deadline = iso(Date.now() + 7 * DAY);
+  if (r.kind === "addAgent") {
+    const made = { id, name: r.target, deadline, createdAt: iso(), state: initial("agent") };
+    await db.insert(agents).values(made);
+    return giveKey(env, id, r.target);
+  }
+  // Invited with a secret of the Worker's own: it lets one passkey be made, and is no credential.
   const secret = newSecret();
-  const row = {
-    id: crypto.randomUUID(),
-    name: r.target,
-    deadline: iso(Date.now() + 7 * DAY),
-    createdAt: iso(),
-  };
-  const hash = await secretHash(secret);
-  if (r.kind === "addAgent")
-    await db.insert(agents).values({ ...row, credentialHash: hash, state: initial("agent") });
-  else
-    await db
-      .insert(users)
-      .values({ ...row, inviteHash: hash, state: initial("viewer"), role: "viewer" });
+  const at = new Date();
+  await db.insert(user).values({
+    ...{ id, name: r.target, email: `${id}@sunshine.invalid`, createdAt: at, updatedAt: at },
+    ...{ role: "viewer", state: initial("viewer"), deadline },
+    inviteHash: await secretHash(secret),
+  });
   return secret;
 }

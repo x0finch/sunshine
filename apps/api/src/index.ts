@@ -1,19 +1,18 @@
 import { secretHash } from "@sunshine/shared/bytes";
 import { LINE } from "@sunshine/shared/link";
 import { Assertion } from "@sunshine/shared/requests";
-import { and, eq, gt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import * as auth from "./auth.ts";
 import { dbOf } from "./db.ts";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
 import { glanced, join, looked, watch } from "./line.ts";
 import { mcp } from "./mcp.ts";
-import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
 import * as reads from "./reads.ts";
 import { readRequest, take } from "./requests.ts";
-import { agents, passkeys as keys, sessions, users } from "./schema.ts";
+import { agents, passkey as keys, user } from "./schema.ts";
 import { move, prune, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
 
@@ -32,20 +31,23 @@ const body = async (c: C): Promise<Record<string, unknown>> => {
   if (typeof v !== "object" || v === null) throw new Refusal(400, "请求不是 JSON");
   return v as Record<string, unknown>;
 };
-const cookieName = (env: Env) => (env.ORIGIN.startsWith("https:") ? "__Host-session" : "session");
-const setSession = (c: C, secret: string) =>
-  setCookie(c, cookieName(c.env), secret, {
-    httpOnly: true,
-    secure: c.env.ORIGIN.startsWith("https:"),
-    sameSite: "Strict",
-    path: "/",
-    maxAge: passkeys.SESSION_SECONDS,
-  });
+/** Answers with what Better Auth has the browser keep: the session, or what a passkey was asked. */
+const kept = (c: C, cookies: string[], answer: object = { ok: true }): Response => {
+  for (const cookie of cookies) c.header("set-cookie", cookie, { append: true });
+  return c.json(answer);
+};
 
+/** An owner who can sign in. One whose passkey was never stored is none: the setup is done again. */
 const hasOwner = async (env: Env): Promise<boolean> => {
-  const owner = await dbOf(env).select({ id: users.id }).from(users).where(eq(users.role, "owner"));
+  const owner = await dbOf(env)
+    .select({ id: user.id })
+    .from(user)
+    .innerJoin(keys, eq(keys.userId, user.id))
+    .where(eq(user.role, "owner"))
+    .limit(1);
   return owner.length > 0;
 };
+const OWNER = { id: "owner", name: "管理员", as: "owner" } as const;
 const setupCode = async (c: C, code: unknown) => {
   if (await hasOwner(c.env)) throw new Refusal(409, "已经设置过了");
   if (typeof code !== "string" || (await secretHash(code)) !== c.env.SETUP_HASH)
@@ -56,18 +58,12 @@ const invited = async (c: C, token: unknown) => {
   await sweep(db);
   const hash = await secretHash(String(token));
   const [u] = await db
-    .select({ id: users.id, name: users.name })
-    .from(users)
-    .where(and(eq(users.inviteHash, hash), eq(users.state, "invited")));
+    .select({ id: user.id, name: user.name })
+    .from(user)
+    .where(and(eq(user.inviteHash, hash), eq(user.state, "invited")));
   if (u === undefined) throw new Refusal(404, "邀请不存在、用过了或者过期了");
   return u;
 };
-type Registration = Parameters<typeof passkeys.readRegistration>[2];
-const addKey = (env: Env, user: string, k: Awaited<ReturnType<typeof passkeys.readRegistration>>) =>
-  dbOf(env)
-    .insert(keys)
-    .values({ id: k.id, userId: user, publicKey: k.publicKey, spki: k.spki, createdAt: iso() });
-
 /** Every endpoint and who it serves. A route that names no role serves the owner only. */
 export const ROUTES: Route[] = (
   [
@@ -91,7 +87,10 @@ export const ROUTES: Route[] = (
       method: "post",
       path: "/api/session/challenge",
       roles: ANYONE,
-      run: async (c) => c.json({ challenge: await passkeys.newChallenge(c.env, "sign-in") }),
+      run: async (c) => {
+        const { challenge, cookies } = await auth.askSignIn(c.env, c.req.raw.headers);
+        return kept(c, cookies, { challenge });
+      },
     },
     {
       method: "post",
@@ -100,26 +99,14 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const a = Assertion.safeParse(await body(c));
         if (!a.success) throw new Refusal(400, "看不懂这个通行密钥的回应");
-        setSession(c, await passkeys.signIn(c.env, a.data));
-        return c.json({ ok: true });
+        return kept(c, await auth.signIn(c.env, c.req.raw.headers, a.data));
       },
     },
     {
       method: "post",
       path: "/api/session/end",
       roles: ANYONE,
-      run: async (c) => {
-        const s = getCookie(c, cookieName(c.env));
-        if (s) {
-          const hash = await secretHash(s);
-          await dbOf(c.env).delete(sessions).where(eq(sessions.hash, hash));
-        }
-        deleteCookie(c, cookieName(c.env), {
-          path: "/",
-          secure: c.env.ORIGIN.startsWith("https:"),
-        });
-        return c.json({ ok: true });
-      },
+      run: async (c) => kept(c, await auth.signOut(c.env, c.req.raw.headers)),
     },
     {
       method: "post",
@@ -127,7 +114,8 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         await setupCode(c, (await body(c)).code);
-        return c.json(await passkeys.registrationOptions(c.env, "setup", "管理员", "owner"));
+        const { options, cookies } = await auth.askPasskey(c.env, c.req.raw.headers, OWNER);
+        return kept(c, cookies, options);
       },
     },
     {
@@ -137,16 +125,7 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const b = await body(c);
         await setupCode(c, b.code);
-        const key = await passkeys.readRegistration(c.env, "setup", b.response as Registration);
-        const owner = { id: "owner", role: "owner", name: "管理员", state: "active" } as const;
-        await dbOf(c.env).batch([
-          dbOf(c.env)
-            .insert(users)
-            .values({ ...owner, createdAt: iso() }),
-          addKey(c.env, "owner", key),
-        ]);
-        setSession(c, await passkeys.startSession(c.env, "owner"));
-        return c.json({ ok: true });
+        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response));
       },
     },
     {
@@ -155,7 +134,9 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         const u = await invited(c, (await body(c)).token);
-        return c.json(await passkeys.registrationOptions(c.env, `invite:${u.id}`, u.name, u.id));
+        const who = { id: u.id, name: u.name, as: "viewer" } as const;
+        const { options, cookies } = await auth.askPasskey(c.env, c.req.raw.headers, who);
+        return kept(c, cookies, options);
       },
     },
     {
@@ -164,17 +145,8 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         const b = await body(c);
-        const u = await invited(c, b.token);
-        const key = await passkeys.readRegistration(
-          c.env,
-          `invite:${u.id}`,
-          b.response as Registration,
-        );
-        if ((await move(dbOf(c.env), "viewer", u.id, "PASSKEY_ADDED")) === null)
-          throw new Refusal(409, "邀请用过了");
-        await addKey(c.env, u.id, key);
-        setSession(c, await passkeys.startSession(c.env, u.id));
-        return c.json({ ok: true });
+        await invited(c, b.token);
+        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response));
       },
     },
     {
@@ -323,6 +295,17 @@ export const ROUTES: Route[] = (
         c.json(await sync(c.env, await c.req.text(), (work) => c.executionCtx.waitUntil(work))),
     },
     {
+      // The engine shows its credential and is given a session, which its other calls come with.
+      method: "post",
+      path: "/engine/session",
+      roles: ANYONE,
+      run: async (c) => {
+        const token = await auth.engineSession(c.env, bearerOf(c) ?? "");
+        if (token === null) throw new Refusal(403, "not the engine's credential");
+        return c.json({ token });
+      },
+    },
+    {
       method: "post",
       path: "/mcp",
       roles: ["agent"],
@@ -331,32 +314,29 @@ export const ROUTES: Route[] = (
   ] as (Omit<Route, "roles"> & { roles?: Role[] })[]
 ).map((r) => ({ ...r, roles: r.roles ?? ["owner"] }));
 
+const bearerOf = (c: C): string | undefined =>
+  /^Bearer (\S{20,200})$/.exec(c.req.header("authorization") ?? "")?.[1];
+
+/** Who calls: by a session, which the console keeps as a cookie and the engine sends in the header,
+ * or by an agent's credential. */
 async function whoIs(c: C): Promise<Caller> {
   const nobody: Caller = { role: "anyone", id: "", name: "" };
-  const bearer = /^Bearer (\S{20,200})$/.exec(c.req.header("authorization") ?? "")?.[1];
-  if (bearer !== undefined) {
-    const hash = await secretHash(bearer);
-    if (hash === c.env.ENGINE_HASH) return { role: "engine", id: "engine", name: "engine" };
-    const db = dbOf(c.env);
-    const [a] = await db
-      .select({ id: agents.id, name: agents.name, state: agents.state })
-      .from(agents)
-      .where(eq(agents.credentialHash, hash));
-    if (a?.state === "added") {
-      await sweep(db);
-      if ((await move(db, "agent", a.id, "FIRST_CALL")) !== "active") return nobody;
-    }
-    return a === undefined ? nobody : { role: "agent", id: a.id, name: a.name };
+  const held = await auth.holder(c.env, c.req.raw.headers);
+  if (held !== null) return held;
+  const key = bearerOf(c);
+  if (key === undefined) return nobody;
+  const id = await auth.keyHolder(c.env, key);
+  if (id === null) return nobody;
+  const db = dbOf(c.env);
+  const [a] = await db
+    .select({ id: agents.id, name: agents.name, state: agents.state })
+    .from(agents)
+    .where(eq(agents.id, id));
+  if (a?.state === "added") {
+    await sweep(db);
+    if ((await move(db, "agent", a.id, "FIRST_CALL")) !== "active") return nobody;
   }
-  const session = getCookie(c, cookieName(c.env));
-  if (session === undefined) return nobody;
-  const hash = await secretHash(session);
-  const [u] = await dbOf(c.env)
-    .select({ id: users.id, name: users.name, role: users.role })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.hash, hash), gt(sessions.expiresAt, iso()), eq(users.state, "active")));
-  return u ?? nobody;
+  return a === undefined ? nobody : { role: "agent", id: a.id, name: a.name };
 }
 
 export const app = new Hono<App>();
@@ -376,11 +356,11 @@ for (const r of ROUTES) {
         caller.role === "anyone" ? 401 : 403,
         caller.role === "anyone" ? "请先登录" : "你没有这个权限",
       );
-    // A cookie is sent whichever page makes the call, so a write must come from one of ours.
-    if (
-      r.method === "post" &&
-      (caller.role === "owner" || caller.role === "viewer" || caller.role === "anyone")
-    ) {
+    // A cookie is sent whichever page makes the call, so a write must come from one of ours. What
+    // comes with a credential in its header is no page's doing: another site cannot set that header.
+    const byCookie = bearerOf(c) === undefined;
+    const person = caller.role === "owner" || caller.role === "viewer" || caller.role === "anyone";
+    if (r.method === "post" && byCookie && person) {
       const from = c.req.header("origin");
       if (from !== c.env.ORIGIN) throw new Refusal(403, "请求来自别的网站");
     }

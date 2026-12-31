@@ -10,14 +10,18 @@ export interface Cost {
   read: number;
   written: number;
 }
-/** What the database answered to one call, in order, as the text the Worker had to read. */
+/** What the database answered to one call: to each statement its answers in order, as the text the
+ * Worker had to read. By statement and not by turn, for Better Auth clears what has run out only
+ * every so often, and a call played again may leave that out. */
 export interface Tape {
-  answers: string[];
+  answers: Record<string, string[]>;
   cost: Cost;
 }
+const NOTHING = JSON.stringify({ success: true, results: [], meta: { changes: 0 } });
 
-function database(ask: (list: [string, unknown[]][]) => Promise<string>): D1Database {
-  const send = async (list: [string, unknown[]][]) => JSON.parse(await ask(list)) as D1Result[];
+function database(ask: (list: [string, unknown[]][]) => Promise<string[]>): D1Database {
+  const send = async (list: [string, unknown[]][]) =>
+    (await ask(list)).map((text) => JSON.parse(text) as D1Result);
   const prepare = (sql: string, values: unknown[] = []) => {
     const all = async () => (await send([[sql, values]]))[0]!;
     return {
@@ -71,7 +75,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
   return r;
 }
 export async function record(db: D1Database, vars: Vars, call: Call) {
-  const tape: Tape = { answers: [], cost: { queries: 0, read: 0, written: 0 } };
+  const tape: Tape = { answers: {}, cost: { queries: 0, read: 0, written: 0 } };
   const DB = database(async (list) => {
     const out = await db.batch(list.map(([sql, v]) => db.prepare(sql).bind(...v)));
     for (const { meta } of out) {
@@ -79,16 +83,21 @@ export async function record(db: D1Database, vars: Vars, call: Call) {
       tape.cost.read += meta.rows_read;
       tape.cost.written += meta.rows_written;
     }
-    const text = JSON.stringify(out);
-    tape.answers.push(text);
-    return text;
+    const texts = out.map((answer) => JSON.stringify(answer));
+    list.forEach(([sql], i) => (tape.answers[sql] ??= []).push(texts[i]!));
+    return texts;
   });
   const r = await answer(requestOf(call), { ...vars, DB, HUB });
   return { tape, status: r.status, bytes: (await r.arrayBuffer()).byteLength };
 }
 
 export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
-  let i = 0;
-  const DB = database(async () => tape.answers[i++]!);
+  const turn: Record<string, number> = {};
+  const DB = database(async (list) =>
+    list.map(([sql]) => {
+      const i = (turn[sql] = (turn[sql] ?? -1) + 1);
+      return tape.answers[sql]?.[i] ?? NOTHING;
+    }),
+  );
   await (await answer(request, { ...vars, DB, HUB })).arrayBuffer();
 }
