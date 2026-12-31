@@ -232,8 +232,6 @@ export interface StoredThing {
  * under from then on, and what it needs before it reads back what it kept. */
 export interface BeginAnswer {
   generation: number;
-  /** Whether what an engine kept on its own disk came over; see 0012_engine.sql. */
-  imported: boolean;
   /** The highest number of each that was given out. */
   /** The highest number of each that was given out, and the last package version the engine took
    * in. */

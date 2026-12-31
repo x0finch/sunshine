@@ -102,7 +102,7 @@ it("an engine of before numbers is heard until one that has a number starts, and
   const unnumbered = await statusOf(call({}));
   expect(unnumbered).toBe(200);
   const first = await begin();
-  expect(first).toMatchObject({ generation: 1, imported: false });
+  expect(first).toMatchObject({ generation: 1 });
   const unnumberedAfter = await statusOf(call({}));
   expect(unnumberedAfter).toBe(409);
   const firstHeard = await statusOf(call({ generation: 1 }));
@@ -281,39 +281,6 @@ it("keeps every point of a figure, gives the latest of them, and forgets them ap
   // What the chart shows stays.
   const chart = await valueOf("SELECT count(*) n FROM metrics WHERE strategy = 's'", "n");
   expect(chart).toBe(1);
-});
-
-it("brings over what an engine kept on its disk once, and only from the engine that may call", async () => {
-  const { generation, imported } = await begin();
-  expect(imported).toBe(false);
-  const bring = (body: object) => w.call("/engine/bring", { ...post(body), as: ENGINE });
-  const things = [{ machine: "exchangeKey", id: "k", state: "usable", data: { name: "日常" } }];
-  const fromAnother = await statusOf(bring({ generation: generation - 1, things }));
-  expect(fromAnother).toBe(409);
-  // The old disk's points, a minute to a row, every one of them.
-  const minute = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
-  const said: [string, number][] = [
-    [`${minute}:10.000Z`, 1],
-    [`${minute}:40.000Z`, 2],
-  ];
-  const minutes = [{ strategy: "b", name: "funds", minute, points: said }];
-  const brought = await statusOf(bring({ generation, things, minutes }));
-  expect(brought).toBe(200);
-  const broughtPoints = await valueOf(
-    "SELECT points FROM pointMinutes WHERE strategy = 'b' AND minute = ?",
-    "points",
-    minute,
-  );
-  expect(JSON.parse(String(broughtPoints))).toEqual(said);
-  const kept = w.db.prepare("SELECT data FROM engineThings WHERE machine = 'exchangeKey'");
-  const data = await kept.first("data");
-  expect(data).toBe('{"name":"日常"}');
-  const done = await statusOf(w.call("/engine/brought", { ...post({ generation }), as: ENGINE }));
-  expect(done).toBe(200);
-  const twice = await statusOf(bring({ generation, things }));
-  expect(twice).toBe(409);
-  const later = await begin();
-  expect(later.imported).toBe(true);
 });
 
 it("keeps every point of a week apart from the chart, and gives a figure's course a page at a time", async () => {
@@ -558,19 +525,4 @@ it("keeps with each thing how many lines of its history there are, and reads the
   await synced({ generation, uploads: [more] });
   const steps = await valueOf("SELECT steps FROM engineThings WHERE id = '8888'", "steps");
   expect(steps).toBe(4);
-});
-
-it("writes nothing of what is brought over a second time as it was", async () => {
-  await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
-  const { generation } = await begin();
-  const things = [{ machine: "order", id: "9999", state: "filled", steps: 2, data: { b: 1 } }];
-  const bring = () => w.call("/engine/bring", { ...post({ generation, things }), as: ENGINE });
-  await bring();
-  const first = await valueOf("SELECT rev FROM engineThings WHERE id = '9999'", "rev");
-  expect(first).toBe(0);
-  // Written again only if it is another: an update that changes nothing is no write for D1.
-  await w.db.prepare("UPDATE engineThings SET rev = -1 WHERE id = '9999'").run();
-  await bring();
-  const second = await valueOf("SELECT rev FROM engineThings WHERE id = '9999'", "rev");
-  expect(second).toBe(-1);
 });

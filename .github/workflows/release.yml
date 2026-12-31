@@ -163,10 +163,6 @@ jobs:
               flyctl secrets unset "$name" --stage --app "$APP"
             fi
           done
-          # A second volume would be an engine with no memory of what it sent.
-          if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = 0 ]; then
-            flyctl volumes create data --app "$APP" --region "$REGION" --size 1 --yes
-          fi
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
           CONSOLE_ORIGIN=https://$CONSOLE_HOST
@@ -175,8 +171,10 @@ jobs:
           ENGINE_TOKEN=$ENGINE_TOKEN
           HEARTBEAT_URL=$HEARTBEAT_URL
           END
+          # --yes: a machine that still has the volume of an engine before is replaced by one
+          # without it; the volume is left, unattached, for the owner to destroy.
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
-            --dockerfile apps/engine/Dockerfile
+            --dockerfile apps/engine/Dockerfile --yes
           # Fly calls a deployment good that leaves a stopped machine stopped, or one that falls
           # over right after its start.
           machines() { flyctl machine list --app "$APP" --json; }

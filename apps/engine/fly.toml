@@ -1,9 +1,8 @@
 # The engine: one machine only, two would each send what is signed. The app was v2's, which is
 # given up.
 #
-# The Release workflow makes its volume and sets its secrets from
-# the GitHub environment.
-# A new volume is a new engine: it has no memory of what it sent. Restore a snapshot instead.
+# The Release workflow sets its secrets from the GitHub environment. It has no volume: what it
+# keeps is kept in D1, and an engine that starts reads it back from there.
 app = "sunshine-engine"
 primary_region = "sin"
 kill_signal = "SIGTERM"
@@ -12,10 +11,6 @@ kill_timeout = 30
 [env]
 # Real money. Every order still waits for the owner's signature.
 TRADING_ENABLED = "true"
-
-[mounts]
-source = "data"
-destination = "/data"
 
 # No service at all: the engine connects out and opens no port.
 

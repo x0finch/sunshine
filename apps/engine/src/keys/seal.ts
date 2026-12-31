@@ -1,10 +1,10 @@
 // Opens what the phone sealed for this engine alone, so the frontend that carries a signed exchange
 // request cannot read it. The key is worked out from ENGINE_TOKEN, and kept nowhere: another
 // ENGINE_TOKEN is another key, and what was sealed to the one before opens no more.
-import { createECDH, createPrivateKey, hkdfSync } from "node:crypto";
+import { createECDH, hkdfSync } from "node:crypto";
 import { toBase64Url, type Bytes } from "@sunshine/shared/bytes";
 import type { Sealed } from "@sunshine/shared/requests";
-import { seal, unseal } from "@sunshine/shared/seal";
+import { unseal } from "@sunshine/shared/seal";
 
 /** The order of P-256: a private key is a number above 0 and below it. */
 const ORDER = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
@@ -54,19 +54,8 @@ export class Seal {
     return new Seal(jwkOf(token));
   }
 
-  /** One an engine before kept in a file, as PEM. */
-  static fromPem(pem: string): Seal {
-    return new Seal(createPrivateKey(pem).export({ format: "jwk" }) as JsonWebKey);
-  }
-
   /** Raises when it was sealed to another key or for another order. */
   async open(sealed: Sealed, bound: Bytes): Promise<unknown> {
     return unseal(await this.#key, sealed, bound);
-  }
-
-  /** Seals it anew to another key, bound to the same: what was sealed to an engine before. */
-  async moveTo(to: Seal, sealed: Sealed, bound: Bytes): Promise<Sealed> {
-    const opened = await this.open(sealed, bound);
-    return seal(to.public, opened, bound);
   }
 }
