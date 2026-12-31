@@ -161,6 +161,14 @@ export interface LogLine {
   level: "info" | "warning" | "error";
   text: string;
 }
+/** The points of a figure said in one minute, the oldest first. `minute`: the first sixteen
+ * characters of their `at`. */
+export interface PointMinute {
+  strategy: string;
+  name: string;
+  minute: string;
+  points: [at: string, value: number][];
+}
 export interface MetricPoint {
   strategy: string;
   name: string;
@@ -185,9 +193,9 @@ export type Upload =
   | { rev: number; kind: "transition"; data: Transition }
   | { rev: number; kind: "log"; data: LogLine }
   | { rev: number; kind: "metric"; data: MetricPoint }
-  /** Every point of a figure whose course a strategy keeps, as it is kept; `metric` is what of it is
-   * said with the strategy, seldom. */
-  | { rev: number; kind: "point"; data: MetricPoint }
+  /** Every point of a figure whose course a strategy keeps, of one minute, sent once it is over;
+   * `metric` is what of it is said with the strategy, seldom. */
+  | { rev: number; kind: "points"; data: PointMinute }
   | { rev: number; kind: "answer"; data: { id: string; ok: boolean; text: string } }
   | { rev: number; kind: "thing"; data: KeptThing }
   | { rev: number; kind: "dropPoints"; data: { strategy: string } };

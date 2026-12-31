@@ -126,6 +126,8 @@ export class Engine {
 
   /** One exchange with the frontend. False when it did not take place. */
   async sync(): Promise<boolean> {
+    // A figure's points go a minute at a time, once the minute is over.
+    this.store.closeMinutes();
     const uploads = this.store.takeUploads(MOST_UPLOADS, MOST_BYTES);
     const { generation } = this.store;
     const body: SyncBody = { after: this.store.lastPackage(), uploads, generation };

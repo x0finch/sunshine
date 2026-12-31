@@ -9,7 +9,7 @@ import {
   engineLine,
   engineLink,
   logs,
-  points,
+  pointMinutes,
   notices,
   phones,
   pushes,
@@ -162,22 +162,24 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
   if (beat.length) await move(db, "engineLink", "engine", "BEAT_LOST");
 }
 
-/** Points deleted in one statement. */
-const POINTS_AT_ONCE = 1000;
-/** The most statements of them in one night: what is left goes the next. */
-const MOST_PARTS = 200;
+/** Minutes of points deleted in one statement. */
+const MINUTES_AT_ONCE = 1000;
+/** The most deleted in a night: each is two rows written, its own and its index's, of the 100,000 a
+ * day D1 allows. A minute a figure is 1,440 a day. */
+const MINUTES_A_NIGHT = 10_000;
 
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
-  // A figure's points, one a minute, are kept for a week; of what is older, `metrics` has one an hour.
-  const week = iso(at - 7 * 86_400_000);
-  // A thousand at a time, as D1 asks of a large delete, as many times as there are to go.
+  // A figure's every point is kept for a week, a minute to a row; of what is older, `metrics` has
+  // one an hour. A thousand rows to a statement, as D1 asks of a large delete, and no more in a night
+  // than D1's writes of a day allow: what is left goes the next night.
+  const week = iso(at - 7 * 86_400_000).slice(0, 16);
   const counted = await db.get<{ n: number }>(
-    sql`SELECT count(*) n FROM ${points} WHERE at < ${week}`,
+    sql`SELECT count(*) n FROM ${pointMinutes} WHERE minute < ${week}`,
   );
-  const oldPoints = counted?.n ?? 0;
-  const parts = Math.min(Math.ceil(oldPoints / POINTS_AT_ONCE), MOST_PARTS);
+  const oldMinutes = counted?.n ?? 0;
+  const parts = Math.ceil(Math.min(oldMinutes, MINUTES_A_NIGHT) / MINUTES_AT_ONCE);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
@@ -187,9 +189,9 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
     ),
     ...Array.from({ length: parts }, () =>
       db.run(
-        sql`DELETE FROM ${points} WHERE (strategy, name, at) IN
-            (SELECT strategy, name, at FROM ${points} WHERE at < ${week}
-             ORDER BY at LIMIT ${POINTS_AT_ONCE})`,
+        sql`DELETE FROM ${pointMinutes} WHERE (strategy, name, minute) IN
+            (SELECT strategy, name, minute FROM ${pointMinutes} WHERE minute < ${week}
+             ORDER BY minute LIMIT ${MINUTES_AT_ONCE})`,
       ),
     ),
   ]);

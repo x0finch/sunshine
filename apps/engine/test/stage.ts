@@ -345,8 +345,7 @@ class Frontend {
     change(kept.thing.data as Json);
   }
 
-  /** The points of figures the engine said, as they are kept: one a minute, its last, under the
-   * minute. */
+  /** The points of figures the engine said, as they are kept: sent a minute at a time. */
   get points(): { strategy: string; name: string; at: string; value: number }[] {
     const dropped = (strategy: string, rev: number) =>
       [...this.uploads.values()].some(
@@ -354,10 +353,9 @@ class Frontend {
       );
     const out = new Map<string, Json>();
     for (const u of [...this.uploads.values()].sort((a, b) => a.rev - b.rev))
-      if (u.kind === "point" && !dropped(u.data.strategy, u.rev)) {
-        const minute = `${String(u.data.at).slice(0, 16)}:00.000Z`;
-        out.set(`${u.data.strategy}/${u.data.name}/${minute}`, { ...u.data, at: minute });
-      }
+      if (u.kind === "points" && !dropped(u.data.strategy, u.rev))
+        for (const [at, value] of u.data.points as [string, number][])
+          out.set(`${u.data.strategy}/${u.data.name}/${at}`, { ...u.data, at, value });
     return [...out.values()].sort((a, b) => (a.at < b.at ? -1 : 1)) as never;
   }
 

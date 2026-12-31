@@ -1,23 +1,23 @@
 // What the engine keeps here, and only here: the methods by which it reads it back when it starts and
 // brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
-import type { BeginAnswer, StoredThing } from "@sunshine/shared/records";
-
-/** Of a figure, one point a minute is kept for a week; of what is older, one an hour (`metrics`). */
-const WEEK = 7 * 86_400_000;
+import type { BeginAnswer, PointMinute, StoredThing } from "@sunshine/shared/records";
 import { sql } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
+import { keepMinutes, soundMinute } from "./minutes.ts";
 import {
   engineGeneration,
   engineThings,
   metrics,
   notices,
-  points as kept,
+  pointMinutes,
   requests,
   transitions,
   versions,
 } from "./schema.ts";
 
+/** Of a figure, every point is kept for a week; of what is older, one an hour (`metrics`). */
+const WEEK = 7 * 86_400_000;
 /** About this many characters of things go into one page. */
 const PAGE_CHARACTERS = 500_000;
 /** No more than this many things in one page, nor points in one answer. */
@@ -122,7 +122,7 @@ export async function packages(env: Env, after: number): Promise<string> {
 }
 
 /** The latest points of a figure from `since` and before `until`, at most so many, the newest first:
- * one a minute of the last week, and one an hour before it. A page at a time; the next is asked for
+ * every point of the last week, and one an hour before it, from the minutes they were kept in. A page at a time; the next is asked for
  * with `until` the oldest of this one. */
 export async function points(
   env: Env,
@@ -133,13 +133,20 @@ export async function points(
   most: number,
 ): Promise<[string, number][]> {
   const week = new Date(Date.now() - WEEK).toISOString();
+  const answered = Math.max(1, Math.min(most, MOST));
+  // The newest minutes first, one more than points are given: each holds one at least, and that of
+  // `until` may hold none before it. The minutes of `since` and of `until` are read whole, and their
+  // points sorted out by time.
   const rows = await dbOf(env).all<{ at: string; value: number }>(
-    sql`SELECT at, value FROM ${kept} WHERE strategy = ${strategy} AND name = ${name}
-          AND at >= ${since} AND at < ${until}
+    sql`SELECT j.value ->> '$[0]' at, j.value ->> '$[1]' value
+        FROM (SELECT points FROM ${pointMinutes} WHERE strategy = ${strategy} AND name = ${name}
+                AND minute >= substr(${since}, 1, 16) AND minute <= substr(${until}, 1, 16)
+              ORDER BY minute DESC LIMIT ${answered + 1}) m, json_each(m.points) j
+        WHERE at >= ${since} AND at < ${until}
         UNION ALL
         SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
           AND at >= ${since} AND at < ${until} AND at < ${week}
-        ORDER BY at DESC LIMIT ${Math.max(1, Math.min(most, MOST))}`,
+        ORDER BY at DESC LIMIT ${answered}`,
   );
   return rows.map((r): [string, number] => [r.at, r.value]);
 }
@@ -159,13 +166,14 @@ export interface Brought {
     to: string;
     at: string;
   }[];
-  points?: { strategy: string; name: string; at: string; value: number }[];
+  minutes?: PointMinute[];
 }
 export async function bring(env: Env, text: string): Promise<void> {
   const given = parse(text);
   const db = dbOf(env);
   await open(db, given.generation);
   const list = (of: unknown[] | undefined) => JSON.stringify(of ?? []);
+  const minutes = (given.minutes ?? []).filter((m) => soundMinute(m));
   const f = (path: string) => sql.raw(`j.value ->> '$.${path}'`);
   await db.batch([
     db.run(
@@ -183,11 +191,11 @@ export async function bring(env: Env, text: string): Promise<void> {
           FROM json_each(${list(given.transitions)}) j`,
     ),
     db.run(
-      // One a minute, its last, under the minute: as the engine's points are kept (`engine.ts`).
-      sql`INSERT INTO ${kept}
-          SELECT ${f("strategy")}, ${f("name")}, substr(${f("at")}, 1, 16) || ':00.000Z', ${f("value")}
-          FROM json_each(${list(given.points)}) j WHERE true ORDER BY ${f("at")}
-          ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
+      // As the engine's own minutes are kept; a minute that is not sound is left out.
+      keepMinutes(
+        sql`SELECT ${f("strategy")}, ${f("name")}, ${f("minute")}, j.value -> '$.points'
+          FROM json_each(${list(minutes)}) j WHERE true`,
+      ),
     ),
   ]);
 }

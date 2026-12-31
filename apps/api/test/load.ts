@@ -219,6 +219,17 @@ export async function fill(w: h.Worker) {
         )
         .bind(`strategy-${s}`, m === 0 ? "funds" : `m${m}`, JSON.stringify(at))
         .run();
+  // A week of a figure a second, a minute to a row, as the engine sends it.
+  const minutes = Array.from({ length: 7 * 24 * 60 }, (_, i) => ago(i * 60_000).slice(0, 16));
+  await w.db
+    .prepare(
+      `INSERT OR IGNORE INTO pointMinutes SELECT 'strategy-0', 'm1', m.value,
+         (SELECT json_group_array(json_array(m.value || ':' || printf('%02d', s.value) || '.000Z',
+            s.value)) FROM json_each(?2) s)
+       FROM json_each(?1) m`,
+    )
+    .bind(JSON.stringify(minutes), JSON.stringify(Array.from({ length: 60 }, (_, i) => i)))
+    .run();
   for (const [machine, id] of [
     ["order", "1995"],
     ["strategyRun", "strategy-0"],
@@ -387,7 +398,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       }));
       return asEngine({ after: 1e6, uploads: things });
     });
-  /** What an engine before brings over: so many things of this size, and the points of a week. */
+  /** What an engine before brings over: so many things of this size, and as many minutes of points. */
   const bring = (name: string, n: number, bytes: number) =>
     each(`POST /engine/bring ${name}`, "/engine/bring", async () => {
       await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
@@ -397,13 +408,16 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
         state: "filled",
         data: { lines: ["x".repeat(bytes)] },
       }));
-      const points = Array.from({ length: n }, (_, i) => ({
-        strategy: "strategy-9",
-        name: "brought",
-        at: ago(i * 60_000),
-        value: i,
-      }));
-      return asEngine({ things, points });
+      const minutes = Array.from({ length: n }, (_, i) => {
+        const at = ago(i * 60_000);
+        return {
+          strategy: "strategy-9",
+          name: "brought",
+          minute: at.slice(0, 16),
+          points: [[at, i]],
+        };
+      });
+      return asEngine({ things, minutes });
     });
   const news = (name: string, n: number) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => {

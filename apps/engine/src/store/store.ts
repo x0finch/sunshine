@@ -6,10 +6,10 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, count, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
-import type { StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
+import type { PointMinute, StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
 import {
   SCHEMA,
@@ -30,11 +30,10 @@ const log = logger("engine.store");
 
 // A later report of one of these replaces an earlier one still waiting to be sent. Not a thing: what is
 // kept of one has to come in the order it was made, with what refers to it.
-// A point replaces one of its figure in the same minute: the frontend keeps one a minute.
-const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine", "point"]);
+const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine"]);
 /** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
  * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
-const KEPT_ONLY = ["thing", "point", "dropPoints"];
+const KEPT_ONLY = ["thing", "points", "dropPoints"];
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
 /** Rows written in one statement when what was kept is read back. */
@@ -362,26 +361,47 @@ export class Store {
         .values({ strategy, field, value })
         .onConflictDoUpdate({ target: [lastPoints.strategy, lastPoints.field], set: { value } })
         .run();
-      // Every point is kept here too, so that a course read back has all that is not in D1 yet. One
-      // read back of the same minute gives way: this one is what D1 will keep of it.
-      const minuteOfPoint = at.slice(0, 16);
-      const readBackOfMinute = and(
-        eq(points.strategy, strategy),
-        eq(points.field, field),
-        eq(points.minute, minuteOfPoint),
-        eq(points.readBack, true),
-      );
-      this.#db.delete(points).where(readBackOfMinute).run();
+      // Kept here until its minute is over, and sent then with the rest of that minute.
+      const minute = at.slice(0, 16);
       this.#db
         .insert(points)
-        .values({ strategy, field, at, value, minute: minuteOfPoint, readBack: false })
+        .values({ strategy, field, at, value, minute, sent: false })
         .onConflictDoUpdate({ target: [points.strategy, points.field, points.at], set: { value } })
         .run();
-      const point = JSON.stringify({ strategy, name: field, at, value });
-      const minute = `${strategy}/${field}/${at.slice(0, 16)}`;
-      this.#add("point", minute, point);
     });
     return at;
+  }
+
+  /** Reports every minute that is over of the points not sent yet, a figure's minute in one: D1
+   * writes a figure at most once a minute, however often the engine calls. What is said in a minute
+   * that is not over waits for it. */
+  closeMinutes(): void {
+    this.#live();
+    const current = iso(this.now()).slice(0, 16);
+    const due = and(eq(points.sent, false), lt(points.minute, current));
+    this.tx(() => {
+      const rows = this.#db
+        .select()
+        .from(points)
+        .where(due)
+        .orderBy(asc(points.strategy), asc(points.field), asc(points.minute), asc(points.at))
+        .all();
+      const minutes = new Map<string, PointMinute>();
+      for (const r of rows) {
+        const key = JSON.stringify([r.strategy, r.field, r.minute]);
+        const known = minutes.get(key);
+        const minute = known ?? {
+          strategy: r.strategy,
+          name: r.field,
+          minute: r.minute,
+          points: [],
+        };
+        minute.points.push([r.at, r.value]);
+        minutes.set(key, minute);
+      }
+      for (const minute of minutes.values()) this.report("points", minute);
+      this.#db.update(points).set({ sent: true }).where(due).run();
+    });
   }
 
   dropPoints(strategy: string): void {
@@ -438,28 +458,10 @@ export class Store {
     const kept = await this.#read(strategy, field, since, most);
     // Taken off while it was read: what was read is of no strategy any more.
     if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
-    // A minute the engine has points of itself is theirs: D1 holds the last of them.
-    const own = and(
-      eq(points.strategy, strategy),
-      eq(points.field, field),
-      eq(points.readBack, false),
-    );
-    const ownRows = this.#db
-      .selectDistinct({ minute: points.minute })
-      .from(points)
-      .where(own)
-      .all();
-    const ownMinutes = new Set(ownRows.map((r) => r.minute));
-    const rows = kept
-      .map(([at, value]) => ({
-        strategy,
-        field,
-        at,
-        value,
-        minute: at.slice(0, 16),
-        readBack: true,
-      }))
-      .filter((r) => !ownMinutes.has(r.minute));
+    const rows = kept.map(([at, value]) => {
+      const minute = at.slice(0, 16);
+      return { strategy, field, at, value, minute, sent: true };
+    });
     // Cut at `most`, it is whole only from its oldest point on.
     const cut = kept.length >= most;
     const from = cut ? kept[0]![0] : since;

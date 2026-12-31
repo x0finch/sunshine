@@ -12,13 +12,14 @@ import {
   logs,
   metrics,
   notices,
-  points,
+  pointMinutes,
   records,
   requests,
   transitions,
   versions,
 } from "./schema.ts";
 import { BEAT_MS, move, ON_LINE, sweep } from "./state.ts";
+import { keepMinutes, soundMinute } from "./minutes.ts";
 import { anyDue, tell } from "./tell.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
@@ -28,7 +29,7 @@ const NEEDS: Record<string, string[]> = {
   ...{ notice: ["id", "topic", "asks", "at"], answer: ["id", "ok", "text"] },
   transition: ["machine", "id", "seq", "event", "from", "to", "at"],
   metric: ["strategy", "name", "at", "value"],
-  point: ["strategy", "name", "at", "value"],
+  points: ["strategy", "name", "minute", "points"],
   log: ["strategy", "version", "at", "level", "text"],
   thing: ["id", "state"],
   dropPoints: ["strategy"],
@@ -43,6 +44,7 @@ function sound(upload: unknown): upload is Upload {
   const given = data as Record<string, unknown>;
   // A thing that is not gone is stored with what it holds.
   if (kind === "thing" && given.gone !== true && given.data == null) return false;
+  if (kind === "points" && !soundMinute(given)) return false;
   return needs.every((field) => given[field] != null);
 }
 /** No further package goes into an answer that already holds this much; the next call brings it. */
@@ -163,16 +165,14 @@ export async function sync(
         ),
         db.delete(versions).where(eq(versions.state, FORGOTTEN)),
       );
-    if (of("point"))
+    if (of("points"))
       statements.push(
-        // A figure whose course a strategy keeps, once a minute at most, for a week (`prune`): the
-        // last value said in a minute, under the minute. D1 counts every row written.
+        // A figure whose course a strategy keeps, a minute to a row, for a week (`prune`).
         db.run(
-          sql`INSERT INTO ${points}
-            SELECT ${f("strategy")}, ${f("name")}, substr(${f("at")}, 1, 16) || ':00.000Z',
-              ${f("value")}
-            ${each(sql`= 'point'`)} ORDER BY j.value ->> '$.rev'
-            ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
+          keepMinutes(
+            sql`SELECT ${f("strategy")}, ${f("name")}, ${f("minute")}, j.value -> '$.data.points'
+              ${each(sql`= 'points'`)} ORDER BY j.value ->> '$.rev'`,
+          ),
         ),
       );
     if (of("metric"))
@@ -213,7 +213,7 @@ export async function sync(
     if (of("dropPoints"))
       statements.push(
         db.run(
-          sql`DELETE FROM ${points} WHERE strategy IN
+          sql`DELETE FROM ${pointMinutes} WHERE strategy IN
               (SELECT ${f("strategy")} ${each(sql`= 'dropPoints'`)})`,
         ),
       );

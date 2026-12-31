@@ -72,8 +72,8 @@ export const lastPoints = sqliteTable(
   (t) => [primaryKey({ columns: [t.strategy, t.field] })],
 );
 
-/** Every point this engine kept, and those read back from D1 for a strategy that asked. D1 keeps one
- * a minute, under the minute: one read back gives way to the engine's own of the same minute. */
+/** Every point this engine kept, and those read back from D1 for a strategy that asked. The engine's
+ * own are sent a minute at a time, once the minute is over; `sent` once they are, or when read back. */
 export const points = sqliteTable(
   "points",
   {
@@ -83,11 +83,11 @@ export const points = sqliteTable(
     value: real().notNull(),
     /** The first sixteen characters of `at`. */
     minute: text().notNull(),
-    readBack: integer({ mode: "boolean" }).notNull(),
+    sent: integer({ mode: "boolean" }).notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.strategy, t.field, t.at] }),
-    index("pointsByMinute").on(t.strategy, t.field, t.minute),
+    index("pointsToSend").on(t.sent, t.minute),
   ],
 );
 
@@ -133,9 +133,9 @@ CREATE TABLE lastPoints (
 ) WITHOUT ROWID;
 CREATE TABLE points (
   strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
-  minute TEXT NOT NULL, readBack INTEGER NOT NULL, PRIMARY KEY (strategy, field, at)
+  minute TEXT NOT NULL, sent INTEGER NOT NULL, PRIMARY KEY (strategy, field, at)
 ) WITHOUT ROWID;
-CREATE INDEX pointsByMinute ON points (strategy, field, minute);
+CREATE INDEX pointsToSend ON points (sent, minute);
 CREATE TABLE courses (
   strategy TEXT NOT NULL, field TEXT NOT NULL, since TEXT NOT NULL, cut INTEGER NOT NULL,
   PRIMARY KEY (strategy, field)

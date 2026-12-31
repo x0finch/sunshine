@@ -94,25 +94,23 @@ test("a course read while its strategy is taken off is not kept", async () => {
   store.close();
 });
 
-test("of a figure's points said in a minute, only the last waits to be sent", async () => {
+test("a figure's points of a minute are sent once it is over, every one of them, however often it calls", () => {
   let second = 0;
   const store = new Store(() => new Date(START + second * 1000));
-  for (const [s, value] of [
-    [5, 1],
-    [20, 2],
-    [50, 3],
-    [65, 4],
-  ] as const) {
-    second = s;
-    store.addPoint("s", "f", value);
+  const sent: { minute: string; points: [string, number][] }[] = [];
+  // A figure said every second, and the frontend called every second and a half.
+  for (second = 0; second < 125; second++) {
+    store.addPoint("s", "f", second);
+    if (second % 3 === 0) {
+      store.closeMinutes();
+      for (const u of store.takeUploads(100, 1_000_000))
+        if (u.kind === "points") sent.push(u.data as { minute: string; points: [string, number][] });
+      store.uploads("CONFIRMED");
+    }
   }
-  const sent = store
-    .takeUploads(100, 1_000_000)
-    .filter((u) => u.kind === "point")
-    .map((u) => (u.data as { value: number }).value);
-  expect(sent).toEqual([3, 4]);
-  // Every point is still the engine's own.
-  const own = await store.points("s", "f", new Date(0).toISOString(), 100);
-  expect(own.map(([, value]) => value)).toEqual([1, 2, 3, 4]);
+  expect(sent.map((m) => m.minute)).toEqual([at(0).slice(0, 16), at(1).slice(0, 16)]);
+  expect(sent[0]!.points).toHaveLength(60);
+  expect(sent[0]!.points[59]).toEqual([new Date(START + 59_000).toISOString(), 59]);
+  expect(sent[1]!.points[0]).toEqual([at(1), 60]);
   store.close();
 });

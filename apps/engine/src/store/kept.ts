@@ -1,6 +1,6 @@
 // How the engine reaches what it keeps at the frontend, and only there: when it starts it is given a
 // number, under which alone its calls are taken from then on, and reads back what it kept.
-import type { BeginAnswer, StoredThing, ThingsPage } from "@sunshine/shared/records";
+import type { BeginAnswer, PointMinute, StoredThing, ThingsPage } from "@sunshine/shared/records";
 import type { Config } from "../config.ts";
 import type { Http } from "../door.ts";
 import type { Pass } from "../pass.ts";
@@ -35,6 +35,20 @@ function parts<T>(list: T[]): T[][] {
   }
   if (part.length) out.push(part);
   return out;
+}
+
+/** The points of a figure a minute at a time, as the engine sends its own: `points` is in the order
+ * of figure and time. */
+function minutesOf(points: FromDisk["points"]): PointMinute[] {
+  const minutes: PointMinute[] = [];
+  for (const p of points) {
+    const minute = p.at.slice(0, 16);
+    const last = minutes.at(-1);
+    const same = last?.strategy === p.strategy && last.name === p.name && last.minute === minute;
+    if (same) last.points.push([p.at, p.value]);
+    else minutes.push({ strategy: p.strategy, name: p.name, minute, points: [[p.at, p.value]] });
+  }
+  return minutes;
 }
 
 export class Kept {
@@ -150,9 +164,9 @@ export class Kept {
       alive();
       await post({ transitions });
     }
-    for (const points of parts(from.points)) {
+    for (const minutes of parts(minutesOf(from.points))) {
       alive();
-      await post({ points });
+      await post({ minutes });
     }
     const read = await this.things(alive);
     const there = new Map(read.map((t) => [`${t.machine}/${t.id}`, t]));
