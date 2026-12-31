@@ -91,22 +91,7 @@ function ended(
   if (next.effects.includes("endSessions"))
     out.push(db.delete(session).where(and(eq(session.userId, id), moved)));
   if (next.effects.includes("revokeCredential"))
-    out.push(
-      db.delete(apikey).where(and(eq(apikey.referenceId, id), moved)),
-      // Until the tables of before Better Auth go: taken away for the Worker of then too.
-      db.run(
-        sql`UPDATE ${agents} SET credentialHash = 'revoked:' || id WHERE id = ${id} AND ${moved}`,
-      ),
-    );
-  // Until those tables go: how one who looks on stands is written there too, so that who was removed
-  // stays removed should that Worker be put back. They are not this Worker's, and named as text.
-  if (machine === "viewer")
-    out.push(
-      db.run(sql`UPDATE users SET state = ${next.state} WHERE id = ${id} AND ${moved}`),
-      db.run(
-        sql`DELETE FROM sessions WHERE userId = ${id} AND ${next.state} != 'active' AND ${moved}`,
-      ),
-    );
+    out.push(db.delete(apikey).where(and(eq(apikey.referenceId, id), moved)));
   return out;
 }
 
@@ -139,7 +124,7 @@ const ANSWER_MS = 15_000;
 
 /** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
  * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs up to
- * five (the state, the move, its line of history and what it ends),
+ * four (the state, the move, its line of history and what it ends),
  * and the one every five minutes sends a message too. */
 export async function sweep(db: Db, at = Date.now()): Promise<void> {
   const late = iso(at);

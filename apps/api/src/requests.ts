@@ -146,11 +146,7 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
   const id = crypto.randomUUID();
   const deadline = iso(Date.now() + 7 * DAY);
   if (r.kind === "addAgent") {
-    const made = {
-      ...{ id, name: r.target, deadline, createdAt: iso(), state: initial("agent") },
-      // The table asks for one until the old tables go; the credential is Better Auth's.
-      credentialHash: `kept by Better Auth: ${id}`,
-    };
+    const made = { id, name: r.target, deadline, createdAt: iso(), state: initial("agent") };
     // The credential first: one without an agent opens nothing, and an agent without one would be
     // in the way of its own name.
     const secret = await giveKey(env, id, r.target);

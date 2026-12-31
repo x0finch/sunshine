@@ -121,6 +121,10 @@ jobs:
           jq -n --arg s "$(hash "$SETUP_CODE")" \
             '{SETUP_HASH: $s, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
             > "$RUNNER_TEMP/secrets.json"
+          # Where the database stands before this release changes it. To go back: restore it to this
+          # point (`wrangler d1 time-travel restore sunshine --bookmark=…`) and release the commit
+          # before. A migration may drop what the Worker before it reads.
+          bunx wrangler d1 time-travel info sunshine
           bunx wrangler d1 migrations apply sunshine --remote
           # Statements are sent as a command, not as a file: wrangler imports a file, and the database
           # answers nothing while it does.

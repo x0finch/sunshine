@@ -48,9 +48,7 @@ const PUT = {
       )
       .bind(id, state),
   agent: (id: string, state: string) =>
-    d1()
-      .prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(id, id, state, `hash of ${id}`, PAST, PAST),
+    d1().prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?)").bind(id, id, state, PAST, PAST),
   request: (id: string, state: string) =>
     d1()
       .prepare(

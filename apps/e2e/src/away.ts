@@ -38,7 +38,7 @@ await s.start(
     ? `INSERT INTO user (id, role, name, email, state, createdAt, updatedAt)
          VALUES ('owner', 'owner', '管理员', 'owner@sunshine.invalid', 'active', ${at}, ${at});
        INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt)
-         VALUES ('kept-${id}', '${stored}', 'owner', '${id}', 0, 'multiDevice', 1, '', ${at});`
+         VALUES ('${id}', '${stored}', 'owner', '${id}', 0, 'multiDevice', 1, '', ${at});`
     : undefined,
 );
 const keys = join(s.dir, "owner-keys.json");

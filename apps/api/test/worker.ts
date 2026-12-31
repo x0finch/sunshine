@@ -80,14 +80,8 @@ export async function start(
     await before[f]?.(db as unknown as D1Database);
     for (const s of statements(`../migrations/${f}`)) await db.prepare(s).run();
   }
-  // As the release does, with what it itself writes (release.ts). `before.handover` is what the
-  // Worker of then still did between the two.
-  const run = async (text: string) => {
-    for (const s of release.statements(text)) await db.prepare(s).run();
-  };
-  await run(release.before(ENGINE));
-  await before.handover?.(db as unknown as D1Database);
-  await run(release.after(ENGINE));
+  // As the release does, with what it itself writes (release.ts).
+  await releaseAgain(db as unknown as D1Database);
   const send = async (path: string, h: Headers, rest: RequestInit) =>
     (await mf.dispatchFetch(ORIGIN + path, {
       ...rest,

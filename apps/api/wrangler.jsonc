@@ -40,17 +40,6 @@
   //                       owner's passkey
   //   BETTER_AUTH_SECRET  what Better Auth signs its cookies with
   // The engine's credential is no secret of the Worker's: the workflow writes its hash to `apikey`.
-  // A lost phone: delete the owner's rows in `passkey`, `session` and `user` of D1, and for as long
-  // as the tables of before Better Auth stand in `passkeys`, `sessions` and `users` too, so that
-  // nothing of it is there for a Worker that is put back. Then open /setup with the setup code, put
-  // the new public key in OWNER_KEYS and release again.
-  //
-  // Going back a release: release the commit before, Worker and engine together. The Worker of
-  // before Better Auth finds people as they stood when this one took over, less whoever was removed
-  // since. Coming forward again, a release brings here whoever that Worker removed and the agents it
-  // added, and nothing else: a viewer it let in is invited anew. A phone lost while gone back is
-  // dealt with by that Worker's own steps; coming forward, the release takes the lost passkey away
-  // here as well, and since no passkey is brought over any more, the setup is done once more on
-  // this Worker. ENGINE_TOKEN is left as it is while gone back: this Worker learns another only
-  // once it is deployed.
+  // A lost phone: delete the owner's rows in `passkey`, `session` and `user` of D1, open /setup with
+  // the setup code, put the new public key in OWNER_KEYS and release again.
 }
