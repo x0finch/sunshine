@@ -1,9 +1,12 @@
 name: CI
 
+# Every pull request runs what is quick, and of what takes long the tests of what it can break
+# (scripts/tests_for.ts, which needs the commit before this one). Once merged, and before a release,
+# all of it runs.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, v3]
   workflow_call:
 
 permissions:
@@ -19,9 +22,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
+      - id: touched
+        run: node scripts/tests_for.ts --ci >> "$GITHUB_OUTPUT"
       - run: npm install --global "$(jq -r .packageManager package.json)"
       - run: bun install --frozen-lockfile
       # Each says for itself whether it passed, also after one that did not. The engine's tests have a
@@ -33,7 +40,7 @@ jobs:
         run: bun run --filter @sunshine/shared test
       - if: ${{ !cancelled() }}
         run: bun run --filter @sunshine/strategy test
-      - if: ${{ !cancelled() }}
+      - if: ${{ !cancelled() && steps.touched.outputs.api != 'false' }}
         run: bun run --filter @sunshine/api test
       - if: ${{ !cancelled() }}
         run: bun run --filter @sunshine/signing test
@@ -44,13 +51,16 @@ jobs:
       # The frame for strategies' own pages, with one in it that tries every way out.
       # The browser is kept from run to run, and the machine has what it needs: fetched anew with
       # its packages it took Ubuntu's mirror over a minute and a half at times.
-      - uses: actions/cache@v6
+      - if: steps.touched.outputs.page != 'false'
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: page-${{ hashFiles('bun.lock') }}
-      - run: bunx playwright install chromium
+      - if: steps.touched.outputs.page != 'false'
+        run: bunx playwright install chromium
         working-directory: apps/page
-      - run: bun run --filter @sunshine/page test
+      - if: steps.touched.outputs.page != 'false'
+        run: bun run --filter @sunshine/page test
       - run: bun run --filter @sunshine/api build
 
   engine:
@@ -65,12 +75,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
-      - run: npm install --global "$(jq -r .packageManager package.json)"
-      - run: bun install --frozen-lockfile
-      - run: sudo -E env "PATH=$PATH" bun run test --shard=${{ matrix.shard }}/2
+      - id: touched
+        run: node scripts/tests_for.ts --ci >> "$GITHUB_OUTPUT"
+      - if: steps.touched.outputs.engine != 'false'
+        run: npm install --global "$(jq -r .packageManager package.json)"
+      - if: steps.touched.outputs.engine != 'false'
+        run: bun install --frozen-lockfile
+      - if: steps.touched.outputs.engine != 'false'
+        run: sudo -E env "PATH=$PATH" bun run test --shard=${{ matrix.shard }}/2
         working-directory: apps/engine
 
   image:
@@ -79,8 +96,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+      - id: touched
+        run: node scripts/tests_for.ts --ci >> "$GITHUB_OUTPUT"
+      - if: steps.touched.outputs.engine != 'false'
+        uses: docker/setup-buildx-action@v3
+      - if: steps.touched.outputs.engine != 'false'
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: apps/engine/Dockerfile
@@ -88,7 +114,8 @@ jobs:
           tags: engine
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - run: |
+      - if: steps.touched.outputs.engine != 'false'
+        run: |
           docker run -d --name engine -e TRADING_ENABLED=true \
             -e CONSOLE_URL=https://console.invalid -e CONSOLE_ORIGIN=https://console.invalid \
             -e RP_ID=console.invalid -e ENGINE_TOKEN=nobody engine

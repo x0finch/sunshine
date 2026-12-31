@@ -32,6 +32,8 @@ export default defineConfig({
     ignorePatterns: [
       "**/*.md",
       "**/routeTree.gen.ts",
+      // The owner's alone, and edited by hand: no agent may put its format right.
+      ".claude/settings.json",
 
       // Others' files, kept as they come: shadcn/ui's, and the glass (apps/console/src/glass/LICENSE).
       "packages/kit/src/ui/**",

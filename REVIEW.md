@@ -1,6 +1,12 @@
 # Review
 
-A finding is a way this change breaks one of these, with the file and line that shows it.
+A finding is a way this change breaks one of these, or a rule of `CLAUDE.md`, `CODING.md` or
+`apps/console/DESIGN.md` and `PAGES.md`, with the file and line that shows it.
+
+## Plan
+
+- The change leaves out what its pull request says it does, does what that does not say, or goes
+  another way without saying that the owner agreed.
 
 ## Money
 
@@ -30,31 +36,10 @@ A finding is a way this change breaks one of these, with the file and line that 
 
 - A failure of the frontend or Telegram blocks, repeats or breaks an order.
 
-## Code
-
-- A state is derived instead of stored, or changed by anyone but its machine's owner.
-- An applied migration, `packages/kit/src/ui`, a lockfile or `routeTree.gen.ts` is edited by hand.
-- A comment or description says something the code beside it does not do.
-
 ## Tests
 
-- A test is skipped, deleted or loosened, or asserts a mock's wiring instead of what an outsider
-  observes.
-- A rule is tested again above the lowest level that can hold it: a drill in a browser for what a
-  test of the engine or the back end already fails on.
-- A drill starts the whole system (`drill`) for what the pages show of what is there (`pages`), or a
-  browser for what needs none. A browser is for layout, gestures, going back and forth, and a real
-  signature.
-- A test waits a fixed time where it could wait for what it expects, or put the clock forward.
-- A drill presses what is still moving or still busy: a sheet going down, a page coming in, a slide
-  whose last signature is not let go of take no press.
-- A test looks where a thing stands to catch a state it only passes through, where it could read
-  the steps that are reported.
-- A test needs another file to have run, or the order they run in.
-- Something stands in for our own front end, back end or engine where the real one can run. Only the
-  exchange, Telegram and the clock are stood in for.
+- A test is skipped or loosened, or removed without showing that another fails for its rule.
 - A page changes and its drills are not changed and run with it.
-- A test is removed or folded without showing that another fails once its rule is taken out.
 - A package has tests that CI does not run.
 
 Leave to CI what CI checks: formatting, lint, types, failing tests.

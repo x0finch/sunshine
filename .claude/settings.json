@@ -15,5 +15,40 @@
       "Edit(/.claude/settings.local.json)",
       "Edit(/scripts/check.sh)"
     ]
+  },
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" message" },
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/finish.ts\" begin" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" work" },
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" code" },
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" page" }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" forget" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/finish.ts\" check", "timeout": 20 }
+        ]
+      }
+    ]
   }
 }
