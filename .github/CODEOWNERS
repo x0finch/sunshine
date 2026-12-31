@@ -5,7 +5,10 @@
 /scripts/check.sh                @x0finch
 /.claude/                        @x0finch
 /CLAUDE.md                       @x0finch
+/CODING.md                       @x0finch
 /REVIEW.md                       @x0finch
+/apps/console/DESIGN.md          @x0finch
+/apps/console/PAGES.md           @x0finch
 
 # The order path, what the apps must agree on, and the page the trade key is opened on.
 /apps/console/src/sign/          @x0finch
