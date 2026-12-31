@@ -173,7 +173,8 @@ const steps = (db: Db, machine: string, id: string) =>
     .limit(200);
 
 export async function orders(env: Env, strategy: string | null): Promise<OrderRecord[]> {
-  const of = strategy === null ? undefined : eq(records.strategy, strategy);
+  // Of every strategy where none is named, by nothing or by an empty name.
+  const of = strategy ? eq(records.strategy, strategy) : undefined;
   const found = await dbOf(env)
     .select({ data: records.data })
     .from(records)
@@ -284,8 +285,10 @@ export async function versionPage(env: Env, id: string): Promise<VersionPage> {
       .where(eq(versions.id, which));
     return JSON.parse(kept[0]!.files) as Record<string, string>;
   };
-  const idWhere = async (where: SQL | undefined) =>
-    (await db.select({ id: versions.id }).from(versions).where(where))[0]?.id ?? null;
+  const idWhere = async (where: SQL | undefined) => {
+    const found = await db.select({ id: versions.id }).from(versions).where(where);
+    return found[0]?.id ?? null;
+  };
   const other =
     (await idWhere(
       and(eq(versions.package, v.package), eq(versions.state, "current"), ne(versions.id, id)),

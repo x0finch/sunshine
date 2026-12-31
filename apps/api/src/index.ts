@@ -110,10 +110,10 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         const s = getCookie(c, cookieName(c.env));
-        if (s)
-          await dbOf(c.env)
-            .delete(sessions)
-            .where(eq(sessions.hash, await secretHash(s)));
+        if (s) {
+          const hash = await secretHash(s);
+          await dbOf(c.env).delete(sessions).where(eq(sessions.hash, hash));
+        }
         deleteCookie(c, cookieName(c.env), {
           path: "/",
           secure: c.env.ORIGIN.startsWith("https:"),
@@ -350,17 +350,12 @@ async function whoIs(c: C): Promise<Caller> {
   }
   const session = getCookie(c, cookieName(c.env));
   if (session === undefined) return nobody;
+  const hash = await secretHash(session);
   const [u] = await dbOf(c.env)
     .select({ id: users.id, name: users.name, role: users.role })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
-    .where(
-      and(
-        eq(sessions.hash, await secretHash(session)),
-        gt(sessions.expiresAt, iso()),
-        eq(users.state, "active"),
-      ),
-    );
+    .where(and(eq(sessions.hash, hash), gt(sessions.expiresAt, iso()), eq(users.state, "active")));
   return u ?? nobody;
 }
 

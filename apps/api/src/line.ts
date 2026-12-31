@@ -23,8 +23,10 @@ export async function watch(env: Env): Promise<void> {
   }
 }
 
-const onLine = async (env: Env): Promise<boolean> =>
-  (await first<{ open: number }>(dbOf(env), sql`SELECT ${ON_LINE} open`))?.open === 1;
+const onLine = async (env: Env): Promise<boolean> => {
+  const line = await first<{ open: number }>(dbOf(env), sql`SELECT ${ON_LINE} open`);
+  return line?.open === 1;
+};
 
 /** Says that there is something for the engine. It finds it without being told too, only later, so
  * that this fails keeps nothing from being stored. */

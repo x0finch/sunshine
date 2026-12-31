@@ -54,7 +54,8 @@ export class Hub extends DurableObject<Env> {
    * asked for meanwhile would wait with it. */
   async #move(event: string): Promise<void> {
     const db = dbOf(this.env);
-    const before = (await db.select({ state: engineLine.state }).from(engineLine))[0]?.state;
+    const line = await db.select({ state: engineLine.state }).from(engineLine);
+    const before = line[0]?.state;
     const effects = before === undefined ? null : step("engineLine", before, event)?.effects;
     if (effects == null || (await move(db, "engineLine", "engine", event)) === null) return;
     if (effects.includes("noteSeen"))

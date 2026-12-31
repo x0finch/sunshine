@@ -6,7 +6,7 @@ import type { Message } from "@sunshine/shared/records";
 import type { Phones } from "@sunshine/shared/views";
 import { z } from "zod";
 import { and, eq, inArray, lte, sql } from "drizzle-orm";
-import { CHANGED, dbOf } from "./db.ts";
+import { dbOf, withMove } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
 import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
 import { toDo } from "./reads.ts";
@@ -123,11 +123,6 @@ export async function push(env: Env): Promise<void> {
     .limit(1);
   const p: Due | undefined = found[0];
   if (p === undefined) return;
-  const also = (set: Partial<typeof pushes.$inferInsert>) =>
-    db
-      .update(pushes)
-      .set(set)
-      .where(and(eq(pushes.seq, p.seq), CHANGED));
   if (!p.takes) {
     await move(db, "push", p.id, "NO_PHONE");
     return;
@@ -136,12 +131,12 @@ export async function push(env: Env): Promise<void> {
     const tries = p.tries + 1;
     await move(db, "push", p.id, "ERROR", {
       guards: { triesLeft: tries < TRIES },
-      and: also({ tries, due: iso(Date.now() + 5000 * 4 ** p.tries) }),
+      and: withMove(db, pushes, p.seq, { tries, due: iso(Date.now() + 5000 * 4 ** p.tries) }),
     });
   };
   if (p.state === "sending") return failed();
   const mine = await move(db, "push", p.id, "TAKEN", {
-    and: also({ due: iso(Date.now() + LEASE_MS) }),
+    and: withMove(db, pushes, p.seq, { due: iso(Date.now() + LEASE_MS) }),
   });
   if (mine === null) return;
   const status = await send(env, p);

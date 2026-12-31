@@ -34,13 +34,13 @@ export async function submit(
   if (!r.ok) throw new Refusal(400, r.problems.join("\n"));
   const { id } = r.manifest;
   const db = dbOf(env);
-  const based = () =>
-    db
+  if (base !== "") {
+    const based = await db
       .select({ id: versions.id })
       .from(versions)
       .where(and(eq(versions.id, base), eq(versions.package, id)));
-  if (base !== "" && (await based()).length === 0)
-    throw new Refusal(400, `no version ${base} of ${id} to base this on`);
+    if (based.length === 0) throw new Refusal(400, `no version ${base} of ${id} to base this on`);
+  }
   // Two of one name could not be told apart where the owner approves and signs.
   const named = sql`trim(json_extract(json_extract(${versions.files}, '$."manifest.json"'), '$.name'))`;
   const [taken] = await db

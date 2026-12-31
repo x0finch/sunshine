@@ -1,6 +1,6 @@
 import type { Message } from "@sunshine/shared/records";
-import { and, eq, sql, type SQL } from "drizzle-orm";
-import { CHANGED, dbOf, first, type Db } from "./db.ts";
+import { sql, type SQL } from "drizzle-orm";
+import { dbOf, first, withMove, type Db } from "./db.ts";
 import { iso, type Env } from "./env.ts";
 import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
 import { push } from "./push.ts";
@@ -78,17 +78,12 @@ export async function tell(env: Env): Promise<void> {
           FROM ${notices} n WHERE ${due(iso())} ORDER BY seq LIMIT 1`,
     );
     if (n === null) return push(env);
-    const also = (set: Partial<typeof notices.$inferInsert> | { count: SQL }, seq: number) =>
-      db
-        .update(notices)
-        .set(set)
-        .where(and(eq(notices.seq, seq), CHANGED));
     const failed = () => {
       const tries = n.tries + 1;
       const wait = Math.min(600, 5 * 4 ** n.tries) * 1000;
       return move(db, "notice", n.id, "ERROR", {
         guards: { triesLeft: tries < TRIES },
-        and: also({ tries, due: iso(Date.now() + wait) }, n.seq),
+        and: withMove(db, notices, n.seq, { tries, due: iso(Date.now() + wait) }),
       });
     };
     if (n.state === "sending") {
@@ -97,11 +92,11 @@ export async function tell(env: Env): Promise<void> {
       await move(db, "notice", n.id, "OVER");
     } else if (n.state === "pending" && n.later !== null) {
       await move(db, "notice", n.id, "REPEATED", {
-        and: also({ count: sql`count + ${n.count}` }, n.later),
+        and: withMove(db, notices, n.later, { count: sql`count + ${n.count}` }),
       });
     } else {
       const mine = await move(db, "notice", n.id, "TAKEN", {
-        and: also({ due: iso(Date.now() + LEASE_MS) }, n.seq),
+        and: withMove(db, notices, n.seq, { due: iso(Date.now() + LEASE_MS) }),
       });
       if (mine === null) return;
       // After repeats this call has asked enough, and the engine makes the next within seconds.
