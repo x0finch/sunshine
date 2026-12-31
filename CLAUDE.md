@@ -33,4 +33,6 @@ Hold every change against these five, before it is written and again when it is 
 - Chinese to the maintainer, one thing per sentence. The repository is English.
 - Names are camelCase. Use explaining variables: one step to a line, no `await` inside an expression.
 - `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
+- Finish what was asked before reporting it done. Say "done" only when all of it is done and CI
+  is green; until then report progress and name what is left. Ask only what the owner alone decides.
 - This file never exceeds 50 lines.

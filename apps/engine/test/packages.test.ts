@@ -45,6 +45,25 @@ play("the watch says when volatility is high, once, and shows what it saw", asyn
   expect(s.front.said.filter((t) => t.includes(high))).toHaveLength(1);
 });
 
+play("the watch logs that volatility fell back, once it is clearly under the limit", async (s) => {
+  await s.open();
+  const run = await put(s, "vol-watch");
+  const looks = async (vol: number, iv: number): Promise<void> => {
+    s.okx.vol = vol;
+    expect(await press(s, "vol-watch", "look")).toMatchObject(DONE);
+    await s.until(() => run().report.iv === iv);
+  };
+  await looks(0.98, 101);
+  await s.until(() => run().report.level === "偏高");
+  // A little under the limit of 65% it may be back up the next moment.
+  await looks(0.61, 64);
+  expect(run().report.level).toBe("偏高");
+  await looks(0.5, 53);
+  await s.logged("波动率回落到 53%");
+  expect(run().report.level).toBe("正常");
+  expect(s.front.log.filter((t) => t.includes("波动率回落到"))).toEqual(["波动率回落到 53%"]);
+});
+
 play("the buyer buys low, sells half when asked to and then the rest", async (s) => {
   await s.open();
   const run = await put(s, "call-buyer");
@@ -76,6 +95,15 @@ play("the desk keeps an agent to what the owner set", async (s) => {
   await s.open();
   const run = await put(s, "idea-desk");
   await s.told("Agent 期权分析师 第 1 稿 待审核");
+  // It asks for a decision, and comes with what its author said of it.
+  expect(s.front.of("notice").find((n) => n.message.what === "待审核")).toMatchObject({
+    asks: true,
+    message: {
+      tone: "review",
+      quote: { from: "claude 的说明", text: "测试" },
+      open: { label: "去审核", path: "/versions/idea-desk@1" },
+    },
+  });
   const tell = (message: Json): Promise<Json> =>
     s.send(s.request("tell", "idea-desk", { action: "idea", message, from: "claude" }), null);
   const instrument = INSTRUMENT;

@@ -1,9 +1,9 @@
 import { expect, it } from "vite-plus/test";
-import { drill, eager } from "../src/drill.ts";
+import { eager, pages } from "../src/drill.ts";
 import { PHONE } from "../src/people.ts";
 import { CONSOLE } from "../src/stack.ts";
 
-const d = drill();
+const d = pages("fresh");
 const title = (name: string) => d.owner.page.getByRole("heading", { name, level: 1 });
 
 it("opened by its icon the app leads to the approvals only when something waits", async () => {

@@ -13,14 +13,15 @@ export const ALL = readdirSync(new URL("../apps/e2e/test/", import.meta.url))
 const APP = ["app", "looks", "moves", "opening"];
 const KEYS = ["keys", "rekeyed"];
 const MACHINES = ["questions", "signing"];
-const ORDERS = ["offline", "orders", "restarts", "stops", "unanswered", "undelivered"];
-const STRATEGIES = ["agents", "asks", "hung", "pages", "strategies"];
+const ORDERS = ["orders", "restarts", "stops", "unanswered", "undelivered", "waiting"];
+const STRATEGIES = ["agents", "ownPage", "strategies", "strategyPage"];
 
 // The first line that fits decides. What none names could touch anything, so it runs all.
 const NEEDS: [RegExp, string[]][] = [
   [/^apps\/e2e\/test\/(\w+)\.test\.ts$/, ["$1"]],
-  // The stand-in for OKX that every drill trades with, and the engine as the drills start it.
-  [/^apps\/engine\/test\/(okx|main)\.ts$/, ALL],
+  // The stand-in for OKX that every drill trades with, and the engine and the Worker as the drills
+  // start them.
+  [/^apps\/engine\/test\/(okx|main)\.ts$|^apps\/api\/test\/main\.ts$/, ALL],
   [/\.md$|^\.claude\/|^apps\/[^/]+\/test\/|^packages\/[^/]+\/test\//, []],
   [/^\.github\/workflows\/drills\.yml$|^scripts\/drills_for\.ts$/, ALL],
   [/^\.github\/|^scripts\/|^apps\/engine\/(Dockerfile|fly\.toml|\.env\.example)$/, []],
@@ -38,7 +39,7 @@ const NEEDS: [RegExp, string[]][] = [
   ],
   [/^apps\/console\/src\/(routes\/(index|notices|settings)|parts\/(fresh|seen)|glass\/)/, APP],
   [/^apps\/console\/src\/parts\/push/, ["pushed"]],
-  [/^apps\/page\/|^packages\/signing\/src\/alone/, ["asks", "hung", "pages"]],
+  [/^apps\/page\/|^packages\/signing\/src\/alone/, ["ownPage", "strategyPage"]],
   [/^packages\/signing\//, [...MACHINES, ...ORDERS, ...KEYS]],
   [/^apps\/console\/src\/parts\/confirm/, [...MACHINES, ...STRATEGIES]],
   [

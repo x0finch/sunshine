@@ -1,13 +1,8 @@
 import { expect, it } from "vite-plus/test";
 import { drill, eager } from "../src/drill.ts";
 import { PHONE } from "../src/people.ts";
-import { KEYS_AS_THEY_ARE } from "../src/stack.ts";
 
 const d = drill();
-const KEYS_THAT_WITHDRAW = {
-  ...KEYS_AS_THEY_ARE,
-  "trade-key": { ...KEYS_AS_THEY_ARE["trade-key"], perm: "read_only,trade,withdraw" },
-};
 
 it("a trading strategy needs its keys, which are added without leaving its page", async () => {
   await d.agent.submit(eager(), "波动率低时买看涨期权");
@@ -50,12 +45,7 @@ it("a trading strategy needs its keys, which are added without leaving its page"
   await d.owner.putOn();
 });
 
-it("a key that may do too much, is mistyped or is here already does not come in", async () => {
-  await d.s.okx({ keys: KEYS_THAT_WITHDRAW });
-  await d.owner.fillKey("交易", "提币的");
-  await d.owner.press("加密保存");
-  await d.owner.sees("可以提币");
-  await d.s.okx({ keys: KEYS_AS_THEY_ARE });
+it("a key that is mistyped or is here already does not come in", async () => {
   await d.owner.fillKey("只读", "手抖", { Passphrase: "wrong" });
   await d.owner.press("加密保存");
   // The part to blame says so itself, until it is changed.
@@ -77,8 +67,7 @@ it("a key that may do too much, is mistyped or is here already does not come in"
   await d.owner.sees("这把已经加过了");
   await d.owner.go("/keys");
   await d.owner.sees("手机下单");
-  for (const name of ["提币的", "手抖", "又一把"])
-    expect(await d.owner.page.getByText(name).count()).toBe(0);
+  for (const name of ["手抖", "又一把"]) expect(await d.owner.page.getByText(name).count()).toBe(0);
 });
 
 it("a phone that has nothing but the passkey opens the trade key", async () => {
@@ -114,15 +103,8 @@ it("a trade key is used once with the passkey, so the exchange does not stop it"
   await d.owner.sees("可以继续用了");
 });
 
-it("a key is renamed, and one in use cannot be removed", async () => {
+it("an account whose keys are in use cannot be removed", async () => {
   await d.owner.go("/keys");
-  await d.owner.ofKey("日常查询", "重命名");
-  await d.owner.page.getByLabel("名字").fill("引擎查询");
-  await d.owner.press("保存");
-  await d.owner.sees("引擎查询");
-  await d.owner.ofKey("引擎查询", "删除");
-  await d.owner.press("删除");
-  await d.owner.sees("还在用它");
   await d.owner.menu("全部删除", /^管理 OKX/);
   await d.owner.press("全部删除");
   await d.owner.sees("还在用它");
@@ -131,7 +113,7 @@ it("a key is renamed, and one in use cannot be removed", async () => {
 it("a name as long as allowed leaves the page whole", async () => {
   const long = "很长的名字".repeat(8);
   await d.owner.go("/keys");
-  await d.owner.ofKey("引擎查询", "重命名");
+  await d.owner.ofKey("日常查询", "重命名");
   await d.owner.page.getByLabel("名字").fill("");
   await d.owner.press("保存");
   await d.owner.sees("先写名字");

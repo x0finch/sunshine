@@ -6,8 +6,10 @@ import { TOOLS } from "../src/mcp.ts";
 import { cases, fill, type Case } from "./load.ts";
 import { record, replay, requestOf } from "./replay.ts";
 import {
+  ENGINE,
   ENGINE_HASH,
   ORIGIN,
+  post,
   PUSH_URL,
   SETUP_HASH,
   start,
@@ -66,6 +68,59 @@ it("the engine calling again and again with nothing to say writes nothing", asyn
   // Heard of just now, so that writing down every few seconds that it is there does not come due.
   await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(new Date().toISOString()).run();
   expect((await record(w.db, vars, call!)).tape.cost.written).toBe(0);
+});
+
+it("what a strategy and its version say every minute is one row each, as long as their state stays", async () => {
+  const strategy = await w.db
+    .prepare("SELECT id, data FROM records WHERE kind = 'strategy' LIMIT 1")
+    .first<{ id: string; data: string }>();
+  const version = await w.db
+    .prepare("SELECT id, state FROM versions WHERE state != 'dropped' LIMIT 1")
+    .first<{ id: string; state: string }>();
+  let rev = 50_000_000;
+  const written = async (uploads: { kind: string; data: object }[]): Promise<number> => {
+    const body = { after: 1e9, uploads: uploads.map((u) => ({ ...u, rev: ++rev })) };
+    const call = { url: "/engine/sync", init: { ...post(body), as: ENGINE } };
+    await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(new Date().toISOString()).run();
+    return (await record(w.db, vars, call)).tape.cost.written;
+  };
+  await w.db.prepare("DELETE FROM notices WHERE state != 'sent'").run();
+  await w.db.prepare("DELETE FROM pushes WHERE state != 'sent'").run();
+  const said = JSON.parse(strategy!.data) as { report: object; state: string };
+  const now = (n: number) => ({ ...said, report: { ...said.report, n } });
+  // Once as the engine says it: what was put here to fill the database has other columns.
+  await written([{ kind: "strategy", data: now(0) }]);
+  expect(await written([{ kind: "strategy", data: now(1) }])).toBe(1);
+  // Said twice before it is taken: the later one stands.
+  expect(
+    await written([
+      { kind: "strategy", data: now(2) },
+      { kind: "strategy", data: now(3) },
+    ]),
+  ).toBe(1);
+  const stored = await w.db
+    .prepare("SELECT data ->> '$.report.n' n, rev FROM records WHERE kind = 'strategy' AND id = ?")
+    .bind(strategy!.id)
+    .first();
+  expect(stored).toEqual({ n: 3, rev });
+  // Another state is found by its index again.
+  expect(await written([{ kind: "strategy", data: { ...now(4), state: "asleep" } }])).toBe(4);
+  const found = await w.db
+    .prepare("SELECT id FROM records WHERE kind = 'strategy' AND state = 'asleep'")
+    .all();
+  expect(found.results).toEqual([{ id: strategy!.id }]);
+  const result = (n: number, state = version!.state) => ({
+    kind: "version",
+    data: { id: version!.id, state, blocked: "", dropped: [], result: n, release: 1 },
+  });
+  expect(await written([result(1.5)])).toBe(1);
+  const other = version!.state === "retired" ? "current" : "retired";
+  expect(await written([result(2.5, other)])).toBe(2);
+  const kept = await w.db
+    .prepare("SELECT state, result FROM versions WHERE id = ?")
+    .bind(version!.id)
+    .first();
+  expect(kept).toEqual({ state: other, result: 2.5 });
 });
 
 it("no endpoint and no tool is left out", () => {

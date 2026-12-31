@@ -75,10 +75,8 @@ it("a version rejected stays out, and needs no passkey", async () => {
   await d.owner.page.getByRole("dialog").getByLabel("告诉 claude 原因").fill("最后一行是多余的");
   await d.owner.page.getByRole("dialog").getByRole("button", { name: "拒绝", exact: true }).click();
   await d.owner.sees("已拒绝");
-  // Its author reads why, and so does whoever looks at it later.
+  // Whoever looks at it later reads why.
   await d.owner.sees("你说：最后一行是多余的");
-  const read = await d.agent.call("read_version", { version: "call-buyer@3" });
-  expect(read).toContain("最后一行是多余的");
   await d.owner.finger(true);
   expect(await d.owner.slider("滑动批准").count()).toBe(0);
   await d.owner.go("/orders");

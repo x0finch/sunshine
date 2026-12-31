@@ -1,7 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import { looker as watcher } from "../../../packages/strategy/test/samples.ts";
-import type { Board, Metrics, People, StrategyPage, VersionPage } from "@sunshine/shared/views";
+import type { Telling } from "@sunshine/shared/requests";
+import type {
+  Board,
+  Metrics,
+  OrderPage,
+  People,
+  StrategyPage,
+  VersionPage,
+} from "@sunshine/shared/views";
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
 import {
@@ -86,6 +94,33 @@ describe("who may do what", () => {
       (await w.call("/api/setup/options", post({ code: "the-code-a-human-typed-once-000000" })))
         .status,
     ).toBe(409);
+  });
+  it("a wrong setup code makes no owner", async () => {
+    const fresh = await start();
+    const wrong = "not-the-code-a-human-typed-0000000";
+    const options = await fresh.call("/api/setup/options", post({ code: wrong }));
+    expect(options.status).toBe(403);
+    expect(await options.text()).toContain("设置码不对");
+    const key = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const response = await key.register("no-challenge-was-given");
+    expect((await fresh.call("/api/setup", post({ code: wrong, response }))).status).toBe(403);
+    expect(await json(fresh.call("/api/me"))).toMatchObject({ role: "anyone", setup: true });
+    await fresh.mf.dispose();
+  });
+  it("a name is used once, an agent's and a viewer's alike", async () => {
+    for (const kind of ["addAgent", "invite"] as const)
+      for (const name of ["claude", "林晓"]) {
+        const again = await json<Record<string, unknown>>(ask(w, owner, request(kind, name)));
+        expect(again).toMatchObject({ state: "failed", answer: "这个名字已经用了" });
+        expect(again.secret).toBeUndefined();
+      }
+  });
+  it("signed out, the session is over for good", async () => {
+    const guest = await join(w, await add(w, owner, "invite", "走了的人"));
+    expect((await w.call("/api/board", { as: guest })).status).toBe(200);
+    expect((await w.call("/api/session/end", { ...post({}), as: guest })).status).toBe(200);
+    // The cookie it had is worth nothing now, also to whoever kept a copy.
+    expect((await w.call("/api/board", { as: guest })).status).toBe(401);
   });
   it("an invitation is used once", async () => {
     const token = await add(w, owner, "invite", "Ken");
@@ -447,6 +482,136 @@ describe("what the engine reports", () => {
     expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("offline");
     await sync(w);
     expect((await json<Board>(w.call("/api/board", { as: viewer }))).link.state).toBe("online");
+  });
+});
+
+describe("an order the owner signed", () => {
+  const PAST = "2026-01-01T00:00:00.000Z";
+  let rev = 3000;
+  const waits = async (id: string) => {
+    const at = new Date().toISOString();
+    const data = { id, strategy: "vol-watch", state: "waiting", createdAt: at };
+    await sync(w, [{ rev: rev++, kind: "order", data }]);
+  };
+  const signs = async (id: string) => {
+    const signedAt = new Date().toISOString();
+    const r = request("signOrder", id, { hash: "0".repeat(64), signedAt });
+    expect((await ask(w, owner, r)).status).toBe(200);
+    return r;
+  };
+  const signed = async (id: string) => {
+    const board = await json<Board>(w.call("/api/board", { as: owner }));
+    const page = await json<OrderPage>(w.call(`/api/orders/${id}`, { as: owner }));
+    expect(page.signed).toBe(board.signed.includes(id));
+    return page.signed;
+  };
+  it("is not offered to be signed again while the engine has not answered, and is once it has", async () => {
+    await waits("signed-1");
+    expect(await signed("signed-1")).toBe(false);
+    const r = await signs("signed-1");
+    expect(await signed("signed-1")).toBe(true);
+    // The engine did not take the signature: the order waits as before, to be signed again.
+    await sync(w, [
+      { rev: rev++, kind: "answer", data: { id: r.id, ok: false, text: "签名太旧" } },
+    ]);
+    expect(await signed("signed-1")).toBe(false);
+  });
+  it("signed as the engine went silent, stays signed past the deadline until the engine is back", async () => {
+    await waits("signed-2");
+    const r = await signs("signed-2");
+    await w.db.prepare("UPDATE requests SET deadline = ? WHERE id = ?").bind(PAST, r.id).run();
+    await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(PAST).run();
+    // Nobody knows whether the engine had it before it went silent.
+    expect(await signed("signed-2")).toBe(true);
+    expect(await json(w.call(`/api/requests/${r.id}`, { as: owner }))).toMatchObject({
+      state: "expired",
+    });
+    // Back, it is handed nothing that is past its deadline: it never had it.
+    await sync(w);
+    expect(await signed("signed-2")).toBe(false);
+  });
+  it("that does not exist is not found", async () => {
+    const none = await w.call("/api/orders/none", { as: owner });
+    expect(none.status).toBe(404);
+    expect(await none.text()).toContain("没有这张订单");
+  });
+});
+
+describe("what the owner decides on a strategy", () => {
+  /** A package of its own, so that nothing here leans on what another test left. */
+  const submitted = async (id: string, name: string) => {
+    const files = watcher();
+    const manifest = { ...JSON.parse(files["manifest.json"]!), id, name };
+    const sent = { ...files, "manifest.json": JSON.stringify(manifest) };
+    const r = await tool(w, agent, "submit_package", { files: sent, note: "新的一版" });
+    expect(r.text).toContain(`"version":"${id}@1"`);
+    return `${id}@1`;
+  };
+  const answer = (id: string, ok: boolean, text = "") =>
+    sync(w, [{ rev: 0, kind: "answer", data: { id, ok, text } }]);
+  it("the reason a version was rejected for reaches the agent and whoever reads its page", async () => {
+    const id = await submitted("turned-down", "被退回的");
+    const page = () => json<VersionPage>(w.call(`/api/versions/${id}`, { as: viewer }));
+    const r = request("rejectVersion", id, { reason: "一次花得太多，改小" });
+    expect((await ask(w, owner, r)).status).toBe(200);
+    // Not before the engine has done it.
+    expect((await page()).reason).toBe("");
+    await answer(r.id, true);
+    expect((await page()).reason).toBe("一次花得太多，改小");
+    const read = await tool(w, agent, "read_version", { version: id });
+    expect(JSON.parse(read.text)).toMatchObject({ reason: "一次花得太多，改小" });
+  });
+  it("the parameters set are listed with their time once the engine has set them, and not when it refused", async () => {
+    await submitted("tuned", "调过的");
+    const params = async () =>
+      (await json<StrategyPage>(w.call("/api/strategies/tuned", { as: viewer }))).params;
+    const before = new Date().toISOString();
+    const set = request("setParams", "tuned", { params: { budget: 0.002, coin: "BTC" } });
+    expect((await ask(w, owner, set)).status).toBe(200);
+    const after = new Date().toISOString();
+    expect(await params()).toEqual([]);
+    await answer(set.id, true);
+    const refused = request("setParams", "tuned", { params: { budget: 9 } });
+    expect((await ask(w, owner, refused)).status).toBe(200);
+    await answer(refused.id, false, "超出了范围");
+    const listed = await params();
+    expect(listed.map((p) => [p.name, p.value])).toEqual([
+      ["budget", 0.002],
+      ["coin", "BTC"],
+    ]);
+    for (const p of listed) expect(p.at >= before && p.at <= after).toBe(true);
+  });
+});
+
+describe("an agent telling a strategy something", () => {
+  /** The engine's part: it takes what was said to `strategy` and answers it. */
+  const hears = async (strategy: string, ok: boolean, text: string) => {
+    const told = async () => {
+      const { requests } = await sync(w);
+      const all = requests.map((r) => r.request as Telling);
+      return all.find((r) => r.kind === "tell" && r.target === strategy) ?? null;
+    };
+    await expect.poll(told).not.toBeNull();
+    const telling = (await told())!;
+    await sync(w, [{ rev: 0, kind: "answer", data: { id: telling.id, ok, text } }]);
+    return telling;
+  };
+  const message = { coin: "BTC", why: "波动率到了" };
+  const tells = (strategy: string) =>
+    tool(w, agent, "tellStrategy", { strategy, action: "propose", message });
+  it("is told it was heard once the engine has handed its words over, under its own name", async () => {
+    const [answer, telling] = await Promise.all([tells("listens"), hears("listens", true, "")]);
+    expect(answer.error).toBe(false);
+    expect(JSON.parse(answer.text)).toEqual({
+      heard: true,
+      next: "Read read_logs and read_orders to see what the strategy made of it.",
+    });
+    expect(telling).toMatchObject({ from: "claude", action: "propose", message });
+  });
+  it("hears why when the engine did not take its words", async () => {
+    const why = "listens-not has no action propose for an agent";
+    const [answer] = await Promise.all([tells("listens-not"), hears("listens-not", false, why)]);
+    expect(answer).toEqual({ text: why, error: true });
   });
 });
 

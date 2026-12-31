@@ -15,7 +15,7 @@ it("a change runs the drills of what it touches, and all of them when that is no
   ]);
   expect(drillsFor(["apps/e2e/test/orders.test.ts", "README.md"])).toEqual(["orders"]);
   expect(drillsFor(["apps/engine/src/keys/keys.ts"])).toEqual([
-    ...["keys", "offline", "orders", "rekeyed", "restarts", "stops", "unanswered", "undelivered"],
+    ...["keys", "orders", "rekeyed", "restarts", "stops", "unanswered", "undelivered", "waiting"],
   ]);
   expect(drillsFor(["apps/engine/test/okx.ts"])).toEqual(ALL);
   expect(drillsFor(["apps/e2e/test/gone.test.ts"])).toEqual([]);
@@ -28,19 +28,7 @@ it("every drill named by a rule is there", () => {
       true,
     );
   expect(ALL).toEqual([
-    ...[
-      "agents",
-      "app",
-      "asks",
-      "hung",
-      "keys",
-      "looks",
-      "moves",
-      "offline",
-      "opening",
-      "orders",
-      "pages",
-    ],
+    ...["agents", "app", "keys", "looks", "moves", "opening", "orders", "ownPage"],
     ...[
       "people",
       "pushed",
@@ -50,14 +38,18 @@ it("every drill named by a rule is there", () => {
       "signing",
       "stops",
       "strategies",
+      "strategyPage",
       "unanswered",
       "undelivered",
       "versions",
+      "waiting",
     ],
   ]);
 });
 it("the workflow runs every drill there is", () => {
   const workflow = new URL("../../../.github/workflows/drills.yml", import.meta.url);
-  const [, listed] = /\n +file:\n((?: +- \w+\n)+)/.exec(readFileSync(workflow, "utf8"))!;
-  expect(listed!.match(/\w+/g)!.sort()).toEqual(ALL);
+  const machines = readFileSync(workflow, "utf8").matchAll(/ files: ([\w ]+) \}/g);
+  const listed = [...machines].flatMap(([, files]) => files!.split(" "));
+  // Each once: a file named for two machines would run twice, and one left out not at all.
+  expect(listed.sort()).toEqual(ALL);
 });

@@ -59,10 +59,25 @@ function Version() {
   if (!v) return <Loading title="版本" back="/orders" />;
   return (
     <Thing of="code" no={`${v.name} ${numbered(v)}`} title={v.note} back="/orders">
+      {/* What the list said of it stands where the page will say it. */}
+      {v.state !== "submitted" && (
+        <div className={SAID}>
+          <Stands state={v.state} />
+        </div>
+      )}
       <GrayRows />
     </Thing>
   );
 }
+
+const SAID = "px-5 pt-3.5 text-[0.9375rem] leading-6 wrap-anywhere";
+/** How a version that is no longer waiting stands. */
+const Stands = ({ state }: { state: string }) => (
+  <p role="status" className="flex items-center gap-2">
+    <Mark state={state} />
+    {label("packageVersion", state)}
+  </p>
+);
 
 const manifestOf = (files: Record<string, string>) =>
   manifestIn(JSON.parse(files["manifest.json"]!));
@@ -93,7 +108,7 @@ const Permissions = ({ list, more }: { list: Permission[]; more?: boolean }) => 
 
 /** In a line, what kind of change it is. That only the page differs is the engine's word for it,
  * which compared the files byte by byte. */
-function changeOf({ version: v, files, against }: VersionPage): string {
+export function changeOf({ version: v, files, against }: VersionPage): string {
   if (!against) return "这是第一个版本";
   if (v.display) return "只改了展示，交易代码和权限都没有变";
   const code = files["strategy.ts"] !== against.files["strategy.ts"];
@@ -103,10 +118,11 @@ function changeOf({ version: v, files, against }: VersionPage): string {
 /** The one the page is drawn from where it is looked at before it runs: what the strategy has now, or
  * one of the states its author made up. */
 type Drawn = readonly [id: string, name: string, state: Record<string, unknown>];
-function drawnFrom(files: Record<string, string>, m: Manifest, s?: StrategyRecord): Drawn[] {
+export function drawnFrom(files: Record<string, string>, m: Manifest, s?: StrategyRecord): Drawn[] {
   const params = Object.entries(paramsOf(m)).map(([name, p]) => [name, p.default]);
   const defaults: Record<string, unknown> = Object.fromEntries(params);
-  // One that never worked has nothing to show.
+  // One that never worked has nothing to show. Its page is then drawn from nothing but what its
+  // author made up: the parameters alone are no state it would ever be given.
   const real: Drawn[] =
     s && Object.keys(s.report).length
       ? [["real", "真实数据", { ...defaults, ...s.report, ...s.params }]]
@@ -116,8 +132,7 @@ function drawnFrom(files: Record<string, string>, m: Manifest, s?: StrategyRecor
     `示例：${name}`,
     { ...defaults, ...state },
   ]);
-  const all = [...real, ...made];
-  return all.length ? all : [["empty", "", defaults]];
+  return [...real, ...made];
 }
 
 const VIEWS = [
@@ -141,9 +156,11 @@ function Look(p: {
   const own = useQuery({ ...queries.strategy(data.version.package), enabled: !!strategy }).data;
   const from = drawnFrom(data.files, manifest, own?.strategy ?? undefined);
   const [picked, pick] = useState("");
-  const drawn = from.find(([id]) => id === picked) ?? from[0]!;
-  // One of a time with other rules brings no page: its files are all there is to look at.
-  if (html === null) return p.children;
+  const drawn = from.find(([id]) => id === picked) ?? from[0];
+  const reading = !!strategy && own === undefined;
+  // One of a time with other rules brings no page, and one that never worked and came without a
+  // made-up state has nothing to draw it from: its files are all there is to look at.
+  if (html === null || (!reading && drawn === undefined)) return p.children;
   return (
     <>
       <div className="flex min-h-11 items-center justify-between gap-3 pt-6 pr-4 pb-3 pl-5">
@@ -154,7 +171,7 @@ function Look(p: {
           onValueChange={setView}
           options={VIEWS}
         />
-        {view === "preview" && from.length > 1 && (
+        {view === "preview" && drawn !== undefined && from.length > 1 && (
           <Pick
             label="用哪份数据"
             value={drawn[0]}
@@ -165,7 +182,7 @@ function Look(p: {
       </div>
       {view === "code" ? (
         p.children
-      ) : html === undefined ? (
+      ) : html === undefined || drawn === undefined ? (
         <GrayRows />
       ) : (
         // Only looked at: what it asks for is asked of nobody.
@@ -240,12 +257,17 @@ function Newer(p: {
   );
 }
 
-function Shown({ data }: { data: VersionPage }) {
+function Shown({ data: now }: { data: VersionPage }) {
   const board = useQuery(queries.board).data;
   const owner = useOwner();
   const ask = useAsk();
   const question = useQuestion();
   const go = useNavigate();
+  // What is decided on stands as it was when the owner slid, until the page gives way: the engine
+  // puts a draft on before its answer is here, and the page would be drawn for a moment as that of
+  // a version, with other words and other parts, under the very finger that approved a draft.
+  const [decided, decide] = useState<VersionPage | null>(null);
+  const data = decided ?? now;
   const { version: v, against } = data;
   // Their pages come apart, and are part of what is read here.
   const page = useQuery(queries.html(v.id)).data?.html;
@@ -291,8 +313,15 @@ function Shown({ data }: { data: VersionPage }) {
           () => void go({ to: "/strategies/$id", params: { id: v.package }, replace: true }),
         ),
     };
+    decide(data);
     question.start(said);
-    const done = await question.go(said);
+    let done = false;
+    try {
+      done = await question.go(said);
+    } finally {
+      // Nothing came of it: the page is again what there is now.
+      if (!done) decide(null);
+    }
     if (!done) throw new Error("not put on");
   };
   const drop = (kind: "rejectVersion" | "ban") => {
@@ -361,15 +390,8 @@ function Shown({ data }: { data: VersionPage }) {
           )
         }
       >
-        <div className="px-5 pt-3.5 text-[0.9375rem] leading-6 wrap-anywhere">
-          {submitted ? (
-            <p>{changeOf(data)}</p>
-          ) : (
-            <p className="flex items-center gap-2">
-              <Mark state={v.state} />
-              {label("packageVersion", v.state)}
-            </p>
-          )}
+        <div className={SAID}>
+          {submitted ? <p>{changeOf(data)}</p> : <Stands state={v.state} />}
           {data.reason && <p className="text-muted-foreground">你说：{data.reason}</p>}
           {voids > 0 && <p className="text-warning">{voids} 张待签名的单会作废</p>}
           {v.dropped.length > 0 && (

@@ -56,7 +56,28 @@ export async function sync(
     const list = JSON.stringify(uploads);
     const from = "FROM json_each(?1) j WHERE j.value ->> '$.kind'";
     const f = (path: string) => `j.value ->> '$.data.${path}'`;
+    // A version in the state it is in says what it came to with every call of a strategy that trades:
+    // its state, which has an index, is written only when it is another.
+    const SAID = `blocked = u.blocked, dropped = u.dropped, result = u.result,
+      display = COALESCE(u.display, versions.display), release = u.release, rev = u.rev`;
+    const VERSIONS = `FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked,
+        j.value -> '$.data.dropped' dropped, ${f("result")} result, ${f("display")} display, ${f("release")} release,
+        MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
+      WHERE versions.id = u.id AND u.rev > versions.rev`;
     await db.batch([
+      // What says only what it has anew, its state and place being what they were: D1 counts a row for
+      // the record and one more for each index over a column that is written, changed or not, and a
+      // strategy says its state every minute. What this took is not written again by the next.
+      db
+        .prepare(
+          `UPDATE records SET rev = u.rev, data = u.data
+           FROM (SELECT j.value ->> '$.kind' kind, COALESCE(${f("id")}, 'engine') id, ${f("strategy")} strategy,
+                   ${f("state")} state, COALESCE(${f("createdAt")}, ${f("at")}) at, j.value -> '$.data' data,
+                   MAX(j.value ->> '$.rev') rev ${from} IN ('order', 'strategy', 'engine', 'key') GROUP BY 1, 2) u
+           WHERE records.kind = u.kind AND records.id = u.id AND u.rev > records.rev
+             AND records.strategy IS u.strategy AND records.state IS u.state AND records.at IS u.at`,
+        )
+        .bind(list),
       db
         .prepare(
           `INSERT INTO records SELECT j.value ->> '$.kind', COALESCE(${f("id")}, 'engine'), j.value ->> '$.rev',
@@ -66,16 +87,8 @@ export async function sync(
              at = excluded.at, data = excluded.data WHERE excluded.rev > records.rev`,
         )
         .bind(list),
-      db
-        .prepare(
-          `UPDATE versions SET state = u.state, blocked = u.blocked, dropped = u.dropped, result = u.result,
-             display = COALESCE(u.display, versions.display), release = u.release, rev = u.rev
-           FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked, j.value -> '$.data.dropped' dropped,
-                   ${f("result")} result, ${f("display")} display, ${f("release")} release,
-                   MAX(j.value ->> '$.rev') rev ${from} = 'version' GROUP BY 1) u
-           WHERE versions.id = u.id AND u.rev > versions.rev`,
-        )
-        .bind(list),
+      db.prepare(`UPDATE versions SET ${SAID} ${VERSIONS} AND versions.state = u.state`).bind(list),
+      db.prepare(`UPDATE versions SET state = u.state, ${SAID} ${VERSIONS}`).bind(list),
       // An older engine says the state of a message, for it has sent it itself.
       db
         .prepare(
