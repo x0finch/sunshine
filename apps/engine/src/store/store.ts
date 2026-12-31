@@ -1,9 +1,28 @@
-// The engine's own storage, in memory. What is kept is kept in D1, and only there: every change of a
-// thing goes with what the engine reports, and the engine reads it all back when it starts. A state,
-// its history and the report of both are one transaction.
+// The engine's own storage: a SQLite file on the machine's own disk, made new at every start and never
+// kept. What is kept is kept in D1, and only there: every change of a thing goes with what the engine
+// reports, and the engine reads it all back when it starts. A state, its history and the report of
+// both are one transaction.
+import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, asc, count, desc, eq, gte, inArray, notInArray, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/bun-sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
 import { Bus, CREATED, type Change } from "./bus.ts";
+import {
+  SCHEMA,
+  counters,
+  courses,
+  history,
+  lastPoints,
+  marks,
+  outbox,
+  packages,
+  points,
+  things,
+} from "./tables.ts";
 import type { Kind, Kinds, Thing } from "./things.ts";
 import { iso, logger } from "../util.ts";
 
@@ -14,11 +33,11 @@ const log = logger("engine.store");
 const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine"]);
 /** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
  * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
-const KEPT_ONLY: ReadonlySet<string> = new Set(["thing", "point", "dropPoints"]);
-/** The most points of a figure's course held in memory. */
-const COURSE_POINTS = 20_000;
+const KEPT_ONLY = ["thing", "point", "dropPoints"];
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
+/** Rows written in one statement when what was kept is read back. */
+const ROWS_AT_ONCE = 500;
 
 /** A submitted package as the frontend hands it over. */
 export type Package = SyncAnswer["packages"][number];
@@ -46,22 +65,16 @@ export interface Loaded {
   lastPackage: number;
 }
 type Guards = Record<string, boolean>;
-interface Kept {
-  state: string;
-  /** JSON. */
-  data: string;
-}
-interface Report {
-  rev: number;
-  state: string;
-  kind: string;
-  id: string;
-  /** JSON. */
-  data: string;
-}
 
 /** As it is now: whoever holds the thing goes on with it. */
 const copy = (thing: Thing<Kind>): Thing<Kind> => structuredClone(thing);
+
+/** In parts of so many, for statements that write many rows. */
+const inParts = <T>(rows: T[]): T[][] => {
+  const parts: T[][] = [];
+  for (let i = 0; i < rows.length; i += ROWS_AT_ONCE) parts.push(rows.slice(i, i + ROWS_AT_ONCE));
+  return parts;
+};
 
 export class Store {
   readonly now: () => Date;
@@ -70,48 +83,66 @@ export class Store {
   /** Called when there is something new to tell the frontend. */
   reported: () => void = () => {};
   readonly #read: ReadPoints;
-  readonly #things = new Map<string, Map<string, Kept>>();
-  readonly #history = new Map<string, [event: string, to: string][]>();
+  readonly #folder: string;
+  readonly #client: Database;
+  readonly #db;
   #historyOf: ReadonlySet<string> = new Set();
-  /** Of each thing, how many lines of its history there are. */
-  readonly #steps = new Map<string, number>();
-  readonly #outbox = new Map<number, Report>();
-  readonly #counters = new Map<string, number>();
-  readonly #packages = new Map<string, Package>();
-  readonly #last = new Map<string, number>();
-  /** Of each figure a strategy asked the course of, what was read back and every point kept since:
-   * asked again, it is answered from here and D1 is asked nothing. `since`: from when it is whole. */
-  readonly #courses = new Map<string, { since: string; points: [string, number][] }>();
-  #lastPackage = 0;
-  #rev = 0;
   #generation = 0;
   #closed = false;
   #deep = false;
-  /** How to take back what this transaction did, step by step; null outside one. */
-  #undo: (() => void)[] | null = null;
+  /** Of each strategy, how often its points were dropped: a course read while they were is not kept. */
+  readonly #drops = new Map<string, number>();
   /** What is to be done once it is all stored. */
   #afterwards: (() => void)[] = [];
 
   constructor(now: () => Date, read: ReadPoints = () => Promise.resolve([])) {
     this.now = now;
     this.#read = read;
+    // A folder of its own that only this user may enter: package code runs under other users. Not
+    // the volume: nothing here outlives the engine, and memory is kept for the strategies.
+    this.#folder = mkdtempSync(join(tmpdir(), "sunshine-engine-"));
+    this.#client = new Database(join(this.#folder, "engine.db"));
+    // Nothing here is to survive a cut of power, so nothing waits for the disk; a transaction is
+    // still taken back whole.
+    this.#client.run("PRAGMA journal_mode = MEMORY");
+    this.#client.run("PRAGMA synchronous = OFF");
+    this.#client.exec(SCHEMA);
+    this.#db = drizzle({ client: this.#client });
   }
 
   /** Takes in what was kept, before anything else is read or stored. */
   load(loaded: Loaded): void {
     this.#live();
     this.#generation = loaded.generation;
-    this.#rev = loaded.generation * REVS_OF_ONE;
-    for (const t of loaded.things) {
-      this.#of(t.machine).set(t.id, { state: t.state, data: JSON.stringify(t.data) });
-      this.#steps.set(`${t.machine}/${t.id}`, t.steps ?? 0);
-    }
+    const thingRows = loaded.things.map((t) => ({
+      machine: t.machine,
+      id: t.id,
+      state: t.state,
+      data: JSON.stringify(t.data),
+      steps: t.steps ?? 0,
+    }));
+    const historyRows = loaded.history.rows.map((r) => ({
+      machine: r.machine,
+      id: r.id,
+      event: r.event,
+      toState: r.to,
+    }));
+    const counterRows = Object.entries(loaded.counters).map(([name, value]) => ({ name, value }));
+    const packageRows = loaded.packages.map((p) => ({
+      id: p.id,
+      seq: p.seq,
+      package: p.package,
+      data: JSON.stringify(p),
+    }));
+    this.tx(() => {
+      for (const part of inParts(thingRows)) this.#db.insert(things).values(part).run();
+      for (const part of inParts(historyRows)) this.#db.insert(history).values(part).run();
+      for (const part of inParts(counterRows)) this.#db.insert(counters).values(part).run();
+      for (const part of inParts(packageRows)) this.#db.insert(packages).values(part).run();
+      this.#mark("rev", loaded.generation * REVS_OF_ONE);
+      this.#mark("lastPackage", loaded.lastPackage);
+    });
     this.#historyOf = new Set(loaded.history.machines);
-    for (const { machine, id, event, to } of loaded.history.rows)
-      this.#lineOf(machine, id).push([event, to]);
-    for (const [name, value] of Object.entries(loaded.counters)) this.#counters.set(name, value);
-    for (const p of loaded.packages) this.#packages.set(p.id, p);
-    this.#lastPackage = loaded.lastPackage;
   }
 
   /** The number this engine was given when it started; its calls come with it. */
@@ -121,57 +152,44 @@ export class Store {
 
   /** From here on nothing is read or stored: whatever still runs fails at its next step. */
   close(): void {
+    if (this.#closed) return;
     this.#closed = true;
+    this.#client.close();
+    rmSync(this.#folder, { recursive: true, force: true });
   }
 
   #live(): void {
     if (this.#closed) throw new Error("the store is closed");
   }
 
-  #of(machine: string): Map<string, Kept> {
-    const found = this.#things.get(machine);
-    if (found) return found;
-    const made = new Map<string, Kept>();
-    this.#things.set(machine, made);
-    return made;
+  #markOf(name: string): number {
+    const row = this.#db.select().from(marks).where(eq(marks.name, name)).get();
+    return row?.value ?? 0;
   }
-  #lineOf(machine: string, id: string): [string, string][] {
-    const key = `${machine}/${id}`;
-    const found = this.#history.get(key);
-    if (found) return found;
-    const made: [string, string][] = [];
-    this.#history.set(key, made);
-    return made;
-  }
-
-  /** Does it, and notes how to take it back while a transaction is open. */
-  #change(work: () => void, back: () => void): void {
-    this.#live();
-    work();
-    this.#undo?.push(back);
-  }
-  /** Takes back what was done since the transaction had this many steps. */
-  #back(to: number): void {
-    const undo = this.#undo!;
-    while (undo.length > to) undo.pop()!();
+  #mark(name: string, value: number): void {
+    this.#db
+      .insert(marks)
+      .values({ name, value })
+      .onConflictDoUpdate({ target: marks.name, set: { value } })
+      .run();
   }
 
   /** All of `work` is stored or none of it. It waits for nothing. */
   tx<T>(work: () => T): T {
     this.#live();
     if (this.#deep) return work();
+    this.#client.run("BEGIN IMMEDIATE");
     this.#deep = true;
-    this.#undo = [];
     let made: T;
     try {
       made = work();
+      this.#client.run("COMMIT");
     } catch (e) {
       this.#afterwards = [];
-      this.#back(0);
+      this.#client.run("ROLLBACK");
       throw e;
     } finally {
       this.#deep = false;
-      this.#undo = null;
     }
     for (const then of this.#afterwards.splice(0)) then();
     return made;
@@ -186,14 +204,15 @@ export class Store {
       log.error(`${who} could not take in ${change.event} of ${machine} ${id}`, e);
     for (const { who, hear } of within) {
       const waiting = this.#afterwards.length;
-      const mark = this.#undo!.length;
+      this.#client.run("SAVEPOINT heard");
       try {
         hear(change);
       } catch (e) {
         this.#afterwards.length = waiting;
-        this.#back(mark);
+        this.#client.run("ROLLBACK TO heard");
         failed(who, e);
       }
+      this.#client.run("RELEASE heard");
     }
     for (const { who, hear } of after)
       this.#afterwards.push(() => {
@@ -209,12 +228,15 @@ export class Store {
     return step(machine, state, event, guards);
   }
 
+  #row(machine: string, id: string) {
+    const where = and(eq(things.machine, machine), eq(things.id, id));
+    return this.#db.select().from(things).where(where).get();
+  }
+
   get<K extends Kind>(machine: K, id: string): Thing<K> | null {
     this.#live();
-    const kept = this.#things.get(machine)?.get(id);
-    return kept
-      ? { machine, id, state: kept.state, data: JSON.parse(kept.data) as Kinds[K] }
-      : null;
+    const row = this.#row(machine, id);
+    return row ? { machine, id, state: row.state, data: JSON.parse(row.data) as Kinds[K] } : null;
   }
 
   /** One that is known to be there. */
@@ -226,24 +248,25 @@ export class Store {
 
   all<K extends Kind>(machine: K, ...states: string[]): Thing<K>[] {
     this.#live();
-    const ids = [...(this.#things.get(machine)?.keys() ?? [])].sort((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0,
-    );
-    return ids
-      .map((id) => this.the(machine, id))
-      .filter((t) => !states.length || states.includes(t.state));
+    const ofMachine = eq(things.machine, machine);
+    const where = states.length ? and(ofMachine, inArray(things.state, states)) : ofMachine;
+    const rows = this.#db.select().from(things).where(where).orderBy(asc(things.id)).all();
+    return rows.map((r) => ({
+      machine,
+      id: r.id,
+      state: r.state,
+      data: JSON.parse(r.data) as Kinds[K],
+    }));
   }
 
   /** Puts it as it is now, and reports it so that it is kept. */
-  #put(machine: string, id: string, state: string, data: string): void {
-    const of = this.#of(machine);
-    const before = of.get(id);
-    this.#change(
-      () => of.set(id, { state, data }),
-      () => (before ? of.set(id, before) : of.delete(id)),
-    );
+  #put(machine: string, id: string, state: string, data: string, steps: number): void {
+    this.#db
+      .insert(things)
+      .values({ machine, id, state, data, steps })
+      .onConflictDoUpdate({ target: [things.machine, things.id], set: { state, data, steps } })
+      .run();
     const key = JSON.stringify(`${machine}/${id}`);
-    const steps = this.#steps.get(`${machine}/${id}`) ?? 0;
     const kept = `{"id":${key},"state":${JSON.stringify(state)},"steps":${steps},"data":${data}}`;
     this.#keep(machine, id, kept);
   }
@@ -252,8 +275,8 @@ export class Store {
     const state = initial(machine);
     const thing: Thing<K> = { machine, id, state, data: structuredClone(data) };
     this.tx(() => {
-      if (this.#things.get(machine)?.has(id)) throw new Error(`${machine} ${id} is there already`);
-      this.#put(machine, id, state, JSON.stringify(data));
+      if (this.#row(machine, id)) throw new Error(`${machine} ${id} is there already`);
+      this.#put(machine, id, state, JSON.stringify(data), 0);
       this.#say({ thing: copy(thing), event: CREATED, from: "", effects: [] });
     });
     return thing;
@@ -262,8 +285,8 @@ export class Store {
   /** Stores a thing's data; its state changes only through `move`. */
   save<K extends Kind>(thing: Thing<K>): void {
     this.tx(() => {
-      const kept = this.#things.get(thing.machine)?.get(thing.id);
-      if (kept) this.#put(thing.machine, thing.id, kept.state, JSON.stringify(thing.data));
+      const row = this.#row(thing.machine, thing.id);
+      if (row) this.#put(thing.machine, thing.id, row.state, JSON.stringify(thing.data), row.steps);
     });
   }
 
@@ -287,27 +310,16 @@ export class Store {
     this.tx(() => {
       thing.state = next.state;
       Object.assign(thing.data, changes);
-      // How many lines of history it has is kept with it, the new one counted.
+      // How many lines of history it has is kept with it, the new one counted. The frontend keeps
+      // the history of every thing, each line once by its number.
       const moves = before !== thing.state;
-      const seq = moves ? this.#nextStep(machine, id) : 0;
-      this.#put(machine, id, thing.state, JSON.stringify(thing.data));
-      if (moves) this.#line(machine, id, seq, event, before, thing.state);
+      const had = this.#row(machine, id)?.steps ?? 0;
+      const steps = moves ? had + 1 : had;
+      this.#put(machine, id, thing.state, JSON.stringify(thing.data), steps);
+      if (moves) this.#line(machine, id, steps, event, before, thing.state);
       this.#say({ thing: copy(thing), event, from: before, effects: next.effects });
     });
     return next.effects;
-  }
-
-  /** The number of a thing's next line of history. The frontend keeps the history of every thing,
-   * each line once by its number. */
-  #nextStep(machine: string, id: string): number {
-    const key = `${machine}/${id}`;
-    const had = this.#steps.get(key);
-    const seq = (had ?? 0) + 1;
-    this.#change(
-      () => this.#steps.set(key, seq),
-      () => (had === undefined ? this.#steps.delete(key) : this.#steps.set(key, had)),
-    );
-    return seq;
   }
 
   #line(
@@ -319,16 +331,9 @@ export class Store {
     after: string,
   ): void {
     const at = iso(this.now());
-    this.tx(() => {
-      if (this.#historyOf.has(machine)) {
-        const line = this.#lineOf(machine, id);
-        this.#change(
-          () => line.push([event, after]),
-          () => line.pop(),
-        );
-      }
-      this.report("transition", { machine, id, seq, event, from: before, to: after, at });
-    });
+    if (this.#historyOf.has(machine))
+      this.#db.insert(history).values({ machine, id, event, toState: after }).run();
+    this.report("transition", { machine, id, seq, event, from: before, to: after, at });
   }
 
   /** How it went, for one whose history is read back; it raises for any other. */
@@ -336,28 +341,32 @@ export class Store {
     this.#live();
     if (!this.#historyOf.has(machine))
       throw new Error(`the history of ${machine} is not kept here`);
-    return [...(this.#history.get(`${machine}/${id}`) ?? [])];
+    const where = and(eq(history.machine, machine), eq(history.id, id));
+    const rows = this.#db.select().from(history).where(where).orderBy(asc(history.n)).all();
+    return rows.map((r) => [r.event, r.toState]);
   }
 
   // The figures a strategy keeps the history of.
 
   /** Keeps a point, unless the figure is as it was last; when it is of, or null. */
   addPoint(strategy: string, field: string, value: number): string | null {
-    const key = `${strategy}/${field}`;
-    const before = this.#last.get(key);
-    if (before === value) return null;
+    this.#live();
+    const figure = and(eq(lastPoints.strategy, strategy), eq(lastPoints.field, field));
+    const last = this.#db.select().from(lastPoints).where(figure).get();
+    if (last?.value === value) return null;
     const at = iso(this.now());
     this.tx(() => {
-      this.#change(
-        () => this.#last.set(key, value),
-        () => (before === undefined ? this.#last.delete(key) : this.#last.set(key, before)),
-      );
-      const course = this.#courses.get(key);
-      if (course)
-        this.#change(
-          () => course.points.push([at, value]),
-          () => course.points.pop(),
-        );
+      this.#db
+        .insert(lastPoints)
+        .values({ strategy, field, value })
+        .onConflictDoUpdate({ target: [lastPoints.strategy, lastPoints.field], set: { value } })
+        .run();
+      // Every point is kept here too, so that a course read back has all that is not in D1 yet.
+      this.#db
+        .insert(points)
+        .values({ strategy, field, at, value })
+        .onConflictDoUpdate({ target: [points.strategy, points.field, points.at], set: { value } })
+        .run();
       this.report("point", { strategy, name: field, at, value });
     });
     return at;
@@ -365,27 +374,18 @@ export class Store {
 
   dropPoints(strategy: string): void {
     this.tx(() => {
-      for (const key of [...this.#last.keys()].filter((k) => k.startsWith(`${strategy}/`))) {
-        const before = this.#last.get(key)!;
-        this.#change(
-          () => this.#last.delete(key),
-          () => this.#last.set(key, before),
-        );
-      }
-      for (const key of [...this.#courses.keys()].filter((k) => k.startsWith(`${strategy}/`))) {
-        const before = this.#courses.get(key)!;
-        this.#change(
-          () => this.#courses.delete(key),
-          () => this.#courses.set(key, before),
-        );
-      }
+      this.#db.delete(lastPoints).where(eq(lastPoints.strategy, strategy)).run();
+      this.#db.delete(points).where(eq(points.strategy, strategy)).run();
+      this.#db.delete(courses).where(eq(courses.strategy, strategy)).run();
       this.report("dropPoints", { strategy });
     });
+    const drops = this.#drops.get(strategy) ?? 0;
+    this.#drops.set(strategy, drops + 1);
   }
 
-  /** The newest since then, at most so many, the oldest first. D1 is read once for a figure, and for
-   * an earlier `since` than it was read from: a strategy may ask at every call, and D1 counts every
-   * row read. Every point the engine keeps afterwards is added here. */
+  /** The newest since then, at most so many, the oldest first. D1 is read once for a figure, and again
+   * only for more than it was read for: a strategy may ask at every call, and D1 counts every row
+   * read. Every point the engine keeps is kept here as well. */
   async points(
     strategy: string,
     field: string,
@@ -393,55 +393,79 @@ export class Store {
     most: number,
   ): Promise<[string, number][]> {
     this.#live();
-    const key = `${strategy}/${field}`;
-    const known = this.#courses.get(key);
-    const whole = known !== undefined && known.since <= since;
-    const course = whole ? known : await this.#readCourse(strategy, field, since, most);
-    // No more is held of it than this; what is cut off is read again if it is asked for.
-    if (course.points.length > COURSE_POINTS) {
-      course.points.splice(0, course.points.length - COURSE_POINTS);
-      course.since = course.points[0]![0];
-    }
-    const asked = course.points.filter(([at]) => at >= since);
-    return asked.slice(-most);
+    const answered = this.#answered(strategy, field, since, most);
+    if (!answered) await this.#readCourse(strategy, field, since, most);
+    this.#live();
+    const figure = and(eq(points.strategy, strategy), eq(points.field, field));
+    const rows = this.#db
+      .select()
+      .from(points)
+      .where(and(figure, gte(points.at, since)))
+      .orderBy(desc(points.at))
+      .limit(most)
+      .all();
+    return rows.reverse().map((r) => [r.at, r.value]);
   }
 
-  /** A figure's course from D1, with what is on its way there, kept for the next time. */
-  async #readCourse(
-    strategy: string,
-    field: string,
-    since: string,
-    most: number,
-  ): Promise<{ since: string; points: [string, number][] }> {
+  /** Whether what is here answers it: it is whole from then, or D1 answered with as many as were
+   * asked for and there are at least that many here, all newer than any it did not send. */
+  #answered(strategy: string, field: string, since: string, most: number): boolean {
+    const ofCourse = and(eq(courses.strategy, strategy), eq(courses.field, field));
+    const course = this.#db.select().from(courses).where(ofCourse).get();
+    if (!course) return false;
+    if (course.since <= since) return true;
+    if (!course.cut) return false;
+    const ofFigure = and(eq(points.strategy, strategy), eq(points.field, field));
+    const held = this.#db.select({ n: count() }).from(points).where(ofFigure).get();
+    return (held?.n ?? 0) >= most;
+  }
+
+  /** A figure's course from D1, kept here with what the engine kept itself. */
+  async #readCourse(strategy: string, field: string, since: string, most: number): Promise<void> {
+    const drops = this.#drops.get(strategy) ?? 0;
     const kept = await this.#read(strategy, field, since, most);
-    const byTime = new Map(kept);
-    for (const r of this.#outbox.values()) {
-      if (r.kind !== "point") continue;
-      const p = JSON.parse(r.data) as { strategy: string; name: string; at: string; value: number };
-      if (p.strategy === strategy && p.name === field && p.at >= since) byTime.set(p.at, p.value);
-    }
-    const points = [...byTime].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    // Taken off while it was read: what was read is of no strategy any more.
+    if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
+    const rows = kept.map(([at, value]) => ({ strategy, field, at, value }));
     // Cut at `most`, it is whole only from its oldest point on.
     const cut = kept.length >= most;
-    const oldest = points[0]?.[0] ?? since;
-    const course = { since: cut ? oldest : since, points };
-    this.#courses.set(`${strategy}/${field}`, course);
-    return course;
+    const from = cut ? kept[0]![0] : since;
+    this.tx(() => {
+      for (const part of inParts(rows))
+        this.#db.insert(points).values(part).onConflictDoNothing().run();
+      this.#db
+        .insert(courses)
+        .values({ strategy, field, since: from, cut })
+        .onConflictDoUpdate({
+          target: [courses.strategy, courses.field],
+          set: { since: from, cut },
+        })
+        .run();
+    });
   }
 
   /** Numbers given out from now on are above this one. */
   atLeast(name: string, n: number): void {
     this.#live();
-    this.#counters.set(name, Math.max(this.#counters.get(name) ?? 0, n));
+    this.#db
+      .insert(counters)
+      .values({ name, value: n })
+      .onConflictDoUpdate({
+        target: counters.name,
+        set: { value: sql`max(${counters.value}, excluded.value)` },
+      })
+      .run();
   }
 
   next(name: string): number {
-    const before = this.#counters.get(name);
-    const value = Math.max(before ?? 0, 1000) + 1;
-    this.#change(
-      () => this.#counters.set(name, value),
-      () => (before === undefined ? this.#counters.delete(name) : this.#counters.set(name, before)),
-    );
+    this.#live();
+    const row = this.#db.select().from(counters).where(eq(counters.name, name)).get();
+    const value = Math.max(row?.value ?? 0, 1000) + 1;
+    this.#db
+      .insert(counters)
+      .values({ name, value })
+      .onConflictDoUpdate({ target: counters.name, set: { value } })
+      .run();
     return value;
   }
 
@@ -457,120 +481,105 @@ export class Store {
   }
   #add(kind: string, id: string, data: string): void {
     this.tx(() => {
-      if (REPLACED.has(kind))
-        for (const r of [...this.#outbox.values()])
-          if (r.kind === kind && r.id === id && r.state === "buffered")
-            this.#change(
-              () => this.#outbox.delete(r.rev),
-              () => this.#outbox.set(r.rev, r),
-            );
-      const rev = this.#rev + 1;
-      const report: Report = { rev, state: initial("upload"), kind, id, data };
-      this.#change(
-        () => {
-          this.#rev = rev;
-          this.#outbox.set(rev, report);
-        },
-        () => {
-          this.#rev = rev - 1;
-          this.#outbox.delete(rev);
-        },
-      );
+      if (REPLACED.has(kind)) {
+        const same = and(eq(outbox.kind, kind), eq(outbox.id, id), eq(outbox.state, "buffered"));
+        this.#db.delete(outbox).where(same).run();
+      }
+      const rev = this.#markOf("rev") + 1;
+      this.#mark("rev", rev);
+      this.#db
+        .insert(outbox)
+        .values({ rev, state: initial("upload"), kind, id, data })
+        .run();
     });
-    if (!KEPT_ONLY.has(kind)) this.reported();
+    if (!KEPT_ONLY.includes(kind)) this.reported();
   }
 
   /** Moves every report the event concerns; one that is stored at the frontend goes. */
   uploads(event: string): void {
-    this.#live();
-    const moves = new Map<string, ReturnType<typeof step>>();
-    for (const r of [...this.#outbox.values()]) {
-      if (!moves.has(r.state)) moves.set(r.state, this.step("upload", r.state, event));
-      const next = moves.get(r.state)!;
-      if (next === null) continue;
-      if (next.effects.includes("deleteLocalCopy")) this.#outbox.delete(r.rev);
-      else r.state = next.state;
-    }
+    this.tx(() => {
+      const states = this.#db.selectDistinct({ state: outbox.state }).from(outbox).all();
+      for (const { state } of states) {
+        const next = this.step("upload", state, event);
+        if (next === null) continue;
+        const inState = eq(outbox.state, state);
+        if (next.effects.includes("deleteLocalCopy")) this.#db.delete(outbox).where(inState).run();
+        else this.#db.update(outbox).set({ state: next.state }).where(inState).run();
+      }
+    });
   }
 
   /** The oldest reports, at most this many and this large, now on their way. */
   takeUploads(count: number, size: number): Upload[] {
-    this.#live();
-    const out: Upload[] = [];
     const next = this.step("upload", "buffered", "LINK_UP")!;
-    let left = size;
-    const waiting = [...this.#outbox.values()]
-      .filter((r) => r.state === "buffered")
-      .sort((a, b) => a.rev - b.rev)
-      .slice(0, count);
-    for (const r of waiting) {
-      left -= r.data.length;
-      if (left < 0 && out.length) break;
-      out.push({ rev: r.rev, kind: r.kind, data: JSON.parse(r.data) as unknown } as Upload);
-      r.state = next.state;
-    }
-    return out;
+    return this.tx(() => {
+      const waiting = this.#db
+        .select()
+        .from(outbox)
+        .where(eq(outbox.state, "buffered"))
+        .orderBy(asc(outbox.rev))
+        .limit(count)
+        .all();
+      const out: Upload[] = [];
+      const taken: number[] = [];
+      let left = size;
+      for (const r of waiting) {
+        left -= r.data.length;
+        if (left < 0 && out.length) break;
+        out.push({ rev: r.rev, kind: r.kind, data: JSON.parse(r.data) as unknown } as Upload);
+        taken.push(r.rev);
+      }
+      for (const part of inParts(taken))
+        this.#db.update(outbox).set({ state: next.state }).where(inArray(outbox.rev, part)).run();
+      return out;
+    });
   }
 
   waitingUploads(): number {
     this.#live();
-    return this.#outbox.size;
+    const row = this.#db.select({ n: count() }).from(outbox).get();
+    return row?.n ?? 0;
   }
 
   /** How many reports wait that are a reason to call the frontend now. */
   urgentUploads(): number {
     this.#live();
-    let n = 0;
-    for (const r of this.#outbox.values())
-      if (r.state === "buffered" && !KEPT_ONLY.has(r.kind)) n++;
-    return n;
+    const where = and(eq(outbox.state, "buffered"), notInArray(outbox.kind, KEPT_ONLY));
+    const row = this.#db.select({ n: count() }).from(outbox).where(where).get();
+    return row?.n ?? 0;
   }
 
   // Submitted packages, which never change.
 
   addPackage(p: Package): boolean {
-    if (this.#packages.has(p.id)) return false;
-    const last = this.#lastPackage;
-    this.#change(
-      () => {
-        this.#packages.set(p.id, p);
-        this.#lastPackage = Math.max(last, p.seq);
-      },
-      () => {
-        this.#packages.delete(p.id);
-        this.#lastPackage = last;
-      },
-    );
+    this.#live();
+    const there = this.#db.select().from(packages).where(eq(packages.id, p.id)).get();
+    if (there) return false;
+    const row = { id: p.id, seq: p.seq, package: p.package, data: JSON.stringify(p) };
+    this.tx(() => {
+      this.#db.insert(packages).values(row).run();
+      const last = this.#markOf("lastPackage");
+      this.#mark("lastPackage", Math.max(last, p.seq));
+    });
     return true;
   }
 
   package(id: string): Package | null {
     this.#live();
-    return this.#packages.get(id) ?? null;
+    const row = this.#db.select().from(packages).where(eq(packages.id, id)).get();
+    return row ? (JSON.parse(row.data) as Package) : null;
   }
 
   /** Nothing of a draft is kept: its files, its state, what became of it. */
   forgetPackage(id: string): void {
     this.tx(() => {
-      const p = this.#packages.get(id);
-      if (p)
-        this.#change(
-          () => this.#packages.delete(id),
-          () => this.#packages.set(id, p),
-        );
-      const line = this.#history.get(`packageVersion/${id}`);
-      if (line)
-        this.#change(
-          () => this.#history.delete(`packageVersion/${id}`),
-          () => this.#history.set(`packageVersion/${id}`, line),
-        );
-      const of = this.#of("packageVersion");
-      const kept = of.get(id);
-      if (kept === undefined) return;
-      this.#change(
-        () => of.delete(id),
-        () => of.set(id, kept),
-      );
+      this.#db.delete(packages).where(eq(packages.id, id)).run();
+      const lines = and(eq(history.machine, "packageVersion"), eq(history.id, id));
+      this.#db.delete(history).where(lines).run();
+      const kept = this.#row("packageVersion", id);
+      if (!kept) return;
+      const thing = and(eq(things.machine, "packageVersion"), eq(things.id, id));
+      this.#db.delete(things).where(thing).run();
       const key = `packageVersion/${id}`;
       this.#keep(
         "packageVersion",
@@ -582,23 +591,24 @@ export class Store {
 
   versionsOf(name: string): string[] {
     this.#live();
-    return [...this.#packages.values()]
-      .filter((p) => p.package === name)
-      .sort((a, b) => a.seq - b.seq)
-      .map((p) => p.id);
+    const rows = this.#db
+      .select({ id: packages.id })
+      .from(packages)
+      .where(eq(packages.package, name))
+      .orderBy(asc(packages.seq))
+      .all();
+    return rows.map((r) => r.id);
   }
 
   /** Notes that this one was handed over and is no version, so that it is not asked for again. */
   passPackage(seq: number, _given: unknown): void {
-    const last = this.#lastPackage;
-    this.#change(
-      () => (this.#lastPackage = Math.max(last, seq)),
-      () => (this.#lastPackage = last),
-    );
+    this.#live();
+    const last = this.#markOf("lastPackage");
+    this.#mark("lastPackage", Math.max(last, seq));
   }
 
   lastPackage(): number {
     this.#live();
-    return this.#lastPackage;
+    return this.#markOf("lastPackage");
   }
 }
