@@ -4,6 +4,7 @@ import { Assertion } from "@sunshine/shared/requests";
 import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import * as auth from "./auth.ts";
+import * as keeping from "./kept.ts";
 import { dbOf } from "./db.ts";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
@@ -17,6 +18,14 @@ import { move, prune, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
 
 type C = Context<App>;
+/** A text that is JSON already, handed on as it is. */
+const asJson = (c: C, text: string): Response =>
+  c.body(text, 200, { "content-type": "application/json; charset=utf-8" });
+/** A whole number from a query, or 0. */
+const wholeOf = (given: string | undefined): number => {
+  const n = Number(given ?? 0);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+};
 export interface Route {
   method: "get" | "post";
   path: string;
@@ -217,6 +226,22 @@ export const ROUTES: Route[] = (
         ),
     },
     {
+      // Every value of a figure that is no number, of the last days, for the strategy's page: a
+      // figure holds what its strategy chose. Kept a week.
+      method: "get",
+      path: "/api/strategies/:id/points",
+      roles: READERS,
+      run: async (c) => {
+        const days = Math.min(7, Math.max(1, Number(c.req.query("days")) || 7));
+        const since = new Date(Date.now() - days * 86_400_000).toISOString();
+        const field = c.req.query("field") ?? "";
+        const page = await keeping.points(c.env, c.req.param("id")!, field, since, "", 300);
+        const newest = page.points.slice(0, 300);
+        const course = newest.reverse().map(([at, value]) => ({ at, value }));
+        return c.json(course);
+      },
+    },
+    {
       method: "get",
       path: "/api/versions",
       roles: READERS,
@@ -302,6 +327,76 @@ export const ROUTES: Route[] = (
       roles: ["engine"],
       run: async (c) =>
         c.json(await sync(c.env, await c.req.text(), (work) => c.executionCtx.waitUntil(work))),
+    },
+    // What the engine keeps here: it reads it back when it starts, and brings over once what an engine
+    // before it kept on its own disk (kept.ts).
+    {
+      method: "post",
+      path: "/engine/begin",
+      roles: ["engine"],
+      run: async (c) => {
+        const begun = await keeping.begin(c.env);
+        return c.json(begun);
+      },
+    },
+    {
+      method: "get",
+      path: "/engine/things",
+      roles: ["engine"],
+      run: async (c) => {
+        const after = c.req.query("after") ?? "";
+        const page = await keeping.things(c.env, after);
+        return asJson(c, page);
+      },
+    },
+    {
+      method: "get",
+      path: "/engine/packages",
+      roles: ["engine"],
+      run: async (c) => {
+        const after = wholeOf(c.req.query("after"));
+        const page = await keeping.packages(c.env, after);
+        return asJson(c, page);
+      },
+    },
+    {
+      method: "get",
+      path: "/engine/points",
+      roles: ["engine"],
+      run: async (c) => {
+        const q = (name: string) => c.req.query(name) ?? "";
+        const most = wholeOf(q("most"));
+        const strategy = q("strategy");
+        const page = await keeping.points(
+          c.env,
+          strategy,
+          q("name"),
+          q("since"),
+          q("before"),
+          most,
+        );
+        return c.json(page);
+      },
+    },
+    {
+      method: "post",
+      path: "/engine/bring",
+      roles: ["engine"],
+      run: async (c) => {
+        const text = await c.req.text();
+        await keeping.bring(c.env, text);
+        return c.json({});
+      },
+    },
+    {
+      method: "post",
+      path: "/engine/brought",
+      roles: ["engine"],
+      run: async (c) => {
+        const text = await c.req.text();
+        await keeping.brought(c.env, text);
+        return c.json({});
+      },
     },
     {
       // The engine shows its credential and is given a session, which its other calls come with.

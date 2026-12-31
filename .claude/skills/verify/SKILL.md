@@ -3,7 +3,7 @@ name: verify
 description: Run the whole of v3 locally the way a user meets it (console, passkey, engine, a stand-in for OKX) to see a change work beyond the tests.
 ---
 
-Only where there is a real need, by the owner's decision (`CLAUDE.md`, Git): a change that the tests
+Only where there is a real need, by the owner's decision: a change that the tests
 cover is committed without this. Then run the one file that shows it.
 
 `bun run --filter @sunshine/e2e test <file>` builds the pages, starts the Worker and the

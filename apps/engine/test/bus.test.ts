@@ -1,10 +1,9 @@
 // What the store says of a change, and to whom.
 import { expect, test } from "bun:test";
-import { join } from "node:path";
 import { Store } from "../src/store/store.ts";
 import type { Order } from "../src/store/things.ts";
 import { besides, scene } from "./made.ts";
-import { play, temporary } from "./stage.ts";
+import { play } from "./stage.ts";
 
 const AT = new Date("2026-01-01T00:00:00Z");
 /** A store of its own, whose moves are made by no engine. */
@@ -12,7 +11,7 @@ function apart(name: string, work: (store: Store) => void): void {
   const played = scene();
   test(name, () => {
     played();
-    const store = new Store(join(temporary(), "db"), () => AT);
+    const store = new Store(() => AT);
     besides.on = true;
     try {
       work(store);

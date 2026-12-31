@@ -24,7 +24,9 @@ you call: none comes with another, so one that proposes orders names the tool th
 state {name: {...}}: only the fields the platform has something to do with. Others need no entry
   label, unit            what the owner reads; a unit that is a coin is written "BTC"
   edit: "owner"          a parameter: only the owner changes it, with default and options, or min, max and step
-  history: true          a number whose course is kept, for a chart and for ctx.history
+  history: true          its course is kept for ctx.history and the page: whatever it holds, a number, a
+                         text or a list, at most 8 KB of JSON each time it changes, every value for a
+                         week; a number is also drawn, one an hour for longer
   overview: true         stands on the overview, at most three; a short text or a number
 A strategy that trades has one number of a coin with history and overview: all it has now, in that
 coin. It is the first such field, and the platform adds up what a day changed by it. What it has is
@@ -96,7 +98,8 @@ the owner's phone in a sandbox: no network, no storage, no navigation, no other 
 there as echarts. It has three functions:
   sunshine.onState(fn)              fn gets the whole state, the owner's fields too, at first and whenever
                                     the state or the look changed: draw again
-  sunshine.history(field, days)     a promise of [{at, value}], one an hour, of a field with history: true
+  sunshine.history(field, days)     a promise of [{at, value}] of a field with history: true: of a number
+                                    one an hour; of anything else every value of the last week
   sunshine.dispatch(name, input)    asks to press a button, or with "set" and {field: value} to change
                                     parameters. The platform shows its own question and the owner decides
 What can be worked out on the phone, such as a line that is dragged, work out there.

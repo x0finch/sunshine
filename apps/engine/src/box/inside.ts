@@ -24,8 +24,8 @@ function contextOf(given: Json, did: unknown[][]): Json {
     ...permitted,
     notify: (what: unknown, more: unknown = ""): void => does("notify", String(what), String(more)),
     // oxlint-disable-next-line typescript/require-await
-    history: async (field: string, since: Date): Promise<{ at: Date; value: number }[]> =>
-      (ask("history", String(field), since.toISOString()) as [string, number][]).map(
+    history: async (field: string, since: Date): Promise<{ at: Date; value: unknown }[]> =>
+      (ask("history", String(field), since.toISOString()) as [string, unknown][]).map(
         ([at, value]) => ({ at: new Date(at), value }),
       ),
     log: (text: unknown): void => does("log", String(text)),

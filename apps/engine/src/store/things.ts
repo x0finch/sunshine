@@ -106,6 +106,8 @@ export interface CommandData {
   assertion: Assertion | null;
   sealed: Sealed | null;
   answer: string;
+  /** It was handed to an engine before this one, which may have acted on it. */
+  before?: boolean;
 }
 
 export interface Kinds {

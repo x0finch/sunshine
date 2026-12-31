@@ -39,6 +39,12 @@ const OFTEN = [
   "GET /api/strategies/strategy-0",
   "GET /api/notices",
   "POST /engine/sync empty",
+  // A page of a figure's course: an engine that starts asks twenty of each figure a strategy reads.
+  "GET /engine/points",
+  "GET /engine/points, values of 8 KB",
+  // What a strategy's page asks for of a field that holds anything but a number.
+  "GET /api/strategies/strategy-0/points",
+  "GET /api/strategies/strategy-0/points, values of 8 KB",
 ];
 
 it("every call keeps to what the free plan allows, and what is asked often reads little", async () => {
@@ -85,7 +91,9 @@ it("what a strategy and its version say every minute is one row each, as long as
     .first<{ id: string; state: string }>();
   let rev = 50_000_000;
   const written = async (uploads: { kind: string; data: object }[]): Promise<number> => {
-    const body = { after: 1e9, uploads: uploads.map((u) => ({ ...u, rev: ++rev })) };
+    const turn = w.db.prepare("SELECT generation FROM engineGeneration WHERE id = 'engine'");
+    const generation = await turn.first<number>("generation");
+    const body = { after: 1e9, uploads: uploads.map((u) => ({ ...u, rev: ++rev })), generation };
     const call = { url: "/engine/sync", init: { ...post(body), as: await w.engine() } };
     await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(new Date().toISOString()).run();
     return (await record(w.db, vars, call)).tape.cost.written;

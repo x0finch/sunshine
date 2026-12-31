@@ -1,7 +1,6 @@
 // Strategies, versions, the link and what a restart recovers.
 import { titleOfOrder } from "@sunshine/capabilities/sign";
 import type { ShownOrder } from "@sunshine/shared/records";
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -27,8 +26,9 @@ if (process.getuid!() === 0)
       n.connect(${s.front.port}, "127.0.0.1", ok).on("error", no)))`;
     expect(await said(s, net)).toMatch(/ENETUNREACH|ECONNREFUSED/);
     expect(await said(s, `fetch("http://127.0.0.1:${s.front.port}")`)).toContain("Error");
-    const db = join(s.config.data, "engine.db");
-    expect(await said(s, `${fs}.readFileSync(${JSON.stringify(db)})`)).toContain("ENOENT");
+    const data = JSON.stringify(s.config.data);
+    const listed = await said(s, `${fs}.readdirSync(${data})`);
+    expect(listed).toContain("ENOENT");
     const own = join(import.meta.dirname, "../src/app.ts");
     expect(await said(s, `${fs}.readFileSync(${JSON.stringify(own)})`)).toContain("ENOENT");
     expect(await said(s, `${fs}.writeFileSync("/sandbox/strategy.ts", "")`)).toContain("EACCES");
@@ -142,14 +142,8 @@ play(
     // Each start is counted: the first version's, this one's, and then the one after the crash.
     await s.until(() => s.trader.version === good && s.trader.report.starts === 2);
     await s.crash();
-    const db = new Database(join(s.config.data, "engine.db"));
-    const old = db.query("SELECT data FROM packages WHERE id = 'trader@1'").get() as {
-      data: string;
-    };
-    const p = JSON.parse(old.data) as { files: Record<string, string> };
+    const p = s.front.packages.find((v) => v.id === "trader@1")!;
     p.files["page.html"] = `<p style="color: #ff0000">试单</p>`;
-    db.query("UPDATE packages SET data = ? WHERE id = 'trader@1'").run(JSON.stringify(p));
-    db.close();
     await s.up();
     await s.until(() => s.trader.state === "running" && s.trader.report.starts === 3);
     await s.done(s.approve("trader@1", "rollBack"));
@@ -186,12 +180,18 @@ play("a package of the time before TypeScript is taken as history and never runs
   const retired = store.create("packageVersion", old.replace("@", "-old@"), {
     ...{ package: "trader", type: "strategy", result: null, fault: "" },
   });
-  store.addPackage({ ...s.front.packages.at(-1)!, seq: 99, id: retired.id });
+  const stored = { ...s.front.packages.at(-1)!, seq: 99, id: retired.id };
+  store.addPackage(stored);
+  // Where every version is kept.
+  s.front.packages.push(stored);
   expect(versions.fault(retired)).toBe("它没有 strategy.ts");
   const { hash } = s.front.packages.at(-1)!;
   expect(await versions.decide(retired.id, "ROLL_BACK", hash)).toContain("不能切换");
   store.move(retired, "APPROVED");
   store.move(retired, "OTHER_CURRENT");
+  await s.until(
+    () => s.front.kept.get(`packageVersion/${retired.id}`)?.thing.state === retired.state,
+  );
   await s.crash();
   await s.up();
   await s.until(() => s.front.find("version", retired.id)?.blocked === "它没有 strategy.ts");

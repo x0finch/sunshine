@@ -323,6 +323,9 @@ play("a key left half checked by a restart does not stay so", async (s) => {
   s.engine.keys.check = never(reached.resolve);
   const adding = s.addKey("read");
   await reached.promise;
+  // Kept as half checked, as it would be had the frontend been told before the power cut.
+  const [half] = s.engine.store.all("exchangeKey", "checking");
+  s.front.kept.set(`exchangeKey/${half!.id}`, { thing: half!, rev: 0 });
   await s.crash();
   s.shift += 300;
   await s.up();
@@ -333,41 +336,66 @@ play("a key left half checked by a restart does not stay so", async (s) => {
   expect((await s.addKey("read"))[1]).toMatchObject(DONE);
 });
 
-play("reports on their way when the engine died are sent again", async (s) => {
-  await s.trading();
-  s.front.hold(true);
-  s.engine.runs.write("trader", "info", "断电前的一行");
-  await s.until(() => s.front.held);
-  await s.crash();
-  s.front.hold(false);
+play("a key whose check a power cut ended before anything was kept is checked anew", async (s) => {
   await s.up();
-  await s.logged("断电前的一行");
-  // Of every machine each step arrived, with none missing.
-  const steps: Record<string, number[]> = {};
-  for (const t of s.front.of("transition")) (steps[`${t.machine} ${t.id}`] ??= []).push(t.seq);
-  for (const n of Object.values(steps)) expect(n).toEqual(n.map((_, i) => i + 1));
+  const reached = Promise.withResolvers<void>();
+  s.engine.keys.check = never(reached.resolve);
+  const adding = s.addKey("read");
+  await reached.promise;
+  await s.crash();
+  await s.up();
+  const [id, answer] = await adding;
+  expect(answer).toMatchObject(DONE);
+  await s.until(() => s.front.find("key", id)?.state === "usable");
 });
+
+// Without a disk of its own, what the engine had not handed over yet is gone with a power cut: it goes
+// on from what the frontend kept. The owner's choice.
+play(
+  "what was stored before the engine died is all there, with no line of history missing",
+  async (s) => {
+    await s.trading();
+    s.engine.runs.write("trader", "info", "存下的一行");
+    await s.logged("存下的一行");
+    s.front.hold(true);
+    s.engine.runs.write("trader", "info", "断电前的一行");
+    await s.until(() => s.front.held);
+    await s.crash();
+    s.front.hold(false);
+    await s.up();
+    await s.until(() => s.trader.state === "running");
+    await s.until(() => s.front.calls > 1);
+    expect(s.front.log).toContain("存下的一行");
+    expect(s.front.log).not.toContain("断电前的一行");
+    // Of every machine each step arrived, with none missing.
+    const steps: Record<string, number[]> = {};
+    for (const t of s.front.of("transition")) (steps[`${t.machine} ${t.id}`] ??= []).push(t.seq);
+    for (const n of Object.values(steps)) expect(n).toEqual(n.map((_, i) => i + 1));
+  },
+);
 
 // Messages.
 
-play("a message not handed over yet survives a restart", async (s) => {
+play("a message handed over outlives a power cut, and one that was not does not", async (s) => {
   await s.up();
   await s.until(() => s.front.find("engine", ""));
+  const message = (what: string): Message => ({
+    ...{ tone: "note", what, of: "", lines: [], quote: null, open: null },
+  });
+  s.engine.notices.say("alert", message("交出去的"), "power");
+  await s.until(() => s.front.said.length);
   s.front.down = true;
-  const said: Message = {
-    tone: "note",
-    what: "断电前说的",
-    of: "",
-    lines: [],
-    quote: null,
-    open: null,
-  };
-  s.engine.notices.say("alert", said, "power");
+  s.engine.notices.say("alert", message("断电前说的"), "power");
   await s.crash();
   s.front.down = false;
   await s.up();
-  await s.until(() => s.front.said.length);
-  expect(s.front.of("notice")).toMatchObject([{ message: said, about: "power" }]);
+  await s.until(() => s.front.calls > 2);
+  expect(s.front.of("notice")).toMatchObject([{ message: message("交出去的"), about: "power" }]);
+  // What comes next is numbered on from what the frontend has.
+  s.engine.notices.say("alert", message("重启后说的"), "power");
+  await s.until(() => s.front.said.length > 1);
+  const ids = s.front.of("notice").map((n) => n.id);
+  expect(new Set(ids).size).toBe(2);
 });
 
 // The dead-man's switch.

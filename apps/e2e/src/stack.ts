@@ -19,6 +19,7 @@ import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { engineCredential } from "@sunshine/shared/credential";
 import * as release from "../../api/release.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url).href);
@@ -214,16 +215,31 @@ export class Stack {
     await this.beat();
     this.beats = setInterval(() => void this.beat().catch(() => {}), 5000);
   }
+  /** The number this stand-in was given as the one engine, once it started. */
+  private generation: number | null = null;
   private async beat(): Promise<void> {
-    // As the engine does: a session for the credential, and the call with the session.
-    const asEngine = { authorization: `Bearer ${this.engineToken}` };
+    // As the engine does: a session for the credential, the number it starts under, and the call
+    // with the session and the number.
+    const asEngine = { authorization: `Bearer ${engineCredential(this.engineToken)}` };
     const given = await fetch(`${WORKER}/engine/session`, { method: "POST", headers: asEngine });
     if (!given.ok) throw new Error(`the engine's session: ${given.status} ${await given.text()}`);
     const { token } = (await given.json()) as { token: string };
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    if (this.generation === null) {
+      const begun = await fetch(`${WORKER}/engine/begin`, { method: "POST", headers });
+      const said = await begun.text();
+      if (!begun.ok) throw new Error(`the engine's start: ${begun.status} ${said}`);
+      const started = JSON.parse(said) as { generation: number };
+      this.generation = started.generation;
+    }
     const said = await fetch(`${WORKER}/engine/sync`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ after: Number.MAX_SAFE_INTEGER, uploads: [] }),
+      headers,
+      body: JSON.stringify({
+        after: Number.MAX_SAFE_INTEGER,
+        uploads: [],
+        generation: this.generation,
+      }),
     });
     if (!said.ok) throw new Error(`the engine's call: ${said.status} ${await said.text()}`);
   }

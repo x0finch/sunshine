@@ -52,13 +52,17 @@ export function OwnPage(p: Given) {
   );
 }
 
-/** The course of a strategy's figures, as its page asks for it; of none there is none. */
+/** The course of a strategy's figures, as its page asks for it; of none there is none. A figure of
+ * numbers is drawn from one an hour; one that holds anything else has every value of the last week. */
 export function useHistory(strategy: string | null, manifest: Manifest): Hosted["history"] {
   const client = useQueryClient();
   return async (field, days) => {
     if (strategy === null || !manifest.state[field]?.history) return [];
-    const line = (await client.fetchQuery(queries.metrics(strategy, days)))[field];
-    return line ? line.at.map((at, i) => ({ at, value: line.value[i]! })) : [];
+    const metrics = await client.fetchQuery(queries.metrics(strategy, days));
+    const line = metrics[field];
+    if (line) return line.at.map((at, i) => ({ at, value: line.value[i]! }));
+    const every = await client.fetchQuery(queries.points(strategy, field, Math.min(days, 7)));
+    return every;
   };
 }
 

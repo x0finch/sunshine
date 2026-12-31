@@ -1,13 +1,10 @@
 // What the engine's storage makes of the state machines it owns.
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import { rmSync } from "node:fs";
-import { join } from "node:path";
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
-import { Store } from "../src/store/store.ts";
+import type { StoredThing } from "@sunshine/shared/records";
+import { Store, type Loaded } from "../src/store/store.ts";
 import type { Kind } from "../src/store/things.ts";
 import { besides, scene } from "./made.ts";
-import { temporary } from "./stage.ts";
 
 const AT = new Date("2026-01-01T00:00:00Z");
 const OURS = (Object.keys(MACHINES) as MachineName[]).filter(
@@ -20,23 +17,30 @@ for (const name of OURS) {
   test(`every event in every state moves as defined or leaves no trace: ${name}`, () => {
     played();
     besides.on = true;
-    const dir = temporary();
-    const path = join(dir, "db");
+    /** What the frontend keeps is all an engine that starts has. */
+    const loaded = (generation: number, things: StoredThing[], rows: Loaded["history"]["rows"]) => {
+      const store = new Store(() => AT);
+      const history = { machines: [name], rows };
+      store.load({
+        generation,
+        things,
+        history,
+        counters: {},
+        packages: [],
+        lastPackage: 0,
+      });
+      return store;
+    };
     try {
       const m = MACHINES[name];
       const rules = m.transitions;
       const guards = [null, ...new Set(rules.flatMap((t) => (t.when ? [t.when] : [])))];
-      new Store(path, () => AT).close();
       const cases = Object.keys(m.states).flatMap((state) =>
         Object.keys(m.events).flatMap((event) => guards.map((guard) => ({ state, event, guard }))),
       );
       const idOf = (c: (typeof cases)[number]): string => `${c.state} ${c.event} ${c.guard}`;
-      const db = new Database(path);
-      for (const c of cases)
-        db.run("INSERT INTO things VALUES (?, ?, ?, '{}')", [name, idOf(c), c.state]);
-      db.close();
-
-      let store = new Store(path, () => AT);
+      const first = cases.map((c) => ({ machine: name, id: idOf(c), state: c.state, data: {} }));
+      let store = loaded(1, first, []);
       const expected = cases.map((c) => {
         const { state, event, guard } = c;
         const effects = store.move(
@@ -57,18 +61,31 @@ for (const name of OURS) {
           history: to === state ? [] : [[event, to]],
         };
       });
+      const sent = store.takeUploads(10_000, 1e9);
       store.close();
 
-      // Read again as after a restart.
-      store = new Store(path, () => AT);
+      // Read again as after a restart, from what reached the frontend.
+      const kept = new Map<string, StoredThing>(first.map((t) => [t.id, t]));
+      const said = (kind: string) =>
+        sent.filter((u) => u.kind === kind).map((u) => u.data as unknown as Record<string, any>);
+      for (const t of said("thing"))
+        kept.set(t.id.slice(name.length + 1), {
+          ...{ machine: name, id: t.id.slice(name.length + 1), state: t.state, data: t.data },
+          steps: t.steps,
+        });
+      const lines = said("transition").map((t) => ({
+        machine: name,
+        id: t.id,
+        event: t.event,
+        to: t.to,
+      }));
+      store = loaded(2, [...kept.values()], lines);
       const found = expected.map(({ id }) => {
         const { state, data } = store.the(name, id);
         return { id, state, data, history: store.history(name, id) };
       });
       expect(found as unknown).toEqual(expected);
-      const told = store
-        .takeUploads(10_000, 1e9)
-        .map((u) => u.data as unknown as Record<string, string>);
+      const told = said("transition");
       expect(told.map((t) => `${t.id} ${t.to} ${t.at}`)).toEqual(
         expected
           .filter((e) => e.history.length)
@@ -77,7 +94,6 @@ for (const name of OURS) {
       store.close();
     } finally {
       besides.on = false;
-      rmSync(dir, { recursive: true, force: true });
     }
   });
 }

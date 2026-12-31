@@ -55,10 +55,10 @@ export class Desk {
   }
 
   async take(given: Omit<CommandData, "answer">): Promise<void> {
-    const { request, assertion, sealed } = given;
+    const { request, assertion, sealed, before } = given;
     const known = this.#store.get("command", request.id);
     if (known === null) {
-      const data = { request, assertion, sealed, answer: "" };
+      const data = { request, assertion, sealed, answer: "", before: before === true };
       await this.#start(this.#store.create("command", request.id, data));
     } else if (known.state !== "received") this.#answer(known);
   }
@@ -66,7 +66,9 @@ export class Desk {
   /** Takes up what was not done; `turned` is called after each. */
   async restarted(turned: () => void): Promise<void> {
     for (const c of this.#store.all("command", "received")) {
-      this.#store.move(c, "RESTARTED");
+      // Taken by an engine before this one, which may have done it: an order is looked up, never
+      // sent again.
+      this.#store.move(c, "RESTARTED", {}, { before: true });
       await this.#start(c);
       turned();
     }
@@ -85,11 +87,13 @@ export class Desk {
   }
 
   async #run(c: Thing<"command">): Promise<void> {
-    const { request: given, assertion, sealed } = c.data;
+    const { request: given, assertion, sealed, before } = c.data;
     const request = read(given);
     let event = "INVALID";
     let why: string;
-    if (!(Date.parse(given.expiresAt) > this.#store.now().getTime()))
+    // A signature an engine before may have sent is looked up however late: looking up sends nothing.
+    const lookedUp = before === true && given.kind === "signOrder";
+    if (!lookedUp && !(Date.parse(given.expiresAt) > this.#store.now().getTime()))
       [event, why] = ["EXPIRED", "引擎收到时已经过期"];
     else if (request === null) why = "引擎不认识这个请求";
     else if (
@@ -102,7 +106,7 @@ export class Desk {
     } else {
       let ok = false;
       try {
-        [ok, why] = await this.act(request, sealed);
+        [ok, why] = await this.act(request, sealed, before === true);
       } catch (e) {
         // Done or not, it is told after the restart.
         if (e instanceof Stopped) throw e;
@@ -121,18 +125,23 @@ export class Desk {
     this.#store.report("answer", { id: c.id, ok: c.state === "applied", text: answer });
   }
 
-  /** Does what was asked. */
-  async act(r: Request, sealed: Sealed | null): Promise<Outcome> {
+  /** Does what was asked. `before`: an engine before this one was handed it, and may have done it. */
+  async act(r: Request, sealed: Sealed | null, before = false): Promise<Outcome> {
     if (r.kind === "command") return this.#runs.command(r.id, r.target, r.name, r.value);
-    const why = await this.#do(r, sealed);
+    const why = await this.#do(r, sealed, before);
     return [!why, why];
   }
 
-  /** Why it was not done, or an empty text. */
-  async #do(r: Exclude<Request, { kind: "command" }>, sealed: Sealed | null): Promise<string> {
+  /** Why it was not done, or an empty text. What else an engine before may have done is done again:
+   * each of those is as it is however often it is done. */
+  async #do(
+    r: Exclude<Request, { kind: "command" }>,
+    sealed: Sealed | null,
+    before: boolean,
+  ): Promise<string> {
     switch (r.kind) {
       case "signOrder":
-        return this.#orders.sign(r, sealed);
+        return this.#orders.sign(r, sealed, before);
       case "rejectOrder":
         return this.#orders.reject(r.target);
       case "approve":

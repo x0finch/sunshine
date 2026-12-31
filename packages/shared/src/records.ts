@@ -161,6 +161,23 @@ export interface LogLine {
   level: "info" | "warning" | "error";
   text: string;
 }
+/** The points of a figure said in one minute. `minute`: the first sixteen characters of their `at`.
+ * A value is whatever the strategy holds in the field, as JSON: a number, a text, a list. */
+export interface PointMinute {
+  strategy: string;
+  name: string;
+  minute: string;
+  points: [at: string, value: unknown][];
+}
+/** A page of a figure's course, the newest first, and where the next starts: an opaque mark to give
+ * back as `before`; null after the last. */
+export interface CoursePage {
+  points: [at: string, value: unknown][];
+  next: string | null;
+}
+/** The most bytes of one value of a figure, as JSON: a minute of a figure said every second stays
+ * well inside what one call carries. */
+export const MOST_POINT_BYTES = 8192;
 export interface MetricPoint {
   strategy: string;
   name: string;
@@ -185,16 +202,65 @@ export type Upload =
   | { rev: number; kind: "transition"; data: Transition }
   | { rev: number; kind: "log"; data: LogLine }
   | { rev: number; kind: "metric"; data: MetricPoint }
-  | { rev: number; kind: "answer"; data: { id: string; ok: boolean; text: string } };
+  /** Every point of a figure whose course a strategy keeps, of one minute, sent once it is over;
+   * `metric` is what of it is said with the strategy, seldom. */
+  | { rev: number; kind: "points"; data: PointMinute }
+  | { rev: number; kind: "answer"; data: { id: string; ok: boolean; text: string } }
+  | { rev: number; kind: "thing"; data: KeptThing }
+  | { rev: number; kind: "dropPoints"; data: { strategy: string } };
+
+/** What the engine keeps of a thing that has a state, as it stands now. `id` is the machine's name
+ * and the thing's, as `machine/id`; `gone`: nothing of it is kept any more. */
+export interface KeptThing {
+  id: string;
+  state: string;
+  /** How many lines of its history there are: the next goes on from there. */
+  steps?: number;
+  data: unknown;
+  gone?: boolean;
+}
+/** A thing the engine kept, as it is read back. */
+export interface StoredThing {
+  machine: string;
+  id: string;
+  state: string;
+  /** How many lines of its history there are. */
+  steps?: number;
+  data: unknown;
+}
+/** What an engine is told when it starts: its number, which no other engine's calls are taken
+ * under from then on, and what it needs before it reads back what it kept. */
+export interface BeginAnswer {
+  generation: number;
+  /** Whether what an engine kept on its own disk came over; see 0012_engine.sql. */
+  imported: boolean;
+  /** The highest number of each that was given out. */
+  /** The highest number of each that was given out, and the last package version the engine took
+   * in. */
+  counters: { order: number; notice: number; package: number };
+  /** How each package version went, for whether one of them was ever the one that ran. */
+  history: { id: string; event: string; to: string }[];
+  /** Signatures an engine before was handed and did not answer, their deadline passed or not: they
+   * may have been sent, and are looked up before anything else. What was sealed is not among them. */
+  handed: { request: unknown; assertion: unknown; sealed: null }[];
+}
+/** A page of what the engine kept, from the thing after `after` on; `next` is empty after the last. */
+export interface ThingsPage {
+  things: StoredThing[];
+  next: string;
+}
 
 export interface SyncBody {
   /** The last package version the engine has. */
   after: number;
   uploads: Upload[];
+  /** The number the engine was given when it started; an engine of before numbers says none. */
+  generation?: number;
 }
 export interface SyncAnswer {
   now: string;
-  requests: { request: unknown; assertion: unknown; sealed: unknown }[];
+  /** `before`: it was handed to an engine before this one, which may have acted on it. */
+  requests: { request: unknown; assertion: unknown; sealed: unknown; before?: boolean }[];
   packages: (Omit<
     VersionRecord,
     "name" | "state" | "release" | "draft" | "blocked" | "display" | "dropped" | "result"

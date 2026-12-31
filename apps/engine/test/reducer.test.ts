@@ -268,3 +268,26 @@ play("drafts wait side by side, and approving one forgets those before it", asyn
   await s.until(() => said(third)?.release === 3);
   expect(said(second)).toMatchObject({ state: "retired", release: 2 });
 });
+
+play("it keeps the history of a field whatever it holds, the strategy's own choice", async (s) => {
+  const state = {
+    size: { label: "大小", default: 1, options: [1, 2, 3], edit: "owner" },
+    funds: { label: "权益", unit: "BTC", history: true, overview: true },
+    news: { label: "新闻", history: true },
+  };
+  const on = `{ buy(state, { size }) { state.news = size === 5 ? "x".repeat(9000) : { title: "n" + size }; } }`;
+  const look = `(await ctx.history("news", new Date(0))).map((p) => p.value)`;
+  await s.trading(doer({ on, look, state }));
+  await s.press("buy", { size: 2 });
+  await s.press("buy", { size: 3 });
+  await s.press("look");
+  await s.logged('got [{"title":"n2"},{"title":"n3"}]');
+  // One too large is not kept, and the strategy is told so.
+  await s.press("buy", { size: 5 });
+  await s.logged("news 的值有 9002 字节，超过 8192 字节，没有记进历史");
+  // Said once while it stays too large, not at every call: each line is written to D1.
+  const ticks = report(s).ticks;
+  await s.until(() => report(s).ticks >= ticks + 3);
+  const told = s.front.of("log").filter((l: Json) => String(l.text).includes("没有记进历史"));
+  expect(told).toHaveLength(1);
+});
