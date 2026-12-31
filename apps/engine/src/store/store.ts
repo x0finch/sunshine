@@ -15,6 +15,8 @@ const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "
 /** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
  * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
 const KEPT_ONLY: ReadonlySet<string> = new Set(["thing", "point", "dropPoints"]);
+/** The most points of a figure's course held in memory. */
+const COURSE_POINTS = 20_000;
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
 
@@ -77,6 +79,9 @@ export class Store {
   readonly #counters = new Map<string, number>();
   readonly #packages = new Map<string, Package>();
   readonly #last = new Map<string, number>();
+  /** Of each figure a strategy asked the course of, what was read back and every point kept since:
+   * asked again, it is answered from here and D1 is asked nothing. `since`: from when it is whole. */
+  readonly #courses = new Map<string, { since: string; points: [string, number][] }>();
   #lastPackage = 0;
   #rev = 0;
   #generation = 0;
@@ -347,6 +352,12 @@ export class Store {
         () => this.#last.set(key, value),
         () => (before === undefined ? this.#last.delete(key) : this.#last.set(key, before)),
       );
+      const course = this.#courses.get(key);
+      if (course)
+        this.#change(
+          () => course.points.push([at, value]),
+          () => course.points.pop(),
+        );
       this.report("point", { strategy, name: field, at, value });
     });
     return at;
@@ -361,12 +372,20 @@ export class Store {
           () => this.#last.set(key, before),
         );
       }
+      for (const key of [...this.#courses.keys()].filter((k) => k.startsWith(`${strategy}/`))) {
+        const before = this.#courses.get(key)!;
+        this.#change(
+          () => this.#courses.delete(key),
+          () => this.#courses.set(key, before),
+        );
+      }
       this.report("dropPoints", { strategy });
     });
   }
 
-  /** The newest since then, at most so many, the oldest first: what is kept, and what is on its way
-   * there. */
+  /** The newest since then, at most so many, the oldest first. D1 is read once for a figure, and for
+   * an earlier `since` than it was read from: a strategy may ask at every call, and D1 counts every
+   * row read. Every point the engine keeps afterwards is added here. */
   async points(
     strategy: string,
     field: string,
@@ -374,6 +393,26 @@ export class Store {
     most: number,
   ): Promise<[string, number][]> {
     this.#live();
+    const key = `${strategy}/${field}`;
+    const known = this.#courses.get(key);
+    const whole = known !== undefined && known.since <= since;
+    const course = whole ? known : await this.#readCourse(strategy, field, since, most);
+    // No more is held of it than this; what is cut off is read again if it is asked for.
+    if (course.points.length > COURSE_POINTS) {
+      course.points.splice(0, course.points.length - COURSE_POINTS);
+      course.since = course.points[0]![0];
+    }
+    const asked = course.points.filter(([at]) => at >= since);
+    return asked.slice(-most);
+  }
+
+  /** A figure's course from D1, with what is on its way there, kept for the next time. */
+  async #readCourse(
+    strategy: string,
+    field: string,
+    since: string,
+    most: number,
+  ): Promise<{ since: string; points: [string, number][] }> {
     const kept = await this.#read(strategy, field, since, most);
     const byTime = new Map(kept);
     for (const r of this.#outbox.values()) {
@@ -381,7 +420,13 @@ export class Store {
       const p = JSON.parse(r.data) as { strategy: string; name: string; at: string; value: number };
       if (p.strategy === strategy && p.name === field && p.at >= since) byTime.set(p.at, p.value);
     }
-    return [...byTime].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).slice(-most);
+    const points = [...byTime].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    // Cut at `most`, it is whole only from its oldest point on.
+    const cut = kept.length >= most;
+    const oldest = points[0]?.[0] ?? since;
+    const course = { since: cut ? oldest : since, points };
+    this.#courses.set(`${strategy}/${field}`, course);
+    return course;
   }
 
   /** Numbers given out from now on are above this one. */

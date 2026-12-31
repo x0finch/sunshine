@@ -331,7 +331,9 @@ it("forgets points older than a week by their time, and only those", async () =>
   expect(chart).toBe(1);
   // By the time alone, through its index: what it reads does not grow with what is kept.
   const plan = await w.db
-    .prepare("EXPLAIN QUERY PLAN DELETE FROM points WHERE at < ?")
+    .prepare(
+      "EXPLAIN QUERY PLAN DELETE FROM points WHERE (strategy, name, at) IN (SELECT strategy, name, at FROM points WHERE at < ? ORDER BY at LIMIT 1000)",
+    )
     .bind(at(7))
     .all();
   expect(JSON.stringify(plan.results)).toContain("points_at");

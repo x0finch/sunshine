@@ -174,6 +174,13 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
     ),
-    db.run(sql`DELETE FROM ${points} WHERE at < ${week}`),
+    // A thousand at a time, as D1 asks of a large delete; ten thousand a day is more than its
+    // figures keep.
+    ...Array.from({ length: 10 }, () =>
+      db.run(
+        sql`DELETE FROM ${points} WHERE (strategy, name, at) IN
+            (SELECT strategy, name, at FROM ${points} WHERE at < ${week} ORDER BY at LIMIT 1000)`,
+      ),
+    ),
   ]);
 }

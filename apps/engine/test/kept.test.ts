@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { fromBase64Url } from "@sunshine/shared/bytes";
 import { seal } from "@sunshine/shared/seal";
 import { Seal } from "../src/keys/seal.ts";
-import { play, type Stage } from "./stage.ts";
+import { doer, play, type Stage } from "./stage.ts";
 
 const DONE = { ok: true };
 
@@ -178,3 +178,31 @@ play("what never comes over as it was is tried ten times and no more", async (s)
   expect(tried - before).toBe(10);
   expect(s.front.imported).toBe(false);
 });
+
+play(
+  "a figure's course is read from the frontend once, and what comes after is added to it",
+  async (s) => {
+    const on = `{ buy(state, { size }) { state.funds = size; } }`;
+    const look = `(await ctx.history("funds", new Date(0))).map((p) => p.value)`;
+    await s.trading(doer({ on, look }));
+    await s.until(() => (s.trader.report as { ticks: number }).ticks >= 2);
+    await s.press("look");
+    await s.logged("got [0.02]");
+    const asked = s.front.pointsAsked;
+    await s.press("buy", { size: 2 });
+    await s.press("look");
+    await s.logged("got [0.02,2]");
+    await s.press("look");
+    // Asked again and again, it asks D1 nothing more.
+    expect(s.front.pointsAsked).toBe(asked);
+    // After a restart it is read once more.
+    await s.crash();
+    await s.up();
+    // Pressed once it runs again.
+    for (let answered = await s.press("look"); !answered.ok; answered = await s.press("look"))
+      await Bun.sleep(200);
+    await s.until(() => s.front.pointsAsked > asked);
+    await s.press("look");
+    expect(s.front.pointsAsked).toBe(asked + 1);
+  },
+);

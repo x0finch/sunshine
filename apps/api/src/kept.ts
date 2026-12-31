@@ -53,7 +53,8 @@ export async function begin(env: Env): Promise<BeginAnswer> {
     db.all<{ request: string; assertion: string | null; sealed: string | null }>(
       sql`SELECT request, assertion, sealed FROM ${requests}
           WHERE kind = 'signOrder' AND state IN ('waiting', 'expired') AND handedTo IS NOT NULL
-            AND handedTo < (SELECT generation FROM ${engineGeneration} WHERE id = 'engine')`,
+            AND handedTo < (SELECT generation FROM ${engineGeneration} WHERE id = 'engine')
+          ORDER BY createdAt DESC LIMIT 50`,
     ),
   ]);
   const [one] = turned;

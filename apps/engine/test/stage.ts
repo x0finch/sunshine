@@ -305,6 +305,7 @@ class Frontend {
           .filter((p) => p.seq > Number(q("after")) && this.kept.has(`packageVersion/${p.id}`))
           .slice(0, 20);
       case "/engine/points":
+        this.pointsAsked += 1;
         return this.points
           .filter((p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"))
           .filter((p) => !q("until") || p.at < q("until"))
@@ -332,6 +333,8 @@ class Frontend {
   handBefore(id: string): void {
     this.#handed.set(id, this.generation - 1);
   }
+  /** How often the engine read the course of a figure. */
+  pointsAsked = 0;
   /** Requests whose deadline passed: no longer handed, and answered no more. */
   readonly late = new Set<string>();
 
