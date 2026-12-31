@@ -3,6 +3,7 @@
 
 # What decides whether a change passes.
 /scripts/check.sh                @x0finch
+/scripts/rules.ts                @x0finch
 /.claude/                        @x0finch
 /CLAUDE.md                       @x0finch
 /CODING.md                       @x0finch
