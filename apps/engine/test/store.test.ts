@@ -104,7 +104,8 @@ test("a figure's points of a minute are sent once it is over, every one of them,
     if (second % 3 === 0) {
       store.closeMinutes();
       for (const u of store.takeUploads(100, 1_000_000))
-        if (u.kind === "points") sent.push(u.data as { minute: string; points: [string, number][] });
+        if (u.kind === "points")
+          sent.push(u.data as { minute: string; points: [string, number][] });
       store.uploads("CONFIRMED");
     }
   }
