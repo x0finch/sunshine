@@ -25,6 +25,9 @@ function database(ask: (list: [string, unknown[]][]) => Promise<string>): D1Data
       bind: (...v: unknown[]) => prepare(sql, v),
       all,
       run: all,
+      // The rows as lists, which is how Drizzle reads what it selects by name.
+      raw: async () =>
+        (await all()).results.map((row) => Object.values(row as Record<string, unknown>)),
       first: async (column?: string) => {
         const row = (await all()).results[0] as Record<string, unknown> | undefined;
         return row === undefined ? null : column === undefined ? row : row[column];

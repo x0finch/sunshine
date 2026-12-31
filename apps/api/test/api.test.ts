@@ -530,6 +530,16 @@ describe("an order the owner signed", () => {
     await sync(w);
     expect(await signed("signed-2")).toBe(false);
   });
+  it("are listed of one strategy, and of all where none is named", async () => {
+    const list = async (query: string) => {
+      const found = await json<{ id: string }[]>(w.call(`/api/orders${query}`, { as: owner }));
+      return found.map((o) => o.id);
+    };
+    const every = await list("");
+    expect(every.length).toBeGreaterThan(0);
+    expect(await list("?strategy=")).toEqual(every);
+    expect(await list("?strategy=nobody")).toEqual([]);
+  });
   it("that does not exist is not found", async () => {
     const none = await w.call("/api/orders/none", { as: owner });
     expect(none.status).toBe(404);

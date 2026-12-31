@@ -1,74 +1,84 @@
 import type { Message } from "@sunshine/shared/records";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
+import { and, eq, lt, sql, type SQL } from "drizzle-orm";
+import { CHANGED, first, type Db, type Statement } from "./db.ts";
 import { iso } from "./env.ts";
+import {
+  agents,
+  challenges,
+  engineLine,
+  engineLink,
+  logs,
+  notices,
+  phones,
+  pushes,
+  requests,
+  sessions,
+  transitions,
+  users,
+} from "./schema.ts";
 
+/** Where each of the frontend's own machines keeps its state, under the name `id`. */
 const TABLE = {
-  viewer: "users",
-  agent: "agents",
-  request: "requests",
-  engineLink: "engineLink",
-  engineLine: "engineLine",
-  notice: "notices",
-  phone: "phones",
-  push: "pushes",
-} as const satisfies Partial<Record<MachineName, string>>;
+  viewer: users,
+  agent: agents,
+  request: requests,
+  engineLink,
+  engineLine,
+  notice: notices,
+  phone: phones,
+  push: pushes,
+} as const satisfies Partial<Record<MachineName, unknown>>;
 type Owned = keyof typeof TABLE;
 
 /**
  * Moves one of the frontend's own machines: the state and the line of history in one
  * transaction, and only if nobody moved it in between. Null when the event changes nothing.
- * What is stored with it, `and`, goes by `changes() > 0`: whether it moved.
+ * What is stored with it, `and`, goes by `CHANGED`: whether it moved.
  */
 export async function move(
-  db: D1Database,
+  db: Db,
   machine: Owned,
   id: string,
   event: string,
-  { guards, and }: { guards?: Record<string, boolean>; and?: D1PreparedStatement } = {},
+  { guards, and: also }: { guards?: Record<string, boolean>; and?: Statement } = {},
 ): Promise<string | null> {
   const table = TABLE[machine];
-  const now = await db
-    .prepare(`SELECT state FROM ${table} WHERE id = ?`)
-    .bind(id)
-    .first<string>("state");
+  const kept = await first<{ state: string }>(db, sql`SELECT state FROM ${table} WHERE id = ${id}`);
+  const now = kept?.state ?? null;
   const next = now === null ? null : step(machine, now, event, guards);
   if (next === null || now === null) {
     console.log(JSON.stringify({ ignored: event, machine, id, state: now }));
     return null;
   }
+  const seq = sql`(SELECT COALESCE(MAX(seq), 0) + 1 FROM ${transitions} WHERE machine = ${machine} AND id = ${id})`;
   const [changed] = await db.batch([
-    db
-      .prepare(`UPDATE ${table} SET state = ? WHERE id = ? AND state = ?`)
-      .bind(next.state, id, now),
-    db
-      .prepare(
-        `INSERT INTO transitions SELECT ?1, ?2,
-           (SELECT COALESCE(MAX(seq), 0) + 1 FROM transitions WHERE machine = ?1 AND id = ?2),
-           ?3, ?4, ?5, ?6 WHERE changes() > 0`,
-      )
-      .bind(machine, id, event, now, next.state, iso()),
-    ...(and ? [and] : []),
+    db.run(sql`UPDATE ${table} SET state = ${next.state} WHERE id = ${id} AND state = ${now}`),
+    db.run(
+      sql`INSERT INTO ${transitions}
+          SELECT ${machine}, ${id}, ${seq}, ${event}, ${now}, ${next.state}, ${iso()} WHERE ${CHANGED}`,
+    ),
+    ...(also ? [also] : []),
     ...(next.effects.includes("sayGone") ? [say(db, "gone", GONE, GONE_MS)] : []),
     ...(next.effects.includes("sayBack") ? [say(db, "back", BACK, 0)] : []),
     ...(next.effects.includes("pushToPhones")
       ? [
-          db
-            .prepare(
-              `INSERT INTO pushes (id, notice, phone, state, due)
-               SELECT ?1 || ' ' || id, ?1, id, ?2, ?3 FROM phones WHERE changes() > 0 AND state = 'on'`,
-            )
-            .bind(id, initial("push"), iso()),
+          db.run(
+            sql`INSERT INTO ${pushes} (id, notice, phone, state, due)
+                SELECT ${id} || ' ' || id, ${id}, id, ${initial("push")}, ${iso()} FROM ${phones}
+                WHERE ${CHANGED} AND state = 'on'`,
+          ),
         ]
       : []),
   ]);
-  if (!changed?.meta.changes) return null;
+  if (!changed.meta.changes) return null;
   if (next.effects.includes("endSessions"))
-    await db.prepare("DELETE FROM sessions WHERE userId = ?").bind(id).run();
+    await db.delete(sessions).where(eq(sessions.userId, id));
   if (next.effects.includes("revokeCredential"))
     await db
-      .prepare("UPDATE agents SET credentialHash = 'revoked:' || id WHERE id = ?")
-      .bind(id)
-      .run();
+      .update(agents)
+      .set({ credentialHash: sql`'revoked:' || id` })
+      .where(eq(agents.id, id));
   return next.state;
 }
 
@@ -81,17 +91,19 @@ const GONE: Message = {
 };
 const BACK: Message = { ...REST, tone: "good", what: "引擎连上了", lines: [] };
 /** News of the engine's link, unless the news of its going still waits: then neither is any. */
-const say = (db: D1Database, what: string, message: Message, wait: number): D1PreparedStatement =>
-  db
-    .prepare(
-      `INSERT INTO notices (id, topic, asks, text, message, about, state, at, due)
-       SELECT ?1 || '-' || ?2, 'alert', 0, '', ?3, 'engineLink', ?4, ?2, ?5 WHERE changes() > 0
-         AND NOT EXISTS (SELECT 1 FROM notices WHERE state = 'pending' AND id LIKE 'gone-%')`,
-    )
-    .bind(what, iso(), JSON.stringify(message), initial("notice"), iso(Date.now() + wait));
+function say(db: Db, what: string, message: Message, wait: number): Statement {
+  const at = iso();
+  return db.run(
+    sql`INSERT INTO ${notices} (id, topic, asks, text, message, about, state, at, due)
+        SELECT ${what} || '-' || ${at}, 'alert', 0, '', ${JSON.stringify(message)}, 'engineLink',
+          ${initial("notice")}, ${at}, ${iso(Date.now() + wait)}
+        WHERE ${CHANGED}
+          AND NOT EXISTS (SELECT 1 FROM ${notices} WHERE state = 'pending' AND id LIKE 'gone-%')`,
+  );
+}
 
 /** Whether the engine is on its line, which shows that it is there whenever it last called. */
-export const ON_LINE = "(SELECT state FROM engineLine WHERE id = 'engine') = 'open'";
+export const ON_LINE: SQL = sql`(SELECT state FROM ${engineLine} WHERE id = 'engine') = 'open'`;
 /** How long the engine may be silent before the console calls it offline. */
 export const BEAT_MS = 30_000;
 /** The engine takes no request after its deadline, but its answer may still be on the way. */
@@ -100,38 +112,50 @@ const ANSWER_MS = 15_000;
 /** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
  * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four,
  * and the one every five minutes sends a message too. */
-export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
-  const [requests, invites, credentials, beat] = await db.batch<{ id: string }>([
+export async function sweep(db: Db, at = Date.now()): Promise<void> {
+  const late = iso(at);
+  const [asked, invites, credentials, beat] = await db.batch([
     db
-      .prepare("SELECT id FROM requests WHERE state = 'waiting' AND deadline < ? LIMIT 2")
-      .bind(iso(at - ANSWER_MS)),
+      .select({ id: requests.id })
+      .from(requests)
+      .where(and(eq(requests.state, "waiting"), lt(requests.deadline, iso(at - ANSWER_MS))))
+      .limit(2),
     db
-      .prepare("SELECT id FROM users WHERE state = 'invited' AND deadline < ? LIMIT 1")
-      .bind(iso(at)),
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.state, "invited"), lt(users.deadline, late)))
+      .limit(1),
     db
-      .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 1")
-      .bind(iso(at)),
+      .select({ id: agents.id })
+      .from(agents)
+      .where(and(eq(agents.state, "added"), lt(agents.deadline, late)))
+      .limit(1),
     db
-      .prepare(
-        `SELECT id FROM engineLink WHERE state = 'online' AND lastSeen < ? AND NOT ${ON_LINE}`,
-      )
-      .bind(iso(at - BEAT_MS)),
+      .select({ id: engineLink.id })
+      .from(engineLink)
+      .where(
+        and(
+          eq(engineLink.state, "online"),
+          lt(engineLink.lastSeen, iso(at - BEAT_MS)),
+          sql`NOT ${ON_LINE}`,
+        ),
+      ),
   ]);
-  for (const r of requests!.results) await move(db, "request", r.id, "DEADLINE");
-  for (const r of invites!.results) await move(db, "viewer", r.id, "INVITE_EXPIRED");
-  for (const r of credentials!.results) await move(db, "agent", r.id, "CREDENTIAL_EXPIRED");
-  if (beat!.results.length) await move(db, "engineLink", "engine", "BEAT_LOST");
+  for (const r of asked) await move(db, "request", r.id, "DEADLINE");
+  for (const r of invites) await move(db, "viewer", r.id, "INVITE_EXPIRED");
+  for (const r of credentials) await move(db, "agent", r.id, "CREDENTIAL_EXPIRED");
+  if (beat.length) await move(db, "engineLink", "engine", "BEAT_LOST");
 }
 
 /** What nobody reads any more. */
-export async function prune(db: D1Database, at = Date.now()): Promise<void> {
+export async function prune(db: Db, at = Date.now()): Promise<void> {
+  const old = iso(at - 30 * 86_400_000);
   await db.batch([
-    db.prepare("DELETE FROM sessions WHERE expiresAt < ?").bind(iso(at)),
-    db.prepare("DELETE FROM challenges WHERE expiresAt < ?").bind(iso(at)),
-    db
-      .prepare(
-        "DELETE FROM logs WHERE rev IN (SELECT rev FROM logs WHERE at < ? ORDER BY rev LIMIT 500)",
-      )
-      .bind(iso(at - 30 * 86_400_000)),
+    db.delete(sessions).where(lt(sessions.expiresAt, iso(at))),
+    db.delete(challenges).where(lt(challenges.expiresAt, iso(at))),
+    db.run(
+      sql`DELETE FROM ${logs}
+          WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
+    ),
   ]);
 }
