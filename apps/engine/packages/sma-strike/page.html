@@ -11,6 +11,7 @@
 <div id="cases"></div>
 <h2 class="big">最近一次检查</h2>
 <p id="why" class="why"></p>
+<p id="next" class="why"></p>
 
 <style>
   /* One card on the page, for what it comes to; everything under it is flat. */
@@ -97,6 +98,9 @@
     line-height: 1.7;
     color: var(--muted-foreground);
   }
+  #next {
+    margin-top: 0.5rem;
+  }
   .legend {
     display: flex;
     flex-wrap: wrap;
@@ -180,6 +184,24 @@
   const btc = (n) => `${Number(Number(n).toFixed(5))} BTC`;
   const says = (v) => `${v < 0 ? "亏" : "赚"} ${Number(Math.abs(v).toFixed(5))}`;
   const DAY = 86400000;
+  /** The hour of the day it checks, in UTC: its manifest's daily. */
+  const CHECK_HOUR = 9;
+  // Times are said as the phone keeps them, which is where the owner is.
+  const two = (n) => String(n).padStart(2, "0");
+  const hm = (at) => `${two(new Date(at).getHours())}:${two(new Date(at).getMinutes())}`;
+  const when = (at) => {
+    const d = new Date(at);
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${hm(at)}`;
+  };
+  /** The next check after now. */
+  const nextCheck = () => {
+    const at = new Date();
+    at.setUTCHours(CHECK_HOUR, 0, 0, 0);
+    if (at.getTime() <= Date.now()) at.setUTCDate(at.getUTCDate() + 1);
+    return at.getTime();
+  };
+  /** The time of day it checks, in the owner's own time. */
+  const daily = () => hm(nextCheck());
   const RIGHTS = { C: "看涨", P: "看跌" };
   const TICK =
     '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m8 12.5 2.8 2.8L16 9.5" stroke="var(--background)" stroke-width="2.2" fill="none"/></svg>';
@@ -337,13 +359,12 @@
   function showHeld(state, held) {
     const kind = RIGHTS[held.right];
     const days = Math.max(0, (held.ends - Date.now()) / DAY);
-    const day = `${Number(held.day.slice(2, 4))} 月 ${Number(held.day.slice(4))} 日`;
     const [spot, gain] = [Number(state.spot), Number(held.gain)];
     const [up, most] = [held.right === "C", held.coins * held.got];
     const far = (Math.abs(held.strike - spot) / spot) * 100;
     at("title").textContent = `卖出${kind}期权`;
     at("head").textContent =
-      `卖出了 ${-Number(held.size)} 张，赌 BTC 在 ${day}前不${up ? "涨过" : "跌破"} ${usd(held.strike)}。`;
+      `卖出了 ${-Number(held.size)} 张，赌 BTC 在 ${when(held.ends)} 前不${up ? "涨过" : "跌破"} ${usd(held.strike)}。`;
     at("sub").textContent =
       `BTC 现在 ${usd(spot)}，离那条线还有 ${far.toFixed(1)}%，还剩 ${days.toFixed(1)} 天。碰到那条线就止损买回，那时是亏的。`;
     at("checks").replaceChildren(
@@ -359,9 +380,9 @@
       one(
         "loss",
         `碰到 ${usd(held.strike)} 就止损`,
-        "每天 09:00（UTC）检查一次，碰到就提出买回，等你签名。越接近到期亏得越少",
+        `每天 ${daily()} 检查一次，碰到就提出买回，等你签名。越接近到期亏得越少`,
       ),
-      one("loss", "浮亏超过权益的 15%", "不等 09:00，马上提出买回，并停止开仓"),
+      one("loss", "浮亏超过权益的 15%", "不等检查时间，马上提出买回，并停止开仓"),
     );
     // What it would cost to buy back today needs the volatility and some time left.
     const vol = state.vol === null || days <= 0 ? null : state.vol;
@@ -391,9 +412,9 @@
     ];
     const above = average !== null && spot > average;
     const sell = above ? "看跌" : "看涨";
-    at("title").textContent = state.halted ? "空仓，已经停止开仓" : "空仓，等 09:00 决定";
+    at("title").textContent = state.halted ? "空仓，已经停止开仓" : `空仓，等 ${daily()} 决定`;
     at("head").textContent =
-      "每天 09:00（UTC）看一次：BTC 在 30 天均线上面就卖看跌期权，在下面就卖看涨期权。";
+      `每天 ${daily()} 看一次：BTC 在 30 天均线上面就卖看跌期权，在下面就卖看涨期权。`;
     at("sub").textContent =
       average === null
         ? `BTC 现在 ${usd(spot)}，30 天的价格还没有读齐。`
@@ -405,7 +426,7 @@
       ? one("muted-foreground", "你点“允许再开仓”之前", "它不会再开仓。在右上角的菜单里")
       : one(
           "info",
-          `下一个 09:00 还在均线${above ? "上面" : "下面"}`,
+          `下次检查时还在均线${above ? "上面" : "下面"}`,
           `提出卖出一张${sell}期权，行权价在均线附近，两周左右到期，等你签名`,
         );
     at("cases").replaceChildren(
@@ -413,7 +434,7 @@
       one("muted-foreground", "买卖价差太大，或者买价太低", "当天不卖，第二天再看"),
     );
     at("legend").innerHTML =
-      key("now", "BTC 每天 09:00（UTC）的价格") +
+      key("now", `BTC 每天 ${daily()} 的价格`) +
       (average === null ? "" : key("dash", `30 天均线 ${usd(average)}`));
     drawPrices(state);
   }
@@ -445,7 +466,11 @@
     // The chart is SVG, which has no `hidden` of its own to set: only the attribute hides it.
     for (const id of ["chart", "legend"]) at(id).toggleAttribute("hidden", !held && !none);
     at("chart").classList.toggle("pointed", held !== null);
-    at("why").textContent = state.decision;
+    // One made before this version kept no time, and says its day in its words.
+    const made = state.decidedAt ?? null;
+    at("why").textContent = made === null ? state.decision : `${when(made)}，${state.decision}`;
+    // Today's decision is still being made while it is due.
+    at("next").textContent = state.due ? "今天的检查还没有做完" : `下次检查 ${when(nextCheck())}`;
     if (drawn === null) return;
     if (fresh) price = drawn.spot;
     draw();

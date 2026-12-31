@@ -39,7 +39,9 @@ play("a position sold elsewhere is taken over and held while its strike holds", 
   await s.told("均线卖期权 接管了现有仓位\n卖出 BTC 98,000 看跌");
   strike(s);
   await s.until(() => decision(s).includes("继续持有"));
-  expect(decision(s)).toMatch(/^\d+ 月 \d+ 日继续持有：101,000 没有碰到行权价 98,000$/);
+  expect(decision(s)).toBe("继续持有：101,000 没有碰到行权价 98,000");
+  // When, by the engine's clock, which the test moves: the page says it in the owner's own time.
+  expect(Math.abs(now(s).decidedAt - (Date.now() + s.shift * 1000))).toBeLessThan(60_000);
   expect(orders(s)).toBe(0);
   // What the page draws from: half a coin, sold at 0.03.
   expect(now(s).held).toEqual([
