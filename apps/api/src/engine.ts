@@ -73,10 +73,12 @@ export async function sync(
     // A version in the state it is in says what it came to with every call of a strategy that trades:
     // its state, which has an index, is written only when it is another.
     const SAID = sql`blocked = u.blocked, dropped = u.dropped, result = u.result,
-      display = COALESCE(u.display, versions.display), release = u.release, rev = u.rev`;
+      display = COALESCE(u.display, versions.display), release = u.release,
+      draftOf = u.draftOf, draftNth = u.draftNth, rev = u.rev`;
     const said = () => sql`FROM (SELECT ${f("id")} id, ${f("state")} state, ${f("blocked")} blocked,
         j.value -> '$.data.dropped' dropped, ${f("result")} result, ${f("display")} display,
-        ${f("release")} release, MAX(j.value ->> '$.rev') rev ${each(sql`= 'version'`)} GROUP BY 1) u
+        ${f("release")} release, ${f("draft.of")} draftOf, ${f("draft.nth")} draftNth,
+        MAX(j.value ->> '$.rev') rev ${each(sql`= 'version'`)} GROUP BY 1) u
       WHERE versions.id = u.id AND u.rev > versions.rev`;
     await db.batch([
       // What says only what it has anew, its state and place being what they were: D1 counts a row for

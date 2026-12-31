@@ -113,13 +113,20 @@ export function listen(engine: Engine): void {
     runs.trouble(id, said, `error:${id}`);
   });
 
+  const numberOf = (thing: Change<"packageVersion">["thing"]): string =>
+    numbered({ release: versions.release(thing), draft: versions.round(thing) });
   bus.on("packageVersion", "owner", { event: CREATED }, ({ thing }) => {
     const p = store.package(thing.id)!;
     const read = readPackage(p.files);
     // One that cannot be read is turned away at once, and only its author hears why.
     if (!read.ok) return;
     notices.say("code", {
-      ...{ tone: "review", what: "待审核", of: `${read.manifest.name} 第 ${p.n} 稿`, lines: [] },
+      ...{
+        tone: "review",
+        what: "待审核",
+        of: `${read.manifest.name} ${numberOf(thing)}`,
+        lines: [],
+      },
       quote: { from: `${p.author} 的说明`, text: p.note },
       open: { label: "去审核", path: `/versions/${thing.id}` },
     });
@@ -129,8 +136,6 @@ export function listen(engine: Engine): void {
     const open = { label: "看策略", path: `/strategies/${thing.data.package}` };
     notices.say("strategy", { tone: "note", of, quote: null, what, lines, open });
   };
-  const numberOf = (thing: Change<"packageVersion">["thing"]): string =>
-    numbered({ n: store.package(thing.id)!.n, release: versions.release(thing) });
   bus.on("packageVersion", "owner", SWITCHED, ({ thing }) => {
     saySwitch(thing, `已切换到${numberOf(thing)}`, []);
   });

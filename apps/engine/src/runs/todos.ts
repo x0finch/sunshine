@@ -1,7 +1,7 @@
 // What a strategy is to do: its list, kept until it has done each thing, across restarts too, and
 // its timed actions. What came of a command is kept for who asked.
 import { heard, type Manifest } from "@sunshine/strategy/package";
-import { firstTimes, nextTime, type timersOf } from "./clock.ts";
+import { firstTimes, nextTime, timersOf } from "./clock.ts";
 import type { Action, EndedOrder, Todo } from "../store/things.ts";
 import { iso, plus, sleep } from "../util.ts";
 import type { Held, Run } from "./held.ts";
@@ -30,6 +30,17 @@ export class Todos {
     run.data.todo.push(todo);
     this.#held.store.save(run);
     this.#held.live.get(id)?.wake.ring();
+  }
+
+  /** Everything it does again and again, now and not when the clock next says so. Each is given it
+   * as the press of a button is, and the last answers for all. Returns why not, or an empty text. */
+  again(id: string, m: Manifest, request: string): string {
+    const timed = Object.entries(timersOf(m));
+    const names = timed.filter(([, t]) => "every" in t).map(([name]) => name);
+    if (!names.length) return "它没有定时去做的事，没有可以刷新的";
+    const last = names.length - 1;
+    names.forEach((type, i) => this.give(id, { type }, i === last ? request : undefined));
+    return "";
   }
 
   /** How an order of its own ended. It may be said twice, once as it ended and once more when the

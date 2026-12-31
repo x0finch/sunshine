@@ -66,6 +66,8 @@ export type Phones = string[];
 
 export interface OrderPage {
   order: OrderRecord;
+  /** Which draft, and which version, of its strategy asked for it; null when that one is not kept. */
+  version: Pick<VersionRecord, "release" | "draft"> | null;
   steps: Transition[];
   sealKey: string;
   /** Whether the engine is there to take a signature, and what it says of itself. */

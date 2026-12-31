@@ -125,7 +125,7 @@ it("a newer draft never takes the place of the one looked at: the owner is asked
   };
   const sixth = await d.agent.submit(draft("六"), "第六稿：多一行注释", "call-buyer@1");
   await d.owner.go(`/versions/${sixth}`);
-  await d.owner.sees("第 6 稿");
+  await d.owner.sees("第 3 版 第 1 稿");
   // Its author's line stands beside it.
   await d.owner.page.getByRole("heading", { name: "动态" }).waitFor();
   const seventh = await d.agent.submit(draft("七"), "第七稿：换一行注释", sixth);
@@ -135,17 +135,21 @@ it("a newer draft never takes the place of the one looked at: the owner is asked
   await d.shot(d.owner, "phone-newer-draft");
   await asked.getByRole("button", { name: "不刷新", exact: true }).click();
   // He stays where he was, and a button leads to the newer one.
-  await d.owner.sees("有更新：第 7 稿");
+  await d.owner.sees("有更新：第 3 版 第 2 稿");
   await d.owner.page.getByRole("button", { name: "去看", exact: true }).waitFor();
-  await d.owner.sees("第 6 稿");
+  await d.owner.sees("第 3 版 第 1 稿");
   await d.shot(d.owner, "phone-newer-put-off");
   // What he slides for is what he looks at; the one after it waits on.
   await d.owner.putOn();
   await d.owner.go(`/versions/${sixth}`);
   await d.owner.sees("第 3 版");
+  // The strategy's own page calls what runs by that number, not by the draft's.
+  await d.owner.go("/strategies/call-buyer");
+  await d.owner.page.getByRole("link", { name: "第 3 版", exact: true }).waitFor();
   await d.owner.go("/orders");
   await d.owner.link(/第七稿：换一行注释/);
-  await d.owner.sees("第 7 稿");
+  // The one before it is the third version now, so this would be the fourth, and its first draft.
+  await d.owner.sees("第 4 版 第 1 稿");
   await d.owner.slider("滑动批准").waitFor();
   expect(seventh).toBe("call-buyer@7");
 });
