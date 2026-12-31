@@ -82,6 +82,8 @@ interface State {
   vol: number | null;
   held: Held[];
   decision: string;
+  /** When it was made, in milliseconds; the page says it in the owner's own time. */
+  decidedAt: number | null;
 }
 type Now = State & Readonly<Owned>;
 type Handler = (state: Now, ctx: Context) => void | Promise<void>;
@@ -93,7 +95,7 @@ export const initial: State = {
   ...{ status: "watching", due: "", tries: 0, reason: "", asked: null, quietUntil: 0 },
   ...{ opened: "", halted: "", dayOpen: null, prices: {}, told: {}, funds: null },
   ...{ summary: "空仓", spot: "", average: null, vol: null, held: [] },
-  decision: "还没有做过决策",
+  ...{ decision: "还没有做过决策", decidedAt: null },
 };
 
 // What it does in each state when something happens. What is not here is ignored there.
@@ -158,8 +160,7 @@ function ended(state: Now, order: EndedOrder, ctx: Context): void {
   state.status = refused ? "kept" : "exiting";
   if (!refused) return;
   state.reason = "";
-  if (ctx.now.getUTCHours() >= CHECK_HOUR)
-    decide(state, ctx, "你拒绝了平仓，明天 09:00 UTC 再检查");
+  if (ctx.now.getUTCHours() >= CHECK_HOUR) decide(state, ctx, "你拒绝了平仓，下次检查时再看");
 }
 
 // Nothing held.
@@ -236,7 +237,7 @@ async function sell(
   if (found.limit === null || size.lt(row.minSz!))
     return once(state, ctx, "bids", "先不提开仓单", "买价太低，价格合适了再提");
   const why =
-    `09:00 UTC 价格 ${whole(price)} ${right === "P" ? "高于" : "不高于"} 30 天均线 ${whole(average)}，` +
+    `今天检查时价格 ${whole(price)} ${right === "P" ? "高于" : "不高于"} 30 天均线 ${whole(average)}，` +
     `卖${RIGHTS[right]}。标记价 ${plain(mark)}，名义 ${plain(size.mul(unit))} ${COIN}，` +
     `权益 ${equity.toFixed(4)} ${COIN}。${risk(instrument, found.limit)}`;
   const minutes = Math.min(60, Math.max(5, (until - ctx.now.getTime()) / MINUTE));
@@ -245,7 +246,7 @@ async function sell(
   if (!proposed) return;
   state.tries += 1;
   state.status = "openPending";
-  state.decision = `${spoken(ctx)}提出卖出 ${named(instrument)}`;
+  said(state, ctx, `提出卖出 ${named(instrument)}`);
 }
 
 async function settled(state: Now, ctx: Context): Promise<void> {
@@ -278,7 +279,7 @@ async function checkStrike(state: Now, ctx: Context, { instrument }: Held): Prom
   const at = whole(seen.price);
   if (outside(right, strike, seen.price))
     decide(state, ctx, `继续持有：${at} 没有碰到行权价 ${whole(strike)}`);
-  else state.reason = `09:00 UTC 的价格 ${at} 碰到了行权价 ${whole(strike)}`;
+  else state.reason = `今天检查时的价格 ${at} 碰到了行权价 ${whole(strike)}`;
 }
 
 function resume(state: Now): void {
@@ -495,7 +496,7 @@ async function pricesOf(
   const average = averageOf(state.prices, ctx.now.getTime());
   if (average) return { price: new Decimal(state.prices[today(ctx)]!), average };
   if (ctx.now.getTime() - Date.parse(state.due) > CHECK_HOUR * HOUR + 5 * MINUTE)
-    once(state, ctx, "prices", "今天的决策在等价格", "30 天的 09:00 价格还不齐");
+    once(state, ctx, "prices", "今天的决策在等价格", "30 天的检查时价格还不齐");
   return null;
 }
 
@@ -578,10 +579,15 @@ function fillPrice(levels: Level[], size: Decimal): { size: Decimal; limit: Deci
 
 // What it says.
 
+/** What it did about the day, and when; no time is in the words, which the engine writes in UTC. */
+function said(state: Now, ctx: Context, text: string): void {
+  state.decision = text;
+  state.decidedAt = ctx.now.getTime();
+}
 /** The day's decision is made. */
 function decide(state: Now, ctx: Context, text: string): void {
   state.due = "";
-  state.decision = `${spoken(ctx)}${text}`;
+  said(state, ctx, text);
   ctx.log(text);
 }
 function rest(state: Now, ctx: Context, text: string): void {
@@ -615,9 +621,6 @@ function dayOf(at: number): string {
 }
 function today(ctx: Context): string {
   return dayOf(ctx.now.getTime());
-}
-function spoken(ctx: Context): string {
-  return `${ctx.now.getUTCMonth() + 1} 月 ${ctx.now.getUTCDate()} 日`;
 }
 function parts(instrument: string): { day: string; strike: Decimal; right: Right } {
   const [, , day, strike, right] = instrument.split("-");
