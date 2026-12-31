@@ -1,5 +1,7 @@
 export interface Env {
   DB: D1Database;
+  /** Where the engine's line is kept. */
+  HUB: DurableObjectNamespace<import("./hub.ts").Hub>;
   RP_ID: string;
   ORIGIN: string;
   SETUP_HASH: string;

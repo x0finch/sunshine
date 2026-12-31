@@ -12,6 +12,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
+import { nudge } from "./line.ts";
 import { signer } from "./passkeys.ts";
 import { move } from "./state.ts";
 
@@ -73,7 +74,10 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
           ),
         ];
   await env.DB.batch([insert, ...keep]);
-  if (!ANSWERED_HERE.has(request.kind)) return readRequest(env, request.id);
+  if (!ANSWERED_HERE.has(request.kind)) {
+    await nudge(env);
+    return readRequest(env, request.id);
+  }
   let secret: string | undefined;
   let why = "";
   try {

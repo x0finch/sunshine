@@ -1,4 +1,5 @@
 // What a human sets on the machine. No strategy, agent or page reaches any of it.
+import { LINE } from "@sunshine/shared/link";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -12,6 +13,20 @@ export interface OwnerKey {
 /** How fast it goes, in seconds; what the engine does does not depend on it. */
 export const PACE = {
   sync: 1.5,
+  /** How often it asks while the frontend can tell it by itself that there is something: only to find
+   * what it was not told of, as when telling it failed. What waits there is good for two minutes.
+   * That it is there the line shows. */
+  linked: 60,
+  /** How often it gives its sign of life while it waits for its next call; see serve.ts. */
+  alive: 30,
+  /** How long figures that only moved may wait before the frontend is told, while nobody looks at
+   * them. What a strategy says in words, and whatever follows from something that happened, is
+   * told at once. */
+  figures: 1800,
+  /** How often it asks over its line whether the frontend is there, and how long it waits for the
+   * answer. */
+  ping: 25,
+  pong: 10,
   poll: 2,
   /** The longest a strategy may take over one call. */
   call: 60,
@@ -23,6 +38,8 @@ export const PACE = {
 interface Settings {
   data: string;
   url: string;
+  /** Where its line to the frontend is asked for; without it, at the frontend's own address. */
+  line?: string;
   token: string;
   owner: OwnerKey[];
   rpId: string;
@@ -37,6 +54,7 @@ interface Settings {
 export class Config {
   readonly data: string;
   readonly url: string;
+  readonly line: string;
   readonly token: string;
   readonly owner: readonly OwnerKey[];
   readonly rpId: string;
@@ -49,6 +67,7 @@ export class Config {
   constructor(s: Settings) {
     this.data = s.data;
     this.url = s.url;
+    this.line = s.line ?? s.url.replace(/^http/, "ws") + LINE.path;
     this.token = s.token;
     this.owner = s.owner;
     this.rpId = s.rpId;

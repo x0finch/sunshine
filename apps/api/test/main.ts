@@ -1,8 +1,10 @@
 // The Worker as index.ts is, in a drill: with a clock that can be put forward, so that what the Worker
 // waits half a minute for is not waited for there. Nothing of this is in the Worker itself, and
-// wrangler.jsonc names index.ts, so one that is deployed has no such clock.
+// wrangler.jsonc names worker.ts, so one that is deployed has no such clock.
 import type { Env } from "../src/env.ts";
 import worker from "../src/index.ts";
+
+export { Hub } from "../src/hub.ts";
 
 /** Where a drill says how far ahead the clock is, in milliseconds. */
 const CLOCK = "/api/drill/clock";

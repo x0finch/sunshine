@@ -51,6 +51,8 @@ export class Store {
   readonly now: () => Date;
   /** Says every change of a state. */
   readonly bus = new Bus();
+  /** Called when there is something new to tell the frontend. */
+  reported: () => void = () => {};
   readonly #db: Database;
   #deep = false;
   /** What is to be done once it is all stored. */
@@ -310,6 +312,7 @@ export class Store {
         JSON.stringify(data),
       );
     });
+    this.reported();
   }
 
   /** Moves every report the event concerns; one that is stored at the frontend goes. */

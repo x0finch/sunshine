@@ -29,7 +29,7 @@ const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 
 export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) {
   const out = await build({
-    entryPoints: [at("../src/index.ts")],
+    entryPoints: [at("../src/worker.ts")],
     bundle: true,
     format: "esm",
     target: "es2024",
@@ -49,8 +49,10 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) 
             mainModule: "index.js",
             modules: { "index.js": { type: "esm", contents: out.outputFiles[0]!.text } },
           },
+          exports: { Hub: { type: "durable-object", storage: "sqlite" } },
           env: {
             DB: { type: "d1" },
+            HUB: { type: "durable-object", worker: "api", exportName: "Hub" },
             RP_ID: text("sunshine.test"),
             ORIGIN: text(ORIGIN),
             SETUP_HASH: text(SETUP_HASH),

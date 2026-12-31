@@ -2,7 +2,7 @@ import type { SyncAnswer, SyncBody, Upload } from "@sunshine/shared/records";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
 import { initial } from "@sunshine/shared/machine";
-import { BEAT_MS, move, sweep } from "./state.ts";
+import { BEAT_MS, move, ON_LINE, sweep } from "./state.ts";
 import { anyDue, tell } from "./tell.ts";
 
 export const MAX_SYNC_BYTES = 1_000_000;
@@ -133,14 +133,18 @@ export async function sync(
     for (const u of uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
-  // D1 counts every row written, and the engine calls every second or two.
-  await db
-    .prepare("UPDATE engineLink SET lastSeen = ?1 WHERE id = 'engine' AND lastSeen < ?2")
-    .bind(iso(), iso(Date.now() - BEAT_MS / 3))
-    .run();
-  if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
-    await move(db, "engineLink", "engine", "HEARTBEAT");
-  await sweep(db);
+  const link = await db
+    .prepare(`SELECT state, lastSeen, ${ON_LINE} linked FROM engineLink WHERE id = 'engine'`)
+    .first<{ state: string; linked: number; lastSeen: string }>();
+  // On its line the engine shows that it is there without this, and calls seldom. Without one it
+  // calls every second or two: D1 counts every row written, so this is noted every ten seconds, and
+  // what has a time is looked at as often as it calls.
+  if (!link?.linked) {
+    if ((link?.lastSeen ?? "") < iso(Date.now() - BEAT_MS / 3))
+      await db.prepare("UPDATE engineLink SET lastSeen = ? WHERE id = 'engine'").bind(iso()).run();
+    await sweep(db);
+  }
+  if (link?.state === "offline") await move(db, "engineLink", "engine", "HEARTBEAT");
   // A few requests at a time, for each answer is stored with several questions of its own. A stop
   // goes before whatever else waits.
   const [requests, packages, due] = await db.batch<Record<string, string | null>>([

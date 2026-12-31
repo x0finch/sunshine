@@ -1,6 +1,6 @@
 // What the parts of running strategies have in common: the engine's other parts, the processes that
 // live now, and the few things each of them does with a run.
-import type { Message } from "@sunshine/shared/records";
+import type { Message, StrategyRecord } from "@sunshine/shared/records";
 import { kindOf, trades } from "@sunshine/strategy/package";
 import type { Box } from "../box/box.ts";
 import type { Config } from "../config.ts";
@@ -11,6 +11,7 @@ import type { Store } from "../store/store.ts";
 import type { Thing } from "../store/things.ts";
 import { Bell, iso, Tasks } from "../util.ts";
 import type { Versions } from "../versions/versions.ts";
+import { Telling, type Told } from "./telling.ts";
 
 export type Run = Thing<"strategyRun">;
 export interface Live {
@@ -41,6 +42,8 @@ export class Held {
   readonly live = new Map<string, Live>();
   /** Rings when a command came to something. */
   readonly came = new Bell();
+  /** What is said of each strategy when. */
+  readonly telling: Telling;
 
   constructor(
     ...[store, config, versions, orders, notices, keys]: [
@@ -58,6 +61,7 @@ export class Held {
     this.orders = orders;
     this.notices = notices;
     this.keys = keys;
+    this.telling = new Telling(config.pace.figures * 1000);
   }
 
   get(id: string): Run | null {
@@ -74,12 +78,13 @@ export class Held {
     return this.store.get(machine, id) ?? this.store.create(machine, id, {});
   }
 
-  report(run: Run): void {
+  /** Says how a strategy stands, when it is time to (telling.ts). */
+  report(run: Run, told: Told = "now"): void {
     const d = run.data;
     const m = d.manifest;
     const { name } = m;
     const { version, params, keys } = d;
-    this.store.report("strategy", {
+    const record: StrategyRecord = {
       id: run.id,
       state: run.state,
       opens: this.store.get("opensSwitch", run.id)?.state ?? "open",
@@ -93,6 +98,24 @@ export class Held {
       funds: d.funds && { ...d.funds, now: d.has },
       // What keeps it from trading although it runs.
       trouble: this.keys.problem(m, d.keys),
+    };
+    const { report, updatedAt: _, funds, overview, ...rest } = record;
+    // In words: everything but its state as it keeps it, and of what stands on the overview what is
+    // no number.
+    const inWords = overview.map((o) => (typeof o.value === "number" ? null : o.value));
+    const standing = {
+      words: JSON.stringify([rest, inWords]),
+      figures: JSON.stringify([report, funds, overview]),
+    };
+    const at = this.store.now().getTime();
+    if (!this.telling.due(run.id, standing, told, at)) return;
+    const waiting = this.telling.said(run.id, standing, at);
+    this.store.tx(() => {
+      this.store.report("strategy", record);
+      for (const [figure, point] of waiting.figures)
+        this.store.report("metric", { strategy: run.id, name: figure, ...point });
+      if (waiting.version !== null)
+        this.versions.report(this.store.the("packageVersion", waiting.version));
     });
   }
 

@@ -3,10 +3,12 @@ import appStart from "../../../contracts/machines/appStart.json" with { type: "j
 import command from "../../../contracts/machines/command.json" with { type: "json" };
 import confirmDialog from "../../../contracts/machines/confirmDialog.json" with { type: "json" };
 import emergencyStop from "../../../contracts/machines/emergencyStop.json" with { type: "json" };
+import engineLine from "../../../contracts/machines/engineLine.json" with { type: "json" };
 import engineLink from "../../../contracts/machines/engineLink.json" with { type: "json" };
 import exchangeKey from "../../../contracts/machines/exchangeKey.json" with { type: "json" };
 import faultNotice from "../../../contracts/machines/faultNotice.json" with { type: "json" };
 import keySheet from "../../../contracts/machines/keySheet.json" with { type: "json" };
+import line from "../../../contracts/machines/line.json" with { type: "json" };
 import keyUse from "../../../contracts/machines/keyUse.json" with { type: "json" };
 import newerDraft from "../../../contracts/machines/newerDraft.json" with { type: "json" };
 import newVersion from "../../../contracts/machines/newVersion.json" with { type: "json" };
@@ -44,11 +46,13 @@ export const MACHINES = {
   command,
   confirmDialog,
   emergencyStop,
+  engineLine,
   engineLink,
   exchangeKey,
   faultNotice,
   keySheet,
   keyUse,
+  line,
   newerDraft,
   newVersion,
   notice,
@@ -78,11 +82,13 @@ export type MachineName =
   | "command"
   | "confirmDialog"
   | "emergencyStop"
+  | "engineLine"
   | "engineLink"
   | "exchangeKey"
   | "faultNotice"
   | "keySheet"
   | "keyUse"
+  | "line"
   | "newerDraft"
   | "newVersion"
   | "notice"

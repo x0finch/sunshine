@@ -5,7 +5,7 @@ import { markOf, watch } from "./watchdog.ts";
 
 /** Seconds. Between two signs of life it does one request or one call to the console, and each call
  * to an exchange or the console is given up after 10 or 20. */
-const HANGS_AFTER = 120;
+export const HANGS_AFTER = 120;
 
 export async function serve(engine: Engine): Promise<void> {
   engine.turned = watch(HANGS_AFTER, markOf(engine.config.data));

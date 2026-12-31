@@ -51,6 +51,11 @@ export class Runs {
   report(run: Run): void {
     this.#held.report(run);
   }
+  /** Somebody looks at it, or reads a list it is on: says how it stands. */
+  show(id: string, how: "asked" | "glanced"): void {
+    const run = this.#held.get(id);
+    if (run !== null) this.#held.report(run, how);
+  }
   trouble(id: string, said: Pick<Message, "what" | "of" | "lines">, about?: string): void {
     this.#held.trouble(id, said, about);
   }
