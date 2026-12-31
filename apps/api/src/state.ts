@@ -5,7 +5,7 @@ import { CHANGED, first, type Db, type Statement } from "./db.ts";
 import { iso } from "./env.ts";
 import {
   agents,
-  challenges,
+  apikey,
   engineLine,
   engineLink,
   logs,
@@ -13,14 +13,15 @@ import {
   phones,
   pushes,
   requests,
-  sessions,
+  session,
   transitions,
-  users,
+  user,
+  verification,
 } from "./schema.ts";
 
 /** Where each of the frontend's own machines keeps its state, under the name `id`. */
 const TABLE = {
-  viewer: users,
+  viewer: user,
   agent: agents,
   request: requests,
   engineLink,
@@ -70,16 +71,28 @@ export async function move(
           ),
         ]
       : []),
+    ...ended(db, machine, id, next),
   ]);
   if (!changed.meta.changes) return null;
-  if (next.effects.includes("endSessions"))
-    await db.delete(sessions).where(eq(sessions.userId, id));
-  if (next.effects.includes("revokeCredential"))
-    await db
-      .update(agents)
-      .set({ credentialHash: sql`'revoked:' || id` })
-      .where(eq(agents.id, id));
   return next.state;
+}
+
+/** What a move ends, stored with the move: somebody's sessions, an agent's credential. Each goes by
+ * the state it follows from and not by `CHANGED`, so that one that finds nothing to end does not
+ * keep the next from being done; they come last, so that they keep nothing else from it either. */
+function ended(
+  db: Db,
+  machine: Owned,
+  id: string,
+  next: { state: string; effects: string[] },
+): Statement[] {
+  const moved = sql`(SELECT state FROM ${TABLE[machine]} WHERE id = ${id}) = ${next.state}`;
+  const out: Statement[] = [];
+  if (next.effects.includes("endSessions"))
+    out.push(db.delete(session).where(and(eq(session.userId, id), moved)));
+  if (next.effects.includes("revokeCredential"))
+    out.push(db.delete(apikey).where(and(eq(apikey.referenceId, id), moved)));
+  return out;
 }
 
 /** A release restarts the engine, which is no news; what lasts longer is. */
@@ -110,7 +123,8 @@ export const BEAT_MS = 30_000;
 const ANSWER_MS = 15_000;
 
 /** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
- * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four,
+ * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs up to
+ * four (the state, the move, its line of history and what it ends),
  * and the one every five minutes sends a message too. */
 export async function sweep(db: Db, at = Date.now()): Promise<void> {
   const late = iso(at);
@@ -121,9 +135,9 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
       .where(and(eq(requests.state, "waiting"), lt(requests.deadline, iso(at - ANSWER_MS))))
       .limit(2),
     db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.state, "invited"), lt(users.deadline, late)))
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.state, "invited"), lt(user.deadline, late)))
       .limit(1),
     db
       .select({ id: agents.id })
@@ -151,8 +165,8 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
   await db.batch([
-    db.delete(sessions).where(lt(sessions.expiresAt, iso(at))),
-    db.delete(challenges).where(lt(challenges.expiresAt, iso(at))),
+    db.delete(session).where(lt(session.expiresAt, new Date(at))),
+    db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,

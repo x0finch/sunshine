@@ -1,6 +1,7 @@
 import { Mark } from "@sunshine/kit/mark";
 import { exchangeName, summaryOf, titleOfOrder } from "@sunshine/capabilities/sign";
 import { label } from "@sunshine/shared/machine";
+import { numbered } from "@sunshine/shared/versions";
 import { priceOf } from "@sunshine/capabilities/sign";
 import type { OrderRecord } from "@sunshine/shared/records";
 import { useQuery } from "@tanstack/react-query";
@@ -125,7 +126,7 @@ function Order() {
           <Chip to={`/strategies/${o.strategy}`}>
             <span className="truncate">{shown.strategy}</span>
           </Chip>
-          <Chip dim>v{o.version.split("@")[1]}</Chip>
+          {data.version && <Chip dim>{numbered(data.version)}</Chip>}
           <Chip dim>
             {exchangeName(shown.capability)}，{shown.account}
           </Chip>

@@ -1,0 +1,32 @@
+{
+  "description": "The engine's session with the frontend. The engine shows its credential and is given a session, with which its calls and its line come; the credential itself goes over the wire only then. Shown again when the frontend takes the session no more.",
+  "owner": "engine",
+  "scope": "one, kept in memory",
+  "initial": "none",
+  "states": {
+    "none": {
+      "label": "没有会话",
+      "meaning": "It has no session. Before its next call it asks for one."
+    },
+    "asking": {
+      "label": "正在登录",
+      "meaning": "It showed its credential and has no answer yet. Whatever calls meanwhile waits for the same answer."
+    },
+    "held": {
+      "label": "已登录",
+      "meaning": "It has a session and calls with it."
+    }
+  },
+  "events": {
+    "ASKED": "The engine shows its credential.",
+    "GIVEN": "The frontend gave a session.",
+    "NOT_GIVEN": "The frontend gave none, or did not answer.",
+    "REFUSED": "The frontend turned away a call that came with the session."
+  },
+  "transitions": [
+    { "from": ["none"], "on": "ASKED", "to": "asking" },
+    { "from": ["asking"], "on": "GIVEN", "to": "held" },
+    { "from": ["asking"], "on": "NOT_GIVEN", "to": "none" },
+    { "from": ["held"], "on": "REFUSED", "to": "none" }
+  ]
+}

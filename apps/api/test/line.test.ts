@@ -9,6 +9,7 @@ import {
   add,
   ask,
   ENGINE,
+  post,
   request,
   setUp,
   start,
@@ -59,6 +60,32 @@ it("only the engine opens a line, and only as a WebSocket", async () => {
   const open = await line();
   expect(open.status).toBe(101);
   open.ws!.close();
+});
+
+it("a line is given by the database as it stands, never by what a browser would remember", async () => {
+  // A session of its own, so that ending it ends no other test's.
+  const given = await w.call("/engine/session", { method: "POST", as: ENGINE });
+  const { token: session } = (await given.json()) as { token: string };
+  // The engine is sent nothing to keep.
+  const body = post({ uploads: [], after: 0 });
+  const synced = await w.call("/engine/sync", { ...body, as: session });
+  expect(synced.status).toBe(200);
+  expect(synced.headers.getSetCookie()).toEqual([]);
+  // Whoever held its session as a browser holds one would be given what to remember of it.
+  const token = `__Secure-sunshine.session_token=${encodeURIComponent(session)}`;
+  const read = await w.call("/api/me", { headers: { cookie: token } });
+  const remembered = read.headers.getSetCookie().find((c) => c.includes("session_data="));
+  expect(remembered).toBeDefined();
+  const cookie = `${token}; ${remembered!.split(";")[0]}`;
+  const open = await w.call(LINE.path, { headers: { cookie, upgrade: "websocket" } });
+  expect(open.status).toBe(101);
+  (open as unknown as { webSocket: WebSocket }).webSocket.accept();
+  (open as unknown as { webSocket: WebSocket }).webSocket.close();
+  // The session over, as when a release comes with another credential: no line, whatever is
+  // remembered.
+  await w.db.prepare("DELETE FROM session WHERE token = ?").bind(session.split(".")[0]).run();
+  const after = await w.call(LINE.path, { headers: { cookie, upgrade: "websocket" } });
+  expect(after.status).toBe(401);
 });
 
 it("the engine is told at once of what waits for it, and of nothing that does not", async () => {

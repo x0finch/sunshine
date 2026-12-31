@@ -2,14 +2,13 @@ import { Mark } from "@sunshine/kit/mark";
 import { label } from "@sunshine/shared/machine";
 import {
   buttonsOf,
-  every,
   paramsOf,
   PLATFORM_COMMANDS,
   trades,
   writtenIn,
-  type Manifest,
 } from "@sunshine/strategy/package";
 import type { StrategyRecord } from "@sunshine/shared/records";
+import { numbered } from "@sunshine/shared/versions";
 import type { Board } from "@sunshine/shared/views";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -19,14 +18,14 @@ import { z } from "zod";
 import { queries, useOwner } from "@/api";
 import { useAsk, type Ask } from "@/parts/confirm";
 import { PAGES, StrategyMenu, type Page } from "@/parts/strategy-menu";
-import { Chip, Chips, Failed, Label, Loading, Row, Thing, Warn } from "@/parts/frame";
+import { Chip, Chips, Failed, Label, Loading, Row, Thing, Tick, Warn } from "@/parts/frame";
 import { Button } from "@/parts/controls";
 import { GrayRows } from "@/parts/opening";
 import { OrderRow } from "@/parts/rows";
 import { Sheets } from "@/parts/sheet";
 import { OwnPage } from "@/parts/own-page";
 import { type Value } from "@/parts/value";
-import { ago, isStopped, STANDING, standing } from "@/words";
+import { ago, isLate, isStopped, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
@@ -109,9 +108,8 @@ function Strategy() {
   }
   const s = data.strategy;
   const paused = !!s && pausedNow(s, board);
-  // Said only once a call or two were missed: while all is well it would always be "just now".
-  const late =
-    !!s?.updatedAt && dataUpdatedAt - Date.parse(s.updatedAt) > (2 * beat(manifest) + 60) * 1000;
+  const runs = data.versions.find((v) => v.id === s?.version);
+  const late = !!s && isLate(s, dataUpdatedAt);
   const to = (which?: Page) =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const readOnly = !owner || !s || ["finishing", "off"].includes(s.state);
@@ -129,10 +127,17 @@ function Strategy() {
             {s.state === "running" && s.health === "failing" && (
               <Chip warn>{label("strategyHealth", s.health)}</Chip>
             )}
-            <Chip dim to={`/versions/${encodeURIComponent(s.version)}`}>
-              v{s.version.split("@")[1]}
-            </Chip>
-            {late && <Chip dim>{ago(s.updatedAt)}更新</Chip>}
+            {runs && (
+              <Chip dim to={`/versions/${encodeURIComponent(runs.id)}`}>
+                {numbered(runs)}
+              </Chip>
+            )}
+            {/* Always there, so that it stands in one place; it warns once it is a day old. */}
+            {s.updatedAt && (
+              <Chip dim={!late} warn={late}>
+                <Tick f={() => `${ago(s.updatedAt)}更新`} />
+              </Chip>
+            )}
           </Chips>
         )}
         {s && s.state !== "off" && s.trouble && (
@@ -181,9 +186,6 @@ function Strategy() {
   );
 }
 
-/** The seconds between two of its calls, whatever else calls it. */
-const beat = (m: Manifest): number =>
-  Math.min(86_400, ...Object.values(m.actions).flatMap((a) => (a.every ? [every(a.every)] : [])));
 /** Where it stands, in its own words: what it puts on the overview. */
 const saysOf = (s: StrategyRecord): string[] =>
   s.overview.flatMap((o) => (typeof o.value === "string" && o.value ? [o.value] : []));

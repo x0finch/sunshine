@@ -26,6 +26,7 @@ export const order = (id: string, state: string): OrderRecord => ({
 
 export const version = (change: Partial<VersionRecord> = {}): VersionRecord & { type: string } => ({
   ...{ id: "v2", package: "trader", name: "试单", n: 2, release: null, state: "submitted" },
+  draft: { of: 1, nth: 1 },
   ...{ hash: "", author: "agent", base: "v1", note: "", createdAt: "2026-12-30T08:00:00.000Z" },
   ...{ blocked: "", display: false, dropped: [], result: null, type: "code" },
   ...change,

@@ -23,6 +23,7 @@ import { and, desc, eq, gte, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { messageOf, type Said } from "./messages.ts";
+import { spkiOf } from "./passkeys.ts";
 import {
   agents,
   engineLink,
@@ -30,11 +31,11 @@ import {
   logs as logLines,
   metrics as figures,
   notices as said,
-  passkeys,
+  passkey,
   records,
   requests,
   transitions,
-  users,
+  user,
   versions,
 } from "./schema.ts";
 import { ON_LINE, sweep } from "./state.ts";
@@ -46,6 +47,7 @@ const VERSION = {
     "name",
   ),
   ...{ type: versions.type, n: versions.n, release: versions.release, state: versions.state },
+  ...{ draftOf: versions.draftOf, draftNth: versions.draftNth },
   ...{ hash: versions.hash, author: versions.author, base: versions.base, note: versions.note },
   ...{ createdAt: versions.createdAt, blocked: versions.blocked, dropped: versions.dropped },
   ...{ result: versions.result, display: versions.display },
@@ -53,9 +55,26 @@ const VERSION = {
 /** Of the drafts of a strategy that wait, the one handed in last: where the owner begins. */
 const WAITS = sql`${versions.state} = 'submitted' AND ${versions.n} = (SELECT MAX(n) FROM ${versions} o
   WHERE o.package = ${versions.package} AND o.state = 'submitted')`;
-type VersionRow = Omit<VersionRecord, "dropped"> & { dropped: string; type: string };
-const version = (r: VersionRow): VersionRecord & { type: string } => ({
+/** What a draft is called, as its two columns have it. */
+interface Round {
+  draftOf: number | null;
+  draftNth: number | null;
+}
+type VersionRow = Omit<VersionRecord, "dropped" | "draft"> & {
+  dropped: string;
+  type: string;
+} & Round;
+const draftOf = ({ draftOf: of, draftNth: nth }: Round): VersionRecord["draft"] =>
+  of === null || nth === null ? null : { of, nth };
+const version = ({
+  draftOf: of,
+  draftNth: nth,
+  ...r
+}: VersionRow): VersionRecord & {
+  type: string;
+} => ({
   ...r,
+  draft: draftOf({ draftOf: of, draftNth: nth }),
   dropped: JSON.parse(r.dropped) as string[],
 });
 const versionsWhere = (db: Db, where: SQL | undefined) =>
@@ -114,7 +133,7 @@ export async function board(env: Env): Promise<Board> {
       .limit(1),
     db.all<{ known: number }>(
       sql`SELECT 1 known FROM ${records} e, json_each(e.data, '$.owner') k
-            JOIN ${passkeys} p ON p.id = k.value JOIN ${users} u ON u.id = p.userId
+            JOIN ${passkey} p ON p.credentialID = k.value JOIN ${user} u ON u.id = p.userId
           WHERE e.kind = 'engine' AND u.role = 'owner' LIMIT 1`,
     ),
   ]);
@@ -187,21 +206,31 @@ export async function orders(env: Env, strategy: string | null): Promise<OrderRe
 export async function order(env: Env, id: string): Promise<OrderPage> {
   const db = dbOf(env);
   await sweep(db);
-  const [o, s, e, link, signed] = await db.batch([
+  const asks = sql`(SELECT data ->> '$.version' FROM ${records} WHERE kind = 'order' AND id = ${id})`;
+  const [o, asker, s, e, link, signed] = await db.batch([
     db
       .select({ data: records.data })
       .from(records)
       .where(and(eq(records.kind, "order"), eq(records.id, id))),
+    db
+      .select({
+        release: versions.release,
+        ...{ draftOf: versions.draftOf, draftNth: versions.draftNth },
+      })
+      .from(versions)
+      .where(eq(versions.id, asks)),
     steps(db, "order", id),
     recordsOf(db, "engine"),
     db.select({ state: engineLink.state }).from(engineLink),
     db.all<{ target: string }>(sql`${SIGNED} AND target = ${id}`),
   ]);
   const found = data<OrderRecord>(o)[0];
+  const asked = asker[0];
   if (found === undefined) throw new Refusal(404, "没有这张订单");
   const engine = data<EngineRecord>(e)[0] ?? null;
   return {
     order: found,
+    version: asked === undefined ? null : { release: asked.release, draft: draftOf(asked) },
     steps: s satisfies Transition[],
     sealKey: engine?.sealKey ?? "",
     engine,
@@ -382,12 +411,12 @@ export async function people(env: Env): Promise<People> {
   const db = dbOf(env);
   await sweep(db);
   const [owner, ownerKeys, added, viewers] = await db.batch([
-    db.select({ name: users.name }).from(users).where(eq(users.role, "owner")),
+    db.select({ name: user.name }).from(user).where(eq(user.role, "owner")),
     db
-      .select({ id: passkeys.id, spki: passkeys.spki })
-      .from(passkeys)
-      .innerJoin(users, eq(users.id, passkeys.userId))
-      .where(eq(users.role, "owner")),
+      .select({ id: passkey.credentialID, publicKey: passkey.publicKey })
+      .from(passkey)
+      .innerJoin(user, eq(user.id, passkey.userId))
+      .where(eq(user.role, "owner")),
     db
       .select({
         ...{ id: agents.id, name: agents.name, state: agents.state, createdAt: agents.createdAt },
@@ -401,10 +430,17 @@ export async function people(env: Env): Promise<People> {
       .from(agents)
       .orderBy(agents.createdAt),
     db
-      .select({ id: users.id, name: users.name, state: users.state, createdAt: users.createdAt })
-      .from(users)
-      .where(eq(users.role, "viewer"))
-      .orderBy(users.createdAt),
+      .select({ id: user.id, name: user.name, state: user.state, createdAt: user.createdAt })
+      .from(user)
+      .where(eq(user.role, "viewer"))
+      .orderBy(user.createdAt),
   ]);
-  return { owner: { name: owner[0]!.name, keys: ownerKeys }, agents: added, viewers };
+  return {
+    owner: {
+      name: owner[0]!.name,
+      keys: ownerKeys.map((k) => ({ id: k.id, spki: spkiOf(k.publicKey) })),
+    },
+    agents: added,
+    viewers: viewers.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() })),
+  };
 }

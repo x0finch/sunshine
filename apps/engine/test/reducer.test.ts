@@ -242,7 +242,13 @@ play("drafts wait side by side, and approving one forgets those before it", asyn
   // A newer one closes nothing: each of them can still be approved.
   expect([first, second, third].map((id) => said(id)?.state)).toEqual(Array(3).fill("submitted"));
   expect(said(second)?.release).toBeNull();
+  // Each is a draft of the version it would be, the second, counted from one.
+  const rounds = () => [first, second, third].map((id) => said(id)?.draft);
+  await s.until(() => said(third)?.draft);
+  expect(rounds()).toEqual([1, 2, 3].map((nth) => ({ of: 2, nth })));
   expect(await s.ask("rejectVersion", first)).toMatchObject(DONE);
+  // One that was rejected keeps its number: the next would be the fourth.
+  expect(rounds()).toEqual([1, 2, 3].map((nth) => ({ of: 2, nth })));
 
   // The one looked at is the one put on, which is not the last.
   expect(await s.approve(second)).toMatchObject(DONE);
@@ -253,6 +259,10 @@ play("drafts wait side by side, and approving one forgets those before it", asyn
   await s.until(() => said(first)?.state === "dropped");
   expect((await s.approve(first)).text).toContain("引擎没有这个版本");
   expect(said(third)).toMatchObject({ state: "submitted", release: null });
+  // A version has no number as a draft, and the count begins anew for the next one.
+  expect(said(second)?.draft).toBeNull();
+  await s.until(() => said(third)?.draft?.of === 3);
+  expect(said(third)?.draft).toEqual({ of: 3, nth: 1 });
 
   expect(await s.approve(third)).toMatchObject(DONE);
   await s.until(() => said(third)?.release === 3);

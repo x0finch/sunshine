@@ -5,7 +5,8 @@ export interface Env {
   RP_ID: string;
   ORIGIN: string;
   SETUP_HASH: string;
-  ENGINE_HASH: string;
+  /** What Better Auth signs its cookies with. */
+  BETTER_AUTH_SECRET: string;
   TELEGRAM_URL: string;
   TELEGRAM_CHAT: string;
   TELEGRAM_TOKEN: string;

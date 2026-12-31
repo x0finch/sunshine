@@ -76,7 +76,14 @@ it("a viewer sees the same and can do nothing", async () => {
   await d.owner.go("/people");
   await d.owner.confirm("移除 林晓", "移除");
   await d.owner.sees("已移除");
-  // The page he had open goes too, by itself.
+  // From that moment he changes nothing: a write asks the database who he is.
+  const out = await viewer.page.evaluate(
+    async () => (await fetch("/api/requests", { method: "POST", body: "{}" })).status,
+  );
+  expect(out).toBe(401);
+  // His browser remembers who he was for a few minutes, the owner's choice, and reads on for as
+  // long. Once it no longer does, the page he had open goes too, by itself.
+  await viewer.page.context().clearCookies({ name: /session_data/ });
   await viewer.page.waitForURL("**/login**");
   await viewer.page.context().close();
 });

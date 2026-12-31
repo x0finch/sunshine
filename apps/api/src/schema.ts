@@ -17,53 +17,144 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 
-export const users = sqliteTable(
-  "users",
+const time = () => integer({ mode: "timestamp_ms" });
+const flag = () => integer({ mode: "boolean" });
+
+// Better Auth's own, by the names it asks for them: who somebody is, is its to say (auth.ts). Its
+// times are numbers, milliseconds; the frontend's own are text.
+
+/** The owner, who looks on, and the engine. Nobody has an address: it is made of the id. */
+export const user = sqliteTable(
+  "user",
   {
     id: text().primaryKey(),
-    role: text({ enum: ["owner", "viewer"] }).notNull(),
     name: text().notNull(),
+    email: text().notNull().unique(),
+    emailVerified: flag().notNull().default(false),
+    image: text(),
+    createdAt: time().notNull(),
+    updatedAt: time().notNull(),
+    role: text({ enum: ["owner", "viewer", "engine"] }).notNull(),
+    /** How one who looks on stands: the machine `viewer`. */
     state: text().notNull(),
     inviteHash: text().unique(),
     deadline: text(),
-    createdAt: text().notNull(),
   },
   (t) => [
-    uniqueIndex("one_owner")
+    uniqueIndex("user_one_owner")
       .on(t.role)
       .where(sql`role = 'owner'`),
   ],
 );
 
-export const passkeys = sqliteTable("passkeys", {
+export const session = sqliteTable(
+  "session",
+  {
+    id: text().primaryKey(),
+    expiresAt: time().notNull(),
+    token: text().notNull().unique(),
+    createdAt: time().notNull(),
+    updatedAt: time().notNull(),
+    ipAddress: text(),
+    userAgent: text(),
+    userId: text()
+      .notNull()
+      .references(() => user.id),
+  },
+  (t) => [index("session_user").on(t.userId)],
+);
+
+/** For ways of signing in that nobody has here. */
+export const account = sqliteTable("account", {
   id: text().primaryKey(),
+  accountId: text().notNull(),
+  providerId: text().notNull(),
   userId: text()
     .notNull()
-    .references(() => users.id),
-  publicKey: text().notNull(),
-  spki: text().notNull(),
-  createdAt: text().notNull(),
+    .references(() => user.id),
+  accessToken: text(),
+  refreshToken: text(),
+  idToken: text(),
+  accessTokenExpiresAt: time(),
+  refreshTokenExpiresAt: time(),
+  scope: text(),
+  password: text(),
+  createdAt: time().notNull(),
+  updatedAt: time().notNull(),
 });
 
-export const sessions = sqliteTable("sessions", {
-  hash: text().primaryKey(),
-  userId: text()
-    .notNull()
-    .references(() => users.id),
-  expiresAt: text().notNull(),
-});
+/** What is asked of a passkey and waits for its answer. */
+export const verification = sqliteTable(
+  "verification",
+  {
+    id: text().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: time().notNull(),
+    createdAt: time().notNull(),
+    updatedAt: time().notNull(),
+  },
+  (t) => [index("verification_identifier").on(t.identifier)],
+);
 
-export const challenges = sqliteTable("challenges", {
-  challenge: text().primaryKey(),
-  purpose: text().notNull(),
-  expiresAt: text().notNull(),
-});
+export const passkey = sqliteTable(
+  "passkey",
+  {
+    /** Of Better Auth's making; the credential's own name for one from before it. */
+    id: text().primaryKey(),
+    name: text(),
+    /** The key as the authenticator gave it, in base64. */
+    publicKey: text().notNull(),
+    userId: text()
+      .notNull()
+      .references(() => user.id),
+    /** What the frontend's own tables and the engine know a passkey by. */
+    credentialID: text().notNull().unique(),
+    counter: integer().notNull(),
+    deviceType: text().notNull(),
+    backedUp: flag().notNull(),
+    transports: text(),
+    createdAt: time(),
+    aaguid: text(),
+  },
+  (t) => [index("passkey_user").on(t.userId)],
+);
+
+/** The credentials of agents and of the engine, of each its hash. */
+export const apikey = sqliteTable(
+  "apikey",
+  {
+    id: text().primaryKey(),
+    configId: text().notNull().default("default"),
+    name: text(),
+    start: text(),
+    prefix: text(),
+    key: text().notNull(),
+    /** Whose it is: an agent's id, or `engine`. */
+    referenceId: text().notNull(),
+    refillInterval: integer(),
+    refillAmount: integer(),
+    lastRefillAt: time(),
+    enabled: flag().notNull().default(true),
+    rateLimitEnabled: flag().notNull().default(false),
+    rateLimitTimeWindow: integer(),
+    rateLimitMax: integer(),
+    requestCount: integer().notNull().default(0),
+    remaining: integer(),
+    lastRequest: time(),
+    expiresAt: time(),
+    createdAt: time().notNull(),
+    updatedAt: time().notNull(),
+    permissions: text(),
+    metadata: text(),
+  },
+  (t) => [index("apikey_key").on(t.key), index("apikey_reference").on(t.referenceId)],
+);
 
 export const agents = sqliteTable("agents", {
   id: text().primaryKey(),
   name: text().notNull(),
   state: text().notNull(),
-  credentialHash: text().notNull().unique(),
   deadline: text().notNull(),
   createdAt: text().notNull(),
 });
@@ -189,6 +280,9 @@ export const versions = sqliteTable(
     rev: integer().notNull().default(0),
     display: integer({ mode: "boolean" }).notNull().default(false),
     release: integer(),
+    /** For a draft: the version it would be, and which draft of that one it is. */
+    draftOf: integer(),
+    draftNth: integer(),
   },
   (t) => [
     unique().on(t.package, t.n),

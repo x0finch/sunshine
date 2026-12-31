@@ -9,7 +9,7 @@
 # human filled in:
 #   CONSOLE_URL, CONSOLE_ORIGIN  the console's address, twice the same outside a rehearsal
 #   RP_ID                        the domain the owner's passkey belongs to
-#   ENGINE_TOKEN                 the text whose SHA-256 is the Worker's ENGINE_HASH
+#   ENGINE_TOKEN                 its credential; the frontend keeps the SHA-256 of it
 #   OWNER_KEYS                   copied from the console's page 用户
 #   HEARTBEAT_URL                a dead-man's switch such as healthchecks.io
 #   TRADING_ENABLED              fly.toml turns it on; without it no order is sent

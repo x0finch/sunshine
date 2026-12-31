@@ -42,6 +42,7 @@ describe("why nothing was signed", () => {
 describe("what stands in the way of signing an order", () => {
   const page = (change: Partial<OrderPage> = {}): OrderPage => ({
     order: order("a", "waiting"),
+    version: { release: 1, draft: null },
     ...{ steps: [], sealKey: "", link: "online", signed: false },
     engine: { stop: "normal", sealKey: "", version: "1" },
     now: "2026-12-30T08:00:00.000Z",

@@ -11,12 +11,17 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@better-auth/api-key": "1.7.32",
+    "@better-auth/drizzle-adapter": "1.7.32",
+    "@better-auth/passkey": "1.7.32",
+    "@better-auth/utils": "0.5.3",
     "@block65/webcrypto-web-push": "^2.0.0",
     "@modelcontextprotocol/server": "^2.5.0",
-    "@simplewebauthn/server": "^14.2.1",
+    "@simplewebauthn/server": "13.3.3",
     "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
     "@sunshine/strategy": "workspace:*",
+    "better-auth": "1.7.32",
     "drizzle-orm": "1.0.0-rc.6",
     "hono": "^5.0.4",
     "zod": "catalog:"

@@ -13,6 +13,7 @@ import type {
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
 import {
+  cookieOf,
   add,
   ask,
   ENGINE,
@@ -26,6 +27,8 @@ import {
   tool,
   type Session,
   type Worker,
+  later,
+  writes,
 } from "./worker.ts";
 
 let w: Worker;
@@ -76,6 +79,8 @@ describe("who may do what", () => {
       "/api/setup",
       "/api/invite/options",
       "/api/invite",
+      // The engine's signing in, with its credential.
+      "/engine/session",
     ]);
     for (const r of ROUTES.filter((r) => r.method === "post" && !open.has(r.path)))
       expect([["owner"], ["engine"], ["agent"]]).toContainEqual(r.roles);
@@ -119,8 +124,10 @@ describe("who may do what", () => {
     const guest = await join(w, await add(w, owner, "invite", "走了的人"));
     expect((await w.call("/api/board", { as: guest })).status).toBe(200);
     expect((await w.call("/api/session/end", { ...post({}), as: guest })).status).toBe(200);
-    // The cookie it had is worth nothing now, also to whoever kept a copy.
-    expect((await w.call("/api/board", { as: guest })).status).toBe(401);
+    // The cookie it had changes nothing any more, also for whoever kept a copy; and reads nothing
+    // once the few minutes are over for which a browser remembers who it was.
+    expect((await writes(w, guest)).status).toBe(401);
+    expect((await w.call("/api/board", { as: later(guest) })).status).toBe(401);
   });
   it("an invitation is used once", async () => {
     const token = await add(w, owner, "invite", "Ken");
@@ -540,6 +547,34 @@ describe("an order the owner signed", () => {
     expect(await list("?strategy=")).toEqual(every);
     expect(await list("?strategy=nobody")).toEqual([]);
   });
+  it("is called by the version that asked for it, as that version is called everywhere", async () => {
+    const files = watcher();
+    const manifest = { ...JSON.parse(files["manifest.json"]!), id: "asker", name: "提单的" };
+    const sent = { ...files, "manifest.json": JSON.stringify(manifest) };
+    // Two drafts, and the owner approved the second: it is the first version.
+    for (const note of ["第一稿的说明", "第二稿的说明"]) {
+      const code = `${files["strategy.ts"]}// ${note}\n`;
+      await tool(w, agent, "submit_package", { files: { ...sent, "strategy.ts": code }, note });
+    }
+    const said = { blocked: "", dropped: [], result: null, display: false };
+    const at = new Date().toISOString();
+    const order = { strategy: "asker", state: "waiting", createdAt: at };
+    await sync(w, [
+      {
+        rev: rev++,
+        kind: "version",
+        data: { id: "asker@2", state: "current", release: 1, ...said },
+      },
+      { rev: rev++, kind: "order", data: { ...order, id: "asked-1", version: "asker@2" } },
+      { rev: rev++, kind: "order", data: { ...order, id: "asked-2", version: "asker@9" } },
+    ]);
+    const page = (id: string) => json<OrderPage>(w.call(`/api/orders/${id}`, { as: viewer }));
+    const known = await page("asked-1");
+    expect(known.version).toEqual({ release: 1, draft: null });
+    // Of a version nothing is kept of, nothing is said.
+    const unknown = await page("asked-2");
+    expect(unknown.version).toBeNull();
+  });
   it("that does not exist is not found", async () => {
     const none = await w.call("/api/orders/none", { as: owner });
     expect(none.status).toBe(404);
@@ -625,19 +660,27 @@ describe("an agent telling a strategy something", () => {
   });
 });
 
-it("a viewer removed is out at once", async () => {
+it("a viewer removed changes nothing from then on, and reads nothing a few minutes later", async () => {
   const { viewers } = await json<People>(w.call("/api/people", { as: owner }));
   await ask(w, owner, request("removeViewer", viewers.find((v) => v.name === "林晓")!.id));
-  expect((await w.call("/api/board", { as: viewer })).status).toBe(401);
+  expect((await writes(w, viewer)).status).toBe(401);
+  expect((await w.call("/api/board", { as: later(viewer) })).status).toBe(401);
 });
 it("signs in again with the passkey, and a challenge is answered once", async () => {
-  const { challenge } = await json<{ challenge: string }>(
-    w.call("/api/session/challenge", post({})),
-  );
+  const asked = await w.call("/api/session/challenge", post({}));
+  // What the browser keeps of the question comes back with the answer.
+  const kept = { headers: { cookie: cookieOf(asked) } };
+  const { challenge } = await json<{ challenge: string }>(Promise.resolve(asked));
   const a = await owner.key.assert(challenge);
-  expect((await w.call("/api/session", post(a))).headers.get("set-cookie")).toMatch(
-    /^__Host-session=.*HttpOnly; Secure; SameSite=Strict/,
-  );
+  const signedIn = await w.call("/api/session", { ...post(a), ...kept });
+  const session = signedIn.headers.getSetCookie().find((c) => c.includes("session_token="));
+  expect(session).toMatch(/^__Secure-sunshine\.session_token=\S+;/);
+  for (const part of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"])
+    expect(session!.split("; ")).toContain(part);
+  // No domain: it is sent to this host alone.
+  expect(session).not.toMatch(/domain=/i);
+  expect((await w.call("/api/session", { ...post(a), ...kept })).status).toBe(400);
+  // And without what the browser keeps, nothing was asked.
   expect((await w.call("/api/session", post(a))).status).toBe(400);
 });
 it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {
@@ -675,9 +718,10 @@ it("drafts wait side by side; the last leads, and of one the engine forgot nothi
   expect(first.version.release).toBeNull();
 
   // The second was approved: the engine says which version it is, and forgets the first.
-  const said = (id: string, state: string, release: number | null) => ({
+  const said = (id: string, state: string, release: number | null, nth: number | null = null) => ({
     id,
     ...{ state, release, blocked: "", dropped: [], result: null, display: false },
+    draft: nth === null ? null : { of: 2, nth },
   });
   const at = new Date().toISOString();
   const moved = { machine: "packageVersion", id: "drafts@1", seq: 1, at };
@@ -689,12 +733,15 @@ it("drafts wait side by side; the last leads, and of one the engine forgot nothi
       data: { ...moved, event: "LATER_APPROVED", from: "submitted", to: "dropped" },
     },
     { rev: 9003, kind: "version", data: said("drafts@1", "dropped", null) },
+    { rev: 9004, kind: "version", data: said("drafts@3", "submitted", null, 1) },
   ]);
   expect((await page(1)).status).toBe(404);
   const steps = "SELECT COUNT(*) n FROM transitions WHERE id = 'drafts@1'";
   expect(await w.db.prepare(steps).first("n")).toBe(0);
   const second = await json<VersionPage>(page(2));
-  expect(second.version).toMatchObject({ n: 2, release: 1, state: "current" });
+  expect(second.version).toMatchObject({ n: 2, release: 1, draft: null, state: "current" });
+  // What the engine says a draft is called is what its page is given.
+  expect(second.drafts.map((d) => d.draft)).toEqual([{ of: 2, nth: 1 }]);
   // The one handed in after it waits on.
   expect(second.drafts.map((d) => d.id)).toEqual(["drafts@3"]);
   expect(await waiting()).toEqual(["drafts@3"]);

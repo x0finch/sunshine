@@ -34,8 +34,7 @@ name (see below), or he wants another passkey. Then once:
 
 5. Give him the code. He sets it up on the signer, which makes a passkey for this name.
 6. Write the owner's public key to the `owner-keys.json` the log names, as
-   `[{"credentialId": ..., "spki": ...}]`: the first row of `passkeys` in the stack's D1 has both, and
-   the console shows it to him after the setup. The engine starts again with it. It is no secret.
+   `[{"credentialId": ..., "spki": ...}]`: the console shows both to him after the setup. The engine starts again with it. It is no secret.
 7. `bun run --filter @sunshine/e2e seed` fills it. It signs with a second passkey
    of the owner's that is software and known to this stack alone; tell him that it is there.
 8. He adds a trade key on the signer, the stand-in's: `trade-key`, `trade-secret`, `trade-pass`.

@@ -12,7 +12,7 @@ import { temporary } from "./stage.ts";
 const AT = new Date("2026-01-01T00:00:00Z");
 const OURS = (Object.keys(MACHINES) as MachineName[]).filter(
   // Reports on their way are rows of the outbox and no things.
-  (m) => MACHINES[m].owner === "engine" && m !== "upload" && m !== "line",
+  (m) => MACHINES[m].owner === "engine" && m !== "upload" && m !== "line" && m !== "enginePass",
 ) as Kind[];
 
 for (const name of OURS) {

@@ -326,7 +326,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
   const engine = (name: string, after: number, n: number, bytes = 0) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => ({
       ...h.post({ after, uploads: uploads(n, bytes) }),
-      as: h.ENGINE,
+      as: await w.engine(),
     }));
   const news = (name: string, n: number) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
@@ -345,18 +345,23 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
           at: ago(0),
         },
       }));
-      return { ...h.post({ after: 1e6, uploads }), as: h.ENGINE };
+      return { ...h.post({ after: 1e6, uploads }), as: await w.engine() };
     });
   const key = o.owner.key;
-  const challenge = async () =>
-    ((await (await w.call("/api/session/challenge", h.post({}))).json()) as { challenge: string })
-      .challenge;
+  /** Asks what a passkey is to answer; what the browser keeps of it goes with the answer. */
+  const question = async (path: string, body: object) => {
+    const asked = await w.call(path, h.post(body));
+    const { challenge } = (await asked.json()) as { challenge: string };
+    return { challenge, headers: { cookie: h.cookieOf(asked) } };
+  };
   const guest = async (i: number) => {
     const token = `invited-${rev++}-${i}-${"x".repeat(30)}`;
     const id = crypto.randomUUID();
     await w.db
-      .prepare("INSERT INTO users VALUES (?,'viewer',?,'invited',?,?,?)")
-      .bind(id, id, await secretHash(token), ago(-HOUR), ago(0))
+      .prepare(
+        "INSERT INTO user (id, role, name, email, state, inviteHash, deadline, createdAt, updatedAt) VALUES (?1, 'viewer', ?1, ?1 || '@sunshine.invalid', 'invited', ?2, ?3, 0, 0)",
+      )
+      .bind(id, await secretHash(token), ago(-HOUR))
       .run();
     return token;
   };
@@ -364,12 +369,13 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     same("GET /api/me", "/api/me", { as: o.owner }),
     same("GET /api/board, not signed in", "/api/board", {}),
     same("POST /api/session/challenge", "/api/session/challenge", h.post({})),
-    each("POST /api/session", "/api/session", async () =>
-      h.post(await key.assert(await challenge())),
-    ),
+    each("POST /api/session", "/api/session", async () => {
+      const { challenge, headers } = await question("/api/session/challenge", {});
+      return { ...h.post(await key.assert(challenge)), headers };
+    }),
     same("POST /api/session/end", "/api/session/end", {
       ...h.post({}),
-      as: { ...o.owner, cookie: "__Host-session=none" },
+      as: { ...o.owner, cookie: "__Secure-sunshine.session_token=none" },
     }),
     same("POST /api/setup/options, done before", "/api/setup/options", h.post({ code: "x" })),
     each("POST /api/invite/options", "/api/invite/options", async (i) =>
@@ -378,11 +384,10 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     each("POST /api/invite", "/api/invite", async (i) => {
       const token = await guest(i);
       const k = await SoftPasskey.create("sunshine.test", h.ORIGIN);
-      const c = (await (await w.call("/api/invite/options", h.post({ token }))).json()) as {
-        challenge: string;
-      };
-      return h.post({ token, response: await k.register(c.challenge) });
+      const { challenge, headers } = await question("/api/invite/options", { token });
+      return { ...h.post({ token, response: await k.register(challenge) }), headers };
     }),
+    same("POST /engine/session", "/engine/session", { method: "POST", as: h.ENGINE }),
     get("/api/board"),
     get("/api/funds?offset=480"),
     get("/api/orders"),
@@ -411,7 +416,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       as: o.owner,
     })),
     same("POST /api/phones/off", "/api/phones/off", { ...h.post({ phone: "x" }), as: o.owner }),
-    each("GET /engine/link", "/engine/link", async () => ({ as: h.ENGINE })),
+    each("GET /engine/link", "/engine/link", async () => ({ as: await w.engine() })),
     engine("empty", 1e6, 0),
     news("news", 1),
     news("news, said three times", 3),

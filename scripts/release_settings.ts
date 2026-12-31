@@ -21,6 +21,9 @@ for (const name of [
   need(name);
 const token = need("ENGINE_TOKEN");
 if (token && token.length < 32) problems.push("ENGINE_TOKEN 太短，用 openssl rand -hex 32 生成");
+const secret = need("BETTER_AUTH_SECRET");
+if (secret && secret.length < 32)
+  problems.push("BETTER_AUTH_SECRET 太短，用 openssl rand -base64 32 生成");
 const host = need("CONSOLE_HOST");
 if (host && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host))
   problems.push("CONSOLE_HOST 要是一个主机名，例如 sunshine.example.com，不带 https://");

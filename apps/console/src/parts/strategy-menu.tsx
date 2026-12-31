@@ -14,6 +14,7 @@ import {
   Hand,
   KeyRound,
   Power,
+  RefreshCw,
   ScrollText,
   SlidersHorizontal,
 } from "lucide-react";
@@ -90,6 +91,11 @@ export function StrategyMenu(p: Given) {
             )}
           </Acts>
           <Acts>
+            {owner && s && s.state !== "off" && (
+              <Act icon={RefreshCw} onClick={() => ask("callNow")}>
+                刷新
+              </Act>
+            )}
             {owner && s?.trades && s.state !== "off" && (
               <Act
                 icon={paused ? CirclePlay : CirclePause}
