@@ -34,9 +34,9 @@ const PAGE_CHARACTERS_OF_POINTS = 400_000;
 export async function begin(env: Env): Promise<BeginAnswer> {
   const db = dbOf(env);
   const [turned, order, notice, version, history, handed] = await db.batch([
-    db.all<{ generation: number }>(
+    db.all<{ generation: number; importedAt: string | null }>(
       sql`UPDATE ${engineGeneration} SET generation = generation + 1 WHERE id = 'engine'
-          RETURNING generation`,
+          RETURNING generation, importedAt`,
     ),
     db.all<{ n: number }>(
       sql`SELECT COALESCE(MAX(CAST(id AS INTEGER)), 0) n FROM ${engineThings} WHERE machine = 'order'`,
@@ -67,6 +67,7 @@ export async function begin(env: Env): Promise<BeginAnswer> {
   if (one === undefined) throw new Error("engineGeneration has no row");
   return {
     generation: one.generation,
+    imported: one.importedAt !== null,
     counters: { order: order[0]!.n, notice: notice[0]!.n, package: version[0]!.n },
     history,
     handed: handed.map((r) => ({

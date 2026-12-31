@@ -147,6 +147,8 @@ jobs:
           d1 "$sql"
       - name: Engine
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
@@ -163,6 +165,18 @@ jobs:
               flyctl secrets unset "$name" --stage --app "$APP"
             fi
           done
+          # An engine before kept what it knew on a volume, and the first engine of #197's release
+          # brought it to D1. Until that is done, the volume is not left behind: the engine would
+          # start with nothing of it, and an emergency stop that was on would be off.
+          if [ "$(flyctl volumes list --app "$APP" --json | jq length)" != 0 ]; then
+            asked="SELECT importedAt FROM engineGeneration WHERE id = 'engine'"
+            answer=$(cd apps/api && bunx wrangler d1 execute sunshine --remote --json --command "$asked")
+            imported=$(jq -r '.[0].results[0].importedAt // empty' <<< "$answer")
+            if [ -z "$imported" ]; then
+              echo "::error::旧引擎硬盘上的数据还没搬进 D1：先发布带 #197 但不带 #200 的版本，等引擎启动搬完再发布这一版"
+              exit 1
+            fi
+          fi
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
           CONSOLE_ORIGIN=https://$CONSOLE_HOST
