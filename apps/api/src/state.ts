@@ -71,31 +71,43 @@ export async function move(
           ),
         ]
       : []),
+    ...ended(db, machine, id, next),
   ]);
   if (!changed.meta.changes) return null;
-  if (next.effects.includes("endSessions")) await db.delete(session).where(eq(session.userId, id));
-  if (next.effects.includes("revokeCredential"))
-    await db.delete(apikey).where(eq(apikey.referenceId, id));
-  await before(db, machine, id, next);
   return next.state;
 }
 
-/** Until the tables of before Better Auth go: what ends here ends for the Worker of then too, which
- * may be put back. Whoever was removed since stays removed there, and a credential that was taken
- * away opens nothing there either. Its tables are not this Worker's, so they are named as text. */
-async function before(
+/** What a move ends, stored with the move: somebody's sessions, an agent's credential. Each goes by
+ * the state it follows from and not by `CHANGED`, so that one that finds nothing to end does not
+ * keep the next from being done; they come last, so that they keep nothing else from it either. */
+function ended(
   db: Db,
   machine: Owned,
   id: string,
   next: { state: string; effects: string[] },
-): Promise<void> {
-  if (machine === "viewer")
-    await db.batch([
-      db.run(sql`UPDATE users SET state = ${next.state} WHERE id = ${id}`),
-      db.run(sql`DELETE FROM sessions WHERE userId = ${id} AND ${next.state} != 'active'`),
-    ]);
+): Statement[] {
+  const moved = sql`(SELECT state FROM ${TABLE[machine]} WHERE id = ${id}) = ${next.state}`;
+  const out: Statement[] = [];
+  if (next.effects.includes("endSessions"))
+    out.push(db.delete(session).where(and(eq(session.userId, id), moved)));
   if (next.effects.includes("revokeCredential"))
-    await db.run(sql`UPDATE ${agents} SET credentialHash = 'revoked:' || id WHERE id = ${id}`);
+    out.push(
+      db.delete(apikey).where(and(eq(apikey.referenceId, id), moved)),
+      // Until the tables of before Better Auth go: taken away for the Worker of then too.
+      db.run(
+        sql`UPDATE ${agents} SET credentialHash = 'revoked:' || id WHERE id = ${id} AND ${moved}`,
+      ),
+    );
+  // Until those tables go: how one who looks on stands is written there too, so that who was removed
+  // stays removed should that Worker be put back. They are not this Worker's, and named as text.
+  if (machine === "viewer")
+    out.push(
+      db.run(sql`UPDATE users SET state = ${next.state} WHERE id = ${id} AND ${moved}`),
+      db.run(
+        sql`DELETE FROM sessions WHERE userId = ${id} AND ${next.state} != 'active' AND ${moved}`,
+      ),
+    );
+  return out;
 }
 
 /** A release restarts the engine, which is no news; what lasts longer is. */

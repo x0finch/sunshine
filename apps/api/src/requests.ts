@@ -11,7 +11,7 @@ import {
   secondsFor,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { addressOf, giveKey } from "./auth.ts";
 import { CHANGED, dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
@@ -109,6 +109,11 @@ export async function finish(env: Env, id: string, ok: boolean, text: string): P
 async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
   const db = dbOf(env);
   if (r.kind === "removeAgent" || r.kind === "removeViewer") {
+    if (r.kind === "removeViewer") {
+      // The owner and the engine are kept beside those who look on, and are not removed as one.
+      const who = await db.select({ role: user.role }).from(user).where(eq(user.id, r.target));
+      if (who[0]?.role !== "viewer") throw new Refusal(404, "没有这个访客");
+    }
     const moved = await move(
       db,
       r.kind === "removeAgent" ? "agent" : "viewer",
@@ -127,7 +132,14 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
     db
       .select({ id: user.id })
       .from(user)
-      .where(and(eq(user.name, r.target), inArray(user.state, ["invited", "active"])))
+      .where(
+        and(
+          eq(user.name, r.target),
+          // The engine is kept beside them and is nobody a name is taken by.
+          ne(user.role, "engine"),
+          inArray(user.state, ["invited", "active"]),
+        ),
+      )
       .limit(1),
   ]);
   if (named.length + called.length > 0) throw new Refusal(409, "这个名字已经用了");
@@ -140,7 +152,13 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
       credentialHash: `kept by Better Auth: ${id}`,
     };
     await db.insert(agents).values(made);
-    return giveKey(env, id, r.target);
+    try {
+      return await giveKey(env, id, r.target);
+    } catch (e) {
+      // Without a credential it is no agent: nothing of it is left, and it can be added again.
+      await db.delete(agents).where(eq(agents.id, id));
+      throw e;
+    }
   }
   // Invited with a secret of the Worker's own: it lets one passkey be made, and is no credential.
   const secret = newSecret();

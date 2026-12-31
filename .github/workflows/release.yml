@@ -64,6 +64,7 @@ jobs:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: node scripts/release_settings.ts
       - run: bun install --frozen-lockfile
@@ -108,11 +109,6 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: |
           set -euo pipefail
-          # Before anything is changed: without it nobody could sign in to what is deployed.
-          if [ "${#BETTER_AUTH_SECRET}" -lt 32 ]; then
-            echo "::error::BETTER_AUTH_SECRET 没有填，或者太短。在 release 环境的 secrets 里加上：openssl rand -base64 32"
-            exit 1
-          fi
           find_db() { bunx wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
           id=$(find_db)
           if [ -z "$id" ]; then
@@ -126,6 +122,8 @@ jobs:
             '{SETUP_HASH: $s, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
             > "$RUNNER_TEMP/secrets.json"
           bunx wrangler d1 migrations apply sunshine --remote
+          # What the Worker before Better Auth kept, and did since it was last carried over.
+          bunx wrangler d1 execute sunshine --remote --yes --file carried/from-before-better-auth.sql > /dev/null
           # The engine's credential, as Better Auth keeps one: its SHA-256 in base64url. Written again
           # with every release, so that another ENGINE_TOKEN is all it takes to change it: the
           # sessions given for the one before end with it.

@@ -76,12 +76,10 @@ export async function start(
   const db = await mf.getD1Database("DB");
   for (const f of readdirSync(at("../migrations")).sort()) {
     await before[f]?.(db as unknown as D1Database);
-    const sql = readFileSync(at(`../migrations/${f}`), "utf8").replace(/^\s*--.*$/gm, "");
-    for (const s of sql
-      .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)
-      .filter((x) => x.trim()))
-      await db.prepare(s).run();
+    for (const s of statements(`../migrations/${f}`)) await db.prepare(s).run();
   }
+  // As the release does after the migrations: what was kept before Better Auth is carried over.
+  await carry(db as unknown as D1Database);
   // The engine's credential, as the release puts it there: its SHA-256 in base64url.
   const hashed = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(ENGINE)));
   await db
@@ -117,6 +115,16 @@ export async function start(
   return { mf, db, call, engine: asEngine };
 }
 export type Worker = Awaited<ReturnType<typeof start>>;
+/** The statements of a file of SQL, one by one. */
+const statements = (file: string): string[] =>
+  readFileSync(at(file), "utf8")
+    .replace(/^\s*--.*$/gm, "")
+    .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)
+    .filter((x) => x.trim());
+/** Carries over what the tables of before Better Auth hold, as every release does. */
+export async function carry(db: D1Database): Promise<void> {
+  for (const s of statements("../carried/from-before-better-auth.sql")) await db.prepare(s).run();
+}
 export interface Session {
   cookie: string;
   key: SoftPasskey;

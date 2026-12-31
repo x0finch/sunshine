@@ -1,12 +1,12 @@
 -- Who somebody is, is Better Auth's to say from here on: its tables for people, their sessions, their
--- passkeys and the credentials of agents and of the engine. What was kept before is copied to them,
--- so that every passkey and every credential stands as it stood; only the sessions do not go over,
--- and everybody signs in once more.
+-- passkeys and the credentials of agents and of the engine.
 --
--- Nothing is taken away here. The tables there were (users, passkeys, sessions, challenges, and the
--- hash of a credential in agents) stay as they are, so that the Worker before this one goes on
--- working until this one is deployed, and again should it have to be put back. A later migration
--- drops them.
+-- Nothing is taken away here, and nothing copied. The tables there were (users, passkeys, sessions,
+-- challenges, and the hash of a credential in agents) stay as they are, so that the Worker before
+-- this one goes on working until this one is deployed, and again should it have to be put back. What
+-- they hold is carried over by ../carried/from-before-better-auth.sql, with every release for as
+-- long as they stand, so that what that Worker did meanwhile is not lost. A later migration drops
+-- them.
 
 CREATE TABLE user (
   id TEXT PRIMARY KEY,
@@ -23,10 +23,6 @@ CREATE TABLE user (
   deadline TEXT
 );
 CREATE UNIQUE INDEX user_one_owner ON user (role) WHERE role = 'owner';
-INSERT INTO user (id, name, email, createdAt, updatedAt, role, state, inviteHash, deadline)
-SELECT id, name, id || '@sunshine.invalid', CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER),
-  CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER), role, state, inviteHash, deadline
-FROM users;
 -- The engine signs in too: with its credential, for a session of its own.
 INSERT INTO user (id, name, email, createdAt, updatedAt, role, state)
 VALUES ('engine', 'engine', 'engine@sunshine.invalid', unixepoch() * 1000, unixepoch() * 1000, 'engine', 'active');
@@ -85,13 +81,6 @@ CREATE TABLE passkey (
   aaguid TEXT
 );
 CREATE INDEX passkey_user ON passkey (userId);
--- The key as Better Auth writes it: base64 with its padding, where it was base64url without. What
--- kind of device holds it nobody wrote down; nothing goes by it.
-INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt)
-SELECT id, replace(replace(publicKey, '-', '+'), '_', '/') || substr('==', 1, (4 - length(publicKey) % 4) % 4),
-  userId, id, 0, 'multiDevice', 1, '', CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER)
-FROM passkeys;
-
 CREATE TABLE apikey (
   id TEXT PRIMARY KEY,
   configId TEXT NOT NULL DEFAULT 'default',
@@ -118,25 +107,3 @@ CREATE TABLE apikey (
 );
 CREATE INDEX apikey_key ON apikey (key);
 CREATE INDEX apikey_reference ON apikey (referenceId);
--- An agent's credential, kept as its SHA-256 in hexadecimal, is kept by Better Auth as the same hash
--- in base64url: three digits make two characters, and the last digit one.
-WITH RECURSIVE part (id, h, g, out) AS (
-  SELECT id, credentialHash, 0, '' FROM agents WHERE state IN ('added', 'active')
-  UNION ALL
-  SELECT id, h, g + 1, out
-    || substr('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',
-         ((instr('0123456789abcdef', substr(h, 3 * g + 1, 1)) - 1) * 256
-        + (instr('0123456789abcdef', substr(h, 3 * g + 2, 1)) - 1) * 16
-        + (instr('0123456789abcdef', substr(h, 3 * g + 3, 1)) - 1)) / 64 + 1, 1)
-    || substr('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',
-         ((instr('0123456789abcdef', substr(h, 3 * g + 2, 1)) - 1) * 16
-        + (instr('0123456789abcdef', substr(h, 3 * g + 3, 1)) - 1)) % 64 + 1, 1)
-  FROM part WHERE g < 21
-)
-INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt)
-SELECT part.id, agents.name,
-  out || substr('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_',
-    (instr('0123456789abcdef', substr(h, 64, 1)) - 1) * 4 + 1, 1),
-  part.id, CAST(unixepoch(agents.createdAt, 'subsec') * 1000 AS INTEGER),
-  CAST(unixepoch(agents.createdAt, 'subsec') * 1000 AS INTEGER)
-FROM part JOIN agents ON agents.id = part.id WHERE g = 21;

@@ -125,7 +125,7 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const b = await body(c);
         await setupCode(c, b.code);
-        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response));
+        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response, OWNER));
       },
     },
     {
@@ -145,8 +145,9 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         const b = await body(c);
-        await invited(c, b.token);
-        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response));
+        const u = await invited(c, b.token);
+        const who = { id: u.id, name: u.name, as: "viewer" } as const;
+        return kept(c, await auth.addPasskey(c.env, c.req.raw.headers, b.response, who));
       },
     },
     {
@@ -340,8 +341,10 @@ async function whoIs(c: C): Promise<Caller> {
   if (a?.state === "added") {
     await sweep(db);
     if ((await move(db, "agent", a.id, "FIRST_CALL")) !== "active") return nobody;
+    return { role: "agent", id: a.id, name: a.name };
   }
-  return a === undefined ? nobody : { role: "agent", id: a.id, name: a.name };
+  // A credential opens something only for an agent that stands, whatever is kept of the credential.
+  return a?.state === "active" ? { role: "agent", id: a.id, name: a.name } : nobody;
 }
 
 export const app = new Hono<App>();
@@ -362,8 +365,8 @@ for (const r of ROUTES) {
         caller.role === "anyone" ? "请先登录" : "你没有这个权限",
       );
     // A cookie is sent whichever page makes the call, so a write must come from one of ours. What
-    // comes with a credential in its header is no page's doing: another site cannot set that header.
-    const byCookie = bearerOf(c) === undefined;
+    // comes with a credential in its header and no cookie at all is no page's doing.
+    const byCookie = bearerOf(c) === undefined || c.req.header("cookie") !== undefined;
     const person = caller.role === "owner" || caller.role === "viewer" || caller.role === "anyone";
     if (r.method === "post" && byCookie && person) {
       const from = c.req.header("origin");

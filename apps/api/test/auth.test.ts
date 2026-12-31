@@ -7,6 +7,7 @@ import { SoftPasskey } from "../../../packages/shared/test/passkey.ts";
 import {
   add,
   ask,
+  carry,
   cookieOf,
   ENGINE,
   join,
@@ -20,6 +21,7 @@ import {
   type Worker,
 } from "./worker.ts";
 
+const CODE = "the-code-a-human-typed-once-000000";
 const json = async <T>(r: Promise<Response> | Response): Promise<T> =>
   (await (await r).json()) as T;
 /** Signs in with a passkey, as a browser does: what it keeps of the question goes with the answer. */
@@ -118,6 +120,63 @@ describe("what was kept before Better Auth", () => {
     expect((await w.call("/engine/sync", plain)).status).toBe(200);
   });
 
+  it("what the Worker before this one did since is carried over with the next release", async () => {
+    const db = w.db as unknown as D1Database;
+    const late = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const NEW = "an-agent-added-by-the-worker-before-0000000";
+    // That Worker serves again: it lets a viewer in with a passkey, adds an agent, and removes one
+    // it had, each as it writes them.
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO users (id, role, name, state, createdAt) VALUES ('v2', 'viewer', '后来的', 'active', ?)",
+        )
+        .bind(AT),
+      db
+        .prepare("INSERT INTO passkeys VALUES (?, 'v2', ?, ?, ?)")
+        .bind(late.id, toBase64Url(await late.cose()), await late.spki(), AT),
+      db
+        .prepare("INSERT INTO agents VALUES ('a3', 'later', 'added', ?, ?, ?)")
+        .bind(await secretHash(NEW), "2099-01-01T00:00:00.000Z", AT),
+      db
+        .prepare("INSERT INTO agents VALUES ('a4', 'leaving', 'active', ?, ?, ?)")
+        .bind(await secretHash(GONE + "4"), AT, AT),
+    ]);
+    await carry(db);
+    expect((await tool(w, GONE + "4", "list_strategies")).error).toBe(false);
+    await db.batch([
+      db.prepare(
+        "UPDATE agents SET state = 'removed', credentialHash = 'revoked:' || id WHERE id = 'a4'",
+      ),
+      db.prepare("UPDATE users SET state = 'removed' WHERE id = 'v2'"),
+    ]);
+    // Before it is carried over, a credential already opens nothing for an agent that stands no more.
+    expect((await w.call("/mcp", { ...post({}), as: GONE + "4" })).status).toBe(401);
+    const before = await signIn(w, late);
+    expect(before.status).toBe(200);
+    await carry(db);
+    // Removed there, removed here: the session ends, and the passkey signs in no more.
+    expect(
+      (await w.call("/api/board", { as: { cookie: cookieOf(before), key: late } })).status,
+    ).toBe(401);
+    expect((await signIn(w, late)).status).toBe(401);
+    expect((await tool(w, NEW, "list_strategies")).error).toBe(false);
+    const keys = await w.db.prepare("SELECT id FROM apikey ORDER BY id").all();
+    expect(keys.results.map((k) => k.id)).toEqual(["a1", "a3", "engine"]);
+    // Carried again, nothing is another.
+    const all = async () =>
+      JSON.stringify(
+        await w.db.batch([
+          w.db.prepare("SELECT * FROM user ORDER BY id"),
+          w.db.prepare("SELECT * FROM passkey ORDER BY id"),
+          w.db.prepare("SELECT id, key, referenceId FROM apikey ORDER BY id"),
+        ]),
+      ).replace(/"meta":\{[^}]*\}/g, "");
+    const once = await all();
+    await carry(db);
+    expect(await all()).toBe(once);
+  });
+
   it("who is removed now is removed for the Worker before this one too", async () => {
     const session: Session = { cookie: cookieOf(await signIn(w, owner)), key: owner };
     await ask(w, session, request("removeAgent", "a1"));
@@ -132,6 +191,8 @@ describe("what was kept before Better Auth", () => {
   });
 });
 
+/** The engine's credential once the scene of its session has replaced it. */
+const OTHER = "another-engine-credential-0000000000000000";
 describe("who is let in", () => {
   let w: Worker;
   let owner: Session;
@@ -187,7 +248,7 @@ describe("who is let in", () => {
     expect((await w.call("/api/board", asStored)).status).toBe(401);
     // Another credential, written as the release writes it: the session given for the one before is
     // over, and the engine with the new one is given another.
-    const other = "another-engine-credential-0000000000000000";
+    const other = OTHER;
     const digest = await crypto.subtle.digest("SHA-256", Buffer.from(other));
     const hash = Buffer.from(digest).toString("base64url");
     await w.db.batch([
@@ -223,6 +284,88 @@ describe("who is let in", () => {
     expect(who.keys.map((k) => k.id)).toEqual([owner.key.id]);
     // And what the guest's passkey signs is nobody's order to give.
     expect((await ask(w, session, request("addAgent", "不该有的"))).status).toBe(403);
+  });
+
+  it("what was asked of a passkey at the setup is no answer to an invitation", async () => {
+    const fresh = await start();
+    try {
+      // Somebody with the setup code asks first, and waits.
+      const early = await SoftPasskey.create("sunshine.test", ORIGIN);
+      const asked = await fresh.call("/api/setup/options", post({ code: CODE }));
+      const { challenge } = await json<{ challenge: string }>(asked);
+      const real = await setUp(fresh);
+      const token = await add(fresh, real, "invite", "客人");
+      const answer = post({ token, response: await early.register(challenge) });
+      const made = await fresh.call("/api/invite", {
+        ...answer,
+        headers: { cookie: cookieOf(asked) },
+      });
+      expect(made.status).toBe(403);
+      const { owner: who, viewers } = await json<People>(fresh.call("/api/people", { as: real }));
+      expect(who.keys.map((k) => k.id)).toEqual([real.key.id]);
+      expect(viewers.map((v) => v.state)).toEqual(["invited"]);
+      // Nor is it one to the setup, which is done.
+      const again = post({ code: CODE, response: await early.register(challenge) });
+      const second = await fresh.call("/api/setup", {
+        ...again,
+        headers: { cookie: cookieOf(asked) },
+      });
+      expect(second.status).toBe(409);
+      // The invitation is still good for its guest.
+      expect(await json(fresh.call("/api/me", { as: await join(fresh, token) }))).toMatchObject({
+        role: "viewer",
+      });
+    } finally {
+      await fresh.mf.dispose();
+    }
+  }, 60_000);
+
+  it("a session ends thirty days after it began, however much it is used", async () => {
+    const session: Session = { cookie: cookieOf(await signIn(w, owner.key)), key: owner.key };
+    const id = decodeURIComponent(session.cookie.split("session_token=")[1]!).split(".")[0]!;
+    const DAY = 86_400_000;
+    const soon = Date.now() + DAY;
+    await w.db
+      .prepare("UPDATE session SET expiresAt = ?1, createdAt = ?2, updatedAt = ?2 WHERE token = ?3")
+      .bind(soon, soon - 30 * DAY, id)
+      .run();
+    const used = await w.call("/api/board", { as: session });
+    expect(used.status).toBe(200);
+    const kept = w.db.prepare("SELECT expiresAt FROM session WHERE token = ?").bind(id);
+    expect(await kept.first("expiresAt")).toBe(soon);
+    await w.db
+      .prepare("UPDATE session SET expiresAt = ? WHERE token = ?")
+      .bind(Date.now() - 1, id)
+      .run();
+    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+  });
+
+  it("the owner and the engine are not removed as one who looks on, and a long name is a name", async () => {
+    for (const target of ["engine", "owner"]) {
+      const asked = await ask(w, owner, request("removeViewer", target));
+      expect(await json(asked)).toMatchObject({ state: "failed", answer: "没有这个访客" });
+    }
+    // The engine goes on: with the credential it has by now, it is given a session and is heard.
+    const given = await w.call("/engine/session", { method: "POST", as: OTHER });
+    const { token } = await json<{ token: string }>(given);
+    const sync = { ...post({ after: 0, uploads: [] }), as: token };
+    expect((await w.call("/engine/sync", sync)).status).toBe(200);
+    expect(await json(w.call("/api/me", { as: owner }))).toMatchObject({ role: "owner" });
+    // Eighty characters a request lets a name be; and "engine" is nobody's name yet.
+    const long = await add(w, owner, "addAgent", "长".repeat(80));
+    expect((await tool(w, long, "list_strategies")).error).toBe(false);
+    await add(w, owner, "addAgent", "engine");
+    // Of a credential only its hash is kept.
+    const starts = await w.db.prepare("SELECT DISTINCT start FROM apikey").all();
+    expect(starts.results).toEqual([{ start: null }]);
+  });
+
+  it("a write with the owner's cookie from another site is refused, whatever else comes with it", async () => {
+    const elsewhere = { cookie: owner.cookie, origin: "https://elsewhere.example" };
+    const off = (more: Record<string, string>) =>
+      w.call("/api/phones/off", { ...post({ hash: "x" }), headers: { ...elsewhere, ...more } });
+    expect((await off({})).status).toBe(403);
+    expect((await off({ authorization: `Bearer ${"z".repeat(40)}` })).status).toBe(403);
   });
 
   it("who is removed signs in no more, though the passkey is still theirs", async () => {
