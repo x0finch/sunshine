@@ -4,6 +4,7 @@ How code and tests are written. The five design rules are in `CLAUDE.md`.
 
 ## Code
 
+- TypeScript only. `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
 - Names are camelCase. Use explaining variables: one step to a line, no `await` inside an
   expression.
 - A state is stored, never derived, and changed only by its machine's owner.
@@ -11,6 +12,7 @@ How code and tests are written. The five design rules are in `CLAUDE.md`.
 
 ## Never edited by hand
 
+- A dependency.
 - An applied migration, a lockfile, `routeTree.gen.ts`.
 - Components copied from elsewhere: `apps/console/src/glass`, `packages/kit/src/ui`. Newer files
   replace them whole.
@@ -26,6 +28,7 @@ How code and tests are written. The five design rules are in `CLAUDE.md`.
 
 ## How a test is written
 
+- It is never skipped or loosened, and deleted only after showing that another fails for its rule.
 - It asserts what an outsider observes, never a mock's wiring.
 - It is seen to fail before it is seen to pass.
 - It waits for what it expects, or puts the clock forward; never a fixed time.
