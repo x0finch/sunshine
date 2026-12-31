@@ -3,6 +3,19 @@ import { amount, daily, decimals, decimalsOf, hourly, hoursOf, together } from "
 import { hashOf, hex } from "../src/bytes.ts";
 import { MACHINES, step, type MachineName } from "../src/machine.ts";
 import { keyBinding } from "../src/requests.ts";
+import { numbered } from "../src/versions.ts";
+
+describe("what a draft and a version are called", () => {
+  it("a version by its number, whatever draft it was", () => {
+    expect(numbered({ release: 10, draft: null })).toBe("第 10 版");
+  });
+  it("a draft by the version it would be and which draft of that", () => {
+    expect(numbered({ release: null, draft: { of: 11, nth: 2 } })).toBe("第 11 版 第 2 稿");
+  });
+  it("one the engine said nothing of yet by no number", () => {
+    expect(numbered({ release: null, draft: null })).toBe("新的一稿");
+  });
+});
 
 describe("a state machine", () => {
   for (const [name, m] of Object.entries(MACHINES)) {

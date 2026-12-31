@@ -39,6 +39,8 @@ actions {name: {...}}: what the engine sends the reducer
   from: "agent"          you send it with tellStrategy; it has from (your name) and message
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
 engine too; orderEnded {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
+The owner may press 刷新: every action with every then comes at once, besides its times. So count on
+no such action to come only as often as it says.
 
 ### strategy.ts: a reducer
 

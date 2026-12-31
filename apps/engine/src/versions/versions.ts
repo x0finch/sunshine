@@ -116,6 +116,18 @@ export class Versions {
     );
     return before.length;
   }
+  /** For a draft: which version it would be, and which draft of that it is, counted among those of
+   * its package that are no version, the rejected too, in the order they were handed in. Approving
+   * one forgets those before it, so the count begins anew with every version. Null for a version. */
+  round(t: Version): { of: number; nth: number } | null {
+    if (RELEASED.includes(t.state) || t.state === "dropped") return null;
+    const n = this.#draft(t.id);
+    const all = this.things(t.data.package);
+    const versions = all.filter((o) => RELEASED.includes(o.state));
+    const waits = (o: Version): boolean => !RELEASED.includes(o.state) && o.state !== "dropped";
+    const drafts = all.filter((o) => waits(o) && this.#draft(o.id) <= n);
+    return { of: versions.length + 1, nth: drafts.length };
+  }
   current(name: string): string | null {
     return this.things(name).find((t) => t.state === "current")?.id ?? null;
   }
@@ -198,7 +210,8 @@ export class Versions {
     const store = this.#store;
     // Of one that is forgotten only that much is said, so that the pages forget it too.
     if (t.state === "dropped") {
-      const gone = { blocked: "", display: false, dropped: [], result: null, release: null };
+      const none = { release: null, draft: null };
+      const gone = { blocked: "", display: false, dropped: [], result: null, ...none };
       return store.report("version", { id: t.id, state: t.state, ...gone });
     }
     const blocked = this.fault(t);
@@ -210,10 +223,12 @@ export class Versions {
     const { result } = t.data;
     const display = !blocked && choice && this.#display(t);
     const release = this.release(t);
+    const draft = this.round(t);
     store.report("version", {
       id: t.id,
       state: t.state,
       release,
+      draft,
       blocked,
       display,
       dropped,

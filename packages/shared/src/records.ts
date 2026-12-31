@@ -72,6 +72,9 @@ export interface VersionRecord {
   n: number;
   /** Which version it is, counted among those the owner approved; null for a draft he has not. */
   release: number | null;
+  /** For a draft: which version it would be, and which draft of that one it is, counted from 1 among
+   * those handed in since the last approval. Null for a version, and until the engine said it. */
+  draft: { of: number; nth: number } | null;
   state: string;
   hash: string;
   author: string;
@@ -173,7 +176,7 @@ export type Upload =
       kind: "version";
       data: Pick<
         VersionRecord,
-        "id" | "state" | "release" | "blocked" | "display" | "dropped" | "result"
+        "id" | "state" | "release" | "draft" | "blocked" | "display" | "dropped" | "result"
       >;
     }
   | { rev: number; kind: "notice"; data: Notice }
@@ -194,7 +197,7 @@ export interface SyncAnswer {
   requests: { request: unknown; assertion: unknown; sealed: unknown }[];
   packages: (Omit<
     VersionRecord,
-    "name" | "state" | "release" | "blocked" | "display" | "dropped" | "result"
+    "name" | "state" | "release" | "draft" | "blocked" | "display" | "dropped" | "result"
   > & {
     seq: number;
     files: Record<string, string>;

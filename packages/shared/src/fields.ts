@@ -26,6 +26,8 @@ export type Param = z.infer<typeof Param>;
 
 /** Commands every strategy has, which the platform itself runs. */
 export const PLATFORM_COMMANDS: Record<string, { label: string; danger: boolean }> = {
+  /** What it does again and again by the clock, it does now. */
+  callNow: { label: "刷新", danger: false },
   pauseOpen: { label: "暂停开仓", danger: false },
   resumeOpen: { label: "恢复开仓", danger: false },
   takeOff: { label: "下线", danger: true },

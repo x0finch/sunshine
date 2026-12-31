@@ -36,8 +36,9 @@ column in the middle.
   button in its place. Nothing else is slid.
 - **A draft's page** is looked at as its page would stand, or as its files: two tabs, and a menu for
   what the preview is drawn from, what the strategy has now or a state its author made up. It says
-  nothing the title says already. An agent hands in drafts (第 n 稿); the one the owner approves is
-  a version (第 n 版), and those handed in before it are forgotten. The owner approves the one he
+  nothing the title says already. The owner reads one number, the version's: a draft is called by the
+  version it would be and which draft of that (第 11 版 第 2 稿), and the one he approves is that
+  version (第 11 版); those handed in before it are forgotten. The owner approves the one he
   looks at: a newer one never takes its place by itself. He is asked once, never while he signs, and
   a line across the page stays under the way back, before the title (`newerDraft`). 动态 lists the drafts that wait, each with its author's line.
 - **Adding** is a round button level with the bar and apart from it (`Beside`).
@@ -59,8 +60,8 @@ column in the middle.
   across, the picker of days lying in the lower right corner. While nothing in it is a week old it
   goes by the hour, without the picker; the first hour has figures but no chart.
 - **A strategy's page** goes from what is so to what is set: its state, its funds, its own page, its
-  orders, and last the settings, which are changed rarely. When it last worked is said only once
-  that is late.
+  orders, and last the settings, which are changed rarely. When it last worked is always
+  said among its chips, dim, and as a warning once that is more than a day ago.
 - **Its own page** (`OwnPage`) is HTML of its own in a frame that reaches nothing. It gets the theme's
   names, the plain look of text, tables and controls, and is as high as what it holds, so nothing in
   it scrolls by itself. Beneath it stands that the platform did not check it. What it asks for is asked

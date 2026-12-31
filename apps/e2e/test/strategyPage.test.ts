@@ -126,8 +126,8 @@ it("what a strategy did is read before what is set, and a first hour draws no hi
   const funds = d.owner.page.getByRole("region", { name: "资金" });
   await funds.getByText("BTC").waitFor();
   expect(await funds.getByRole("img").count()).toBe(0);
-  // Said only once it is late.
-  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+  // When it last worked is always said; how long ago, nothing says here, where no engine runs.
+  await d.owner.sees(/更新$/);
 });
 
 it("in its first week the funds are drawn by the hour, and the hour pointed at is told", async () => {
@@ -162,7 +162,16 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
   // Its own buttons and what is set first, what the platform has for every strategy next, and
   // taking it off last.
   const lines = await sheet.getByRole("button").allTextContents();
-  expect(lines).toEqual(["平仓", "参数", "暂停开仓", "更换密钥", "历史版本", "日志", "下线"]);
+  expect(lines).toEqual([
+    "平仓",
+    "参数",
+    "刷新",
+    "暂停开仓",
+    "更换密钥",
+    "历史版本",
+    "日志",
+    "下线",
+  ]);
   await d.shot(d.owner, "phone-strategy-menu");
 
   /** The height at every frame until the page has come and it stands still, and how far the page was

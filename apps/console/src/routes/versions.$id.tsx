@@ -28,6 +28,8 @@ import {
   Item,
   Label,
   Loading,
+  Long,
+  Parts,
   SIGNABLE,
   Step,
   Steps,
@@ -241,7 +243,14 @@ function Newer(p: {
             </span>
           </GlassDialogTitle>
           <GlassDialogDescription>
-            {to.author} 提交了{numbered(to)}：{to.note}
+            {/* As a row of a list says it: what it is, and beneath that which one and whose. */}
+            <span className="block">{to.note}</span>
+            <span className="mt-1.5 block text-[0.8125rem]">
+              <Parts>
+                <span>{numbered(to)}</span>
+                <Long>{to.author}</Long>
+              </Parts>
+            </span>
           </GlassDialogDescription>
           <GlassDialogFooter>
             <Button variant="secondary" size="lg" className="flex-1" onClick={() => send("LATER")}>

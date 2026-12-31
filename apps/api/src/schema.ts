@@ -282,6 +282,9 @@ export const versions = sqliteTable(
     rev: integer().notNull().default(0),
     display: integer({ mode: "boolean" }).notNull().default(false),
     release: integer(),
+    /** For a draft: the version it would be, and which draft of that one it is. */
+    draftOf: integer(),
+    draftNth: integer(),
   },
   (t) => [
     unique().on(t.package, t.n),

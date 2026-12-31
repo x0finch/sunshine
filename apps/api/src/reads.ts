@@ -47,6 +47,7 @@ const VERSION = {
     "name",
   ),
   ...{ type: versions.type, n: versions.n, release: versions.release, state: versions.state },
+  ...{ draftOf: versions.draftOf, draftNth: versions.draftNth },
   ...{ hash: versions.hash, author: versions.author, base: versions.base, note: versions.note },
   ...{ createdAt: versions.createdAt, blocked: versions.blocked, dropped: versions.dropped },
   ...{ result: versions.result, display: versions.display },
@@ -54,9 +55,26 @@ const VERSION = {
 /** Of the drafts of a strategy that wait, the one handed in last: where the owner begins. */
 const WAITS = sql`${versions.state} = 'submitted' AND ${versions.n} = (SELECT MAX(n) FROM ${versions} o
   WHERE o.package = ${versions.package} AND o.state = 'submitted')`;
-type VersionRow = Omit<VersionRecord, "dropped"> & { dropped: string; type: string };
-const version = (r: VersionRow): VersionRecord & { type: string } => ({
+/** What a draft is called, as its two columns have it. */
+interface Round {
+  draftOf: number | null;
+  draftNth: number | null;
+}
+type VersionRow = Omit<VersionRecord, "dropped" | "draft"> & {
+  dropped: string;
+  type: string;
+} & Round;
+const draftOf = ({ draftOf: of, draftNth: nth }: Round): VersionRecord["draft"] =>
+  of === null || nth === null ? null : { of, nth };
+const version = ({
+  draftOf: of,
+  draftNth: nth,
+  ...r
+}: VersionRow): VersionRecord & {
+  type: string;
+} => ({
   ...r,
+  draft: draftOf({ draftOf: of, draftNth: nth }),
   dropped: JSON.parse(r.dropped) as string[],
 });
 const versionsWhere = (db: Db, where: SQL | undefined) =>
@@ -188,21 +206,31 @@ export async function orders(env: Env, strategy: string | null): Promise<OrderRe
 export async function order(env: Env, id: string): Promise<OrderPage> {
   const db = dbOf(env);
   await sweep(db);
-  const [o, s, e, link, signed] = await db.batch([
+  const asks = sql`(SELECT data ->> '$.version' FROM ${records} WHERE kind = 'order' AND id = ${id})`;
+  const [o, asker, s, e, link, signed] = await db.batch([
     db
       .select({ data: records.data })
       .from(records)
       .where(and(eq(records.kind, "order"), eq(records.id, id))),
+    db
+      .select({
+        release: versions.release,
+        ...{ draftOf: versions.draftOf, draftNth: versions.draftNth },
+      })
+      .from(versions)
+      .where(eq(versions.id, asks)),
     steps(db, "order", id),
     recordsOf(db, "engine"),
     db.select({ state: engineLink.state }).from(engineLink),
     db.all<{ target: string }>(sql`${SIGNED} AND target = ${id}`),
   ]);
   const found = data<OrderRecord>(o)[0];
+  const asked = asker[0];
   if (found === undefined) throw new Refusal(404, "没有这张订单");
   const engine = data<EngineRecord>(e)[0] ?? null;
   return {
     order: found,
+    version: asked === undefined ? null : { release: asked.release, draft: draftOf(asked) },
     steps: s satisfies Transition[],
     sealKey: engine?.sealKey ?? "",
     engine,
