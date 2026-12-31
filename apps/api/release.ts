@@ -9,9 +9,10 @@
 // over once more, and it is written down that this Worker has taken over.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const carried = (): string =>
-  readFileSync(new URL("./carried/from-before-better-auth.sql", import.meta.url), "utf8")
+  readFileSync(join(import.meta.dirname, "carried/from-before-better-auth.sql"), "utf8")
     .replace(/^\s*--.*$/gm, "")
     .trim();
 /** A credential as Better Auth keeps one: its SHA-256 in base64url. */
