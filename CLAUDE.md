@@ -30,7 +30,9 @@ Hold every change against these five, before it is written and again when it is 
 6. Never guess. Before code or a design, read the docs of the installed version, how good products
    do it and the best practice; name in the pull request what was read.
 7. Never skip or loosen a test. Delete one only after showing that another fails for its rule.
-8. Stop and ask when unsure. List every assumption in the pull request.
+8. Stop to ask only for what needs the owner's permission, costs money, cannot be undone, or may
+   touch money, keys or roles in a way he did not decide. Whatever else is unsure: take the safest
+   way and list the assumption in the pull request.
 9. Never edit `CLAUDE.md`, `CODING.md`, `DESIGN.md`, `PAGES.md` or `REVIEW.md` without the owner's
    permission.
 
@@ -40,8 +42,8 @@ Hold every change against these five, before it is written and again when it is 
 - `bun install`, `bunx vp check`, `bun run --filter @sunshine/<app> test`.
 - What the owner decided is carried out as he decided it. Never decide for him, and never put
   another way in the place of the one he chose; a concern is said once, and then his way is done.
-- The plan the owner agreed to is followed: nothing more, nothing less. Where it cannot be, stop and
-  ask.
-- Finish what was asked before reporting it done. Say "done" only when all of it is done and CI is
-  green; until then report progress and name what is left. Ask only what the owner alone decides.
+- The plan the owner agreed to is followed: nothing more, nothing less. An error or a timeout is
+  worked through; only another way than the agreed one is asked about.
+- What was asked is finished in one go, with every step it needs, without asking "shall I go on?".
+  Say "done" only when all of it is done and CI is green; until then name what is left and do it.
 - None of those five files ever exceeds 50 lines.
