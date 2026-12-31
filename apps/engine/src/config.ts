@@ -1,4 +1,5 @@
 // What a human sets on the machine. No strategy, agent or page reaches any of it.
+import { LINE } from "@sunshine/shared/link";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inspect } from "node:util";
@@ -12,6 +13,13 @@ export interface OwnerKey {
 /** How fast it goes, in seconds; what the engine does does not depend on it. */
 export const PACE = {
   sync: 1.5,
+  /** How often it asks while the frontend can tell it by itself that there is something. Often
+   * enough still for the frontend to see that it is there. */
+  linked: 10,
+  /** How often it asks over its line whether the frontend is there, and how long it waits for the
+   * answer. */
+  ping: 25,
+  pong: 10,
   poll: 2,
   /** The longest a strategy may take over one call. */
   call: 60,
@@ -23,6 +31,8 @@ export const PACE = {
 interface Settings {
   data: string;
   url: string;
+  /** Where its line to the frontend is asked for; without it, at the frontend's own address. */
+  line?: string;
   token: string;
   owner: OwnerKey[];
   rpId: string;
@@ -37,6 +47,7 @@ interface Settings {
 export class Config {
   readonly data: string;
   readonly url: string;
+  readonly line: string;
   readonly token: string;
   readonly owner: readonly OwnerKey[];
   readonly rpId: string;
@@ -49,6 +60,7 @@ export class Config {
   constructor(s: Settings) {
     this.data = s.data;
     this.url = s.url;
+    this.line = s.line ?? s.url.replace(/^http/, "ws") + LINE.path;
     this.token = s.token;
     this.owner = s.owner;
     this.rpId = s.rpId;

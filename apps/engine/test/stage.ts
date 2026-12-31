@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
+import { LINE } from "@sunshine/shared/link";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
@@ -187,6 +188,8 @@ interface Upload {
 /** What the engine talks to: it hands over what waits and keeps what it is told. */
 class Frontend {
   down = false;
+  /** How often the engine called. */
+  calls = 0;
   /** The next answers are lost after the frontend stored what came. */
   lose = 0;
   requests: Json[] = [];
@@ -198,6 +201,8 @@ class Frontend {
   port = 0;
   readonly #hold: { on: boolean; held: boolean } = { on: false, held: false };
   readonly #server: Server = createServer((q, r) => {
+    // It has no line to give: the engine asks by itself, as these scenes expect.
+    if (q.url === LINE.path) return void r.writeHead(426).end();
     void (async () => {
       const raw = await text(q);
       if (this.#hold.on) {
@@ -205,6 +210,7 @@ class Frontend {
         this.#hold.held = true;
         return;
       }
+      this.calls += 1;
       this.authorized &&= q.headers.authorization === "Bearer engine-token";
       if (this.down) return void r.writeHead(503).end();
       const answer = this.#sync(JSON.parse(raw) as SyncBody);

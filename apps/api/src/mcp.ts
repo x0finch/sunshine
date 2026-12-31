@@ -12,6 +12,7 @@ import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests
 import { z } from "zod";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
 import { GUIDE } from "./guide.ts";
+import { nudge } from "./line.ts";
 import * as reads from "./reads.ts";
 import { readRequest } from "./requests.ts";
 
@@ -55,6 +56,7 @@ export async function submit(
   )
     .bind(id, hash, author, base, note, whole, iso(), initial("packageVersion"))
     .run();
+  await nudge(env);
   const v = await env.DB.prepare("SELECT id, state FROM versions WHERE package = ? AND hash = ?")
     .bind(id, hash)
     .first<{ id: string; state: string }>();
@@ -87,6 +89,7 @@ async function tell(
   )
     .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
     .run();
+  await nudge(env);
   for (let i = 0; i < 12; i++) {
     await new Promise((done) => setTimeout(done, 1000));
     const r = await readRequest(env, id);

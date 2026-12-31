@@ -1,9 +1,11 @@
 import { secretHash } from "@sunshine/shared/bytes";
+import { LINE } from "@sunshine/shared/link";
 import { Assertion } from "@sunshine/shared/requests";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
+import { join } from "./line.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
@@ -295,6 +297,12 @@ export const ROUTES: Route[] = (
       },
     },
     {
+      method: "get",
+      path: LINE.path,
+      roles: ["engine"],
+      run: (c) => join(c.env, c.req.raw),
+    },
+    {
       method: "post",
       path: "/engine/sync",
       roles: ["engine"],
@@ -344,7 +352,8 @@ app.onError((e, c) => {
 app.notFound((c) => c.json({ error: "没有这个地址" }, 404));
 for (const r of ROUTES) {
   app[r.method](r.path, async (c) => {
-    c.header("cache-control", "no-store");
+    // What answers a line is handed on as it is.
+    if (r.path !== LINE.path) c.header("cache-control", "no-store");
     const caller = await whoIs(c);
     if (!r.roles.includes(caller.role))
       throw new Refusal(
