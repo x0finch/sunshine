@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
-import { join, looked, watch } from "./line.ts";
+import { glanced, join, looked, watch } from "./line.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
@@ -178,7 +178,12 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/board",
       roles: READERS,
-      run: async (c) => c.json(await reads.board(c.env)),
+      run: async (c) => {
+        const board = await reads.board(c.env);
+        // The page says so once a minute while it is open, not with every read.
+        if (c.req.query("fresh")) c.executionCtx.waitUntil(glanced(c.env, board.strategies));
+        return c.json(board);
+      },
     },
     {
       method: "get",

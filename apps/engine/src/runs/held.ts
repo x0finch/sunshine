@@ -33,7 +33,7 @@ const shownOf = (v: unknown): string | number | boolean | null =>
 /** How often a strategy that somebody looks at says how it stands, with nothing new to say. */
 const LOOKED_AT_MS = 45_000;
 /** When what is said of a strategy may wait. */
-export type Told = "now" | "moved" | "asked";
+export type Told = "now" | "moved" | "asked" | "glanced";
 interface Waiting {
   figures: Map<string, { at: string; value: number }>;
   version: string | null;
@@ -105,7 +105,8 @@ export class Held {
    * asked for: at once what it says in words, and figures that are others only once the last ones
    * were said long enough ago, for D1 counts every row and a strategy is called every minute.
    * `asked`, as somebody looks at it: when anything is another, and else once a minute or so, by which
-   * the page sees that it is still called. */
+   * the page sees that it is still called. `glanced`, as somebody reads a list it is on: when anything
+   * is another. */
   report(run: Run, told: Told = "now"): void {
     const d = run.data;
     const m = d.manifest;
@@ -135,7 +136,8 @@ export class Held {
     const waited = last !== undefined && at - last.at >= this.config.pace.figures * 1000;
     const others = last?.figures !== figures;
     const looked = told === "asked" && (others || at - (last?.at ?? 0) >= LOOKED_AT_MS);
-    const due = told === "now" || last?.words !== words || looked || (others && waited);
+    const read = told === "glanced" && others;
+    const due = told === "now" || last?.words !== words || looked || read || (others && waited);
     if (!due) return;
     const waiting = this.#waits(run.id);
     this.#waiting.delete(run.id);

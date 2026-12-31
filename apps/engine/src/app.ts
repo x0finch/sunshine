@@ -84,7 +84,11 @@ export class Engine {
     this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);
     this.keys.used = (id, going) => this.#keyUsed(id, going);
     store.reported = () => this.#call.ring();
-    const heard = { nudged: () => this.#call.ring(), asked: (id: string) => this.runs.show(id) };
+    const heard = {
+      nudged: () => this.#call.ring(),
+      asked: (id: string) => this.runs.show(id, "asked"),
+      glanced: (ids: string[]) => ids.forEach((id) => this.runs.show(id, "glanced")),
+    };
     this.line = new Line(config, heard, signal, dial);
     listen(this);
   }

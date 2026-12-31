@@ -32,9 +32,14 @@ play(
     expect(ticks(s)).toBe(said);
     expect(points(s)).toBe(drawn);
     // Somebody looks: how it stands now, and the figure whose course is kept with it.
-    s.engine.runs.show("trader");
+    s.engine.runs.show("trader", "asked");
     await s.until(() => ticks(s) > said + 2);
     expect(points(s)).toBe(drawn + 1);
+    // Somebody reads a list it is on: said too, as it is another by now.
+    const read = ticks(s);
+    await Bun.sleep(1200);
+    s.engine.runs.show("trader", "glanced");
+    await s.until(() => ticks(s) > read);
     // Something happens: told at once.
     const before = ticks(s);
     await Bun.sleep(1200);
@@ -51,5 +56,9 @@ play("one that says the same again and again is said once", async (s) => {
   await Bun.sleep(600);
   const said = s.front.of("strategy").length;
   await Bun.sleep(2500);
+  expect(s.front.of("strategy").length).toBe(said);
+  // Read on a list, it has nothing to add.
+  s.engine.runs.show("trader", "glanced");
+  await Bun.sleep(400);
   expect(s.front.of("strategy").length).toBe(said);
 });

@@ -155,9 +155,30 @@ it("who looks at a strategy has the engine asked how it stands, when what is sto
   await w.call(`/api/strategies/${id}`, { as: owner });
   await new Promise((done) => setTimeout(done, 200));
   expect(open.heard.filter((h) => h === word)).toHaveLength(1);
+  // A list it is on: asked when the page says so, which it does once a minute, and by an agent's
+  // reading, which then waits a moment for what the engine says.
+  await sync(w, [says(900_010, OLD)]);
+  const glance = LINE.glance + id;
+  await w.call("/api/board", { as: owner });
+  await new Promise((done) => setTimeout(done, 150));
+  expect(open.heard.filter((h) => h === glance)).toHaveLength(0);
+  await w.call("/api/board?fresh=1", { as: owner });
+  await open.hears(glance, 1);
+  const began = Date.now();
+  expect((await tool(w, agent, "list_strategies")).error).toBe(false);
+  await open.hears(glance, 2);
+  expect(Date.now() - began).toBeGreaterThan(1000);
+  expect((await tool(w, agent, "read_strategy", { strategy: id })).error).toBe(false);
+  await open.hears(glance, 3);
+  // Said just now: an agent's reading asks nobody and waits for nothing.
+  await sync(w, [says(900_011, new Date().toISOString())]);
+  const quick = Date.now();
+  await tool(w, agent, "list_strategies");
+  expect(Date.now() - quick).toBeLessThan(1000);
+  expect(open.heard.filter((h) => h === glance)).toHaveLength(3);
   // Without a line the engine says it as often as it always did, and nobody has to ask.
   open.ws!.close(1000, "done");
   await until(async () => (await link())!.linked === 0);
-  await sync(w, [says(900_003, OLD)]);
+  await sync(w, [says(900_020, OLD)]);
   expect((await w.call(`/api/strategies/${id}`, { as: owner })).status).toBe(200);
 });

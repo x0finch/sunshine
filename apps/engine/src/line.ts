@@ -16,6 +16,8 @@ const LONGEST_WAIT = 30;
 export interface Heard {
   nudged: () => void;
   asked: (strategy: string) => void;
+  /** Somebody reads a list these are on. */
+  glanced: (strategies: string[]) => void;
 }
 /** Opens a line there, saying who asks. */
 export type Dial = (url: string, token: string) => WebSocket;
@@ -28,6 +30,7 @@ export class Line {
   readonly #config: Config;
   readonly #nudged: () => void;
   readonly #asked: (strategy: string) => void;
+  readonly #glanced: (strategies: string[]) => void;
   readonly #signal: AbortSignal;
   readonly #dial: Dial;
 
@@ -38,6 +41,7 @@ export class Line {
     this.#config = config;
     this.#nudged = heard.nudged;
     this.#asked = heard.asked;
+    this.#glanced = heard.glanced;
     this.#signal = signal;
     this.#dial = open;
   }
@@ -117,6 +121,8 @@ export class Line {
       if (data === LINE.nudge) this.#nudged();
       else if (typeof data === "string" && data.startsWith(LINE.show))
         this.#asked(data.slice(LINE.show.length));
+      else if (typeof data === "string" && data.startsWith(LINE.glance))
+        this.#glanced(data.slice(LINE.glance.length).split(","));
       else if (data === LINE.pong) {
         clearTimeout(answer);
         answer = undefined;

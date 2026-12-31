@@ -6,6 +6,9 @@ export const LINE = {
   nudge: "sync",
   /** The frontend, before a strategy's name: somebody looks at it now, say how it stands. */
   show: "show ",
+  /** The frontend, before the names of strategies with commas between: somebody reads a list they
+   * are on, say of each how it stands if that is another than you last said. */
+  glance: "glance ",
   /** The engine: are you there; and the answer. */
   ping: "ping",
   pong: "pong",

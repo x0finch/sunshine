@@ -58,6 +58,14 @@ export interface Me {
   origin: string;
   now: string;
 }
+/** How often an open page has the engine asked how its strategies stand. */
+const ASK_ENGINE_MS = 55_000;
+let engineAsked = 0;
+function engineIsDue(): boolean {
+  if (Date.now() - engineAsked < ASK_ENGINE_MS) return false;
+  engineAsked = Date.now();
+  return true;
+}
 const get = <T>(...path: string[]) =>
   queryOptions({ queryKey: path, queryFn: () => call<T>(`/api/${path.join("/")}`) });
 
@@ -68,7 +76,11 @@ export const queries = {
     refetchInterval: 60_000,
     staleTime: 30_000,
   }),
-  board: get<Board>("board"),
+  // Once a minute the engine is asked too, which says figures seldom while nobody looks.
+  board: queryOptions({
+    queryKey: ["board"],
+    queryFn: () => call<Board>(engineIsDue() ? "/api/board?fresh=1" : "/api/board"),
+  }),
   // A day ends by the clock of who reads it.
   funds: queryOptions({
     queryKey: ["funds"],

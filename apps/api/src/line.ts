@@ -47,3 +47,18 @@ export async function looked(env: Env, id: string, updatedAt: string): Promise<v
   if (Date.now() - Date.parse(updatedAt) < FRESH_MS) return;
   if (await onLine(env)) await say(env, LINE.show + id);
 }
+
+/** Somebody reads a list of strategies: of those that run and of which nothing was said lately, the
+ * engine is asked whether they stand as stored. Whether it was asked: then what it says is here in
+ * a moment. */
+export async function glanced(
+  env: Env,
+  strategies: { id: string; state: string; updatedAt: string }[],
+): Promise<boolean> {
+  const old = strategies.filter(
+    (s) => s.state !== "off" && Date.now() - Date.parse(s.updatedAt) >= FRESH_MS,
+  );
+  if (!old.length || !(await onLine(env))) return false;
+  await say(env, LINE.glance + old.map((s) => s.id).join(","));
+  return true;
+}

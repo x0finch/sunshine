@@ -12,7 +12,7 @@ import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests
 import { z } from "zod";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
 import { GUIDE } from "./guide.ts";
-import { nudge } from "./line.ts";
+import { glanced, nudge } from "./line.ts";
 import * as reads from "./reads.ts";
 import { readRequest } from "./requests.ts";
 
@@ -116,6 +116,24 @@ interface Tool<S extends z.ZodRawShape> {
 const tool = <S extends z.ZodRawShape>(t: Tool<S>): Tool<S> => t;
 const strategy = z.string().max(60).describe("A strategy's id, such as vol-watch");
 
+/** How long the engine is given to say how strategies stand, once it was asked. An agent reads once
+ * and does not come back in three seconds as a page does. */
+const SAID_WITHIN_MS = 1200;
+/** Has the engine say how these stand now, where it was not said lately. Whether to read again. */
+async function fresh(
+  env: Env,
+  strategies: { id: string; state: string; updatedAt: string }[],
+): Promise<boolean> {
+  if (!(await glanced(env, strategies))) return false;
+  await new Promise((done) => setTimeout(done, SAID_WITHIN_MS));
+  return true;
+}
+async function strategyNow(env: Env, id: string): ReturnType<typeof reads.strategy> {
+  const page = await reads.strategy(env, id);
+  const asked = page.strategy !== null && (await fresh(env, [page.strategy]));
+  return asked ? reads.strategy(env, id) : page;
+}
+
 export const TOOLS = {
   guide: tool({
     roles: ["agent"],
@@ -129,7 +147,10 @@ export const TOOLS = {
     title: "List strategies",
     text: "Every strategy with its state, own state and parameters, and what waits for the owner.",
     input: {},
-    run: async (_, env) => reads.board(env),
+    run: async (_, env) => {
+      const board = await reads.board(env);
+      return (await fresh(env, board.strategies)) ? reads.board(env) : board;
+    },
   }),
   read_strategy: tool({
     roles: ["agent"],
@@ -137,7 +158,7 @@ export const TOOLS = {
     text: "One strategy: its page, metrics, versions and history.",
     input: { strategy, days: z.int().min(1).max(90).default(7) },
     run: async (a, env) => ({
-      ...(await reads.strategy(env, a.strategy)),
+      ...(await strategyNow(env, a.strategy)),
       metrics: await reads.metrics(env, a.strategy, a.days),
     }),
   }),
