@@ -14,7 +14,7 @@ import { createHMAC } from "@better-auth/utils/hmac";
 import { APIError } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { bearer } from "better-auth/plugins/bearer";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { dbOf } from "./db.ts";
 import { DAY, Refusal, type Env } from "./env.ts";
 import * as schema from "./schema.ts";
@@ -31,10 +31,29 @@ export interface Joining {
 /** Nobody has an address here; Better Auth asks for one. */
 export const addressOf = (id: string): string => `${id}@sunshine.invalid`;
 
+/** What went wrong on this side while Better Auth was asked: it is no fault of the caller's. */
+export class Fault extends Error {}
+/** Whether an error is the database's, as Drizzle and D1 word one, by itself or as what caused it. */
+function isOurs(e: unknown, depth = 0): boolean {
+  if (!(e instanceof Error) || depth > 5) return false;
+  if (e.name === "DrizzleQueryError" || /D1_|SQLITE_/.test(e.message)) return true;
+  return isOurs(e.cause, depth + 1);
+}
+
 function make(env: Env) {
   const db = dbOf(env);
   const secure = env.ORIGIN.startsWith("https:");
-  return betterAuth({
+  // Better Auth catches a failure of the database in several places, writes it to its log and goes
+  // on as if the caller had been wrong. Its log is read here, so that such a call fails as what it
+  // is (`tried`).
+  const faults = { seen: 0 };
+  const auth = betterAuth({
+    logger: {
+      log: (level, message, ...more: unknown[]) => {
+        if (level === "error" && more.some((e) => isOurs(e))) faults.seen += 1;
+        console[level === "error" ? "error" : "log"](`[Better Auth] ${message}`, ...more);
+      },
+    },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.ORIGIN,
     basePath: "/api/auth",
@@ -115,6 +134,7 @@ function make(env: Env) {
       bearer({ requireSignature: true }),
     ],
   });
+  return { auth, faults };
 }
 function joining(context: string | null | undefined): Joining {
   return JSON.parse(context ?? "null") as Joining;
@@ -124,14 +144,32 @@ function joining(context: string | null | undefined): Joining {
 const LET_IN = "x-sunshine-let-in";
 
 const made = new WeakMap<D1Database, ReturnType<typeof make>>();
-function authOf(env: Env): ReturnType<typeof make> {
-  const auth = made.get(env.DB) ?? make(env);
-  made.set(env.DB, auth);
-  return auth;
+function keptOf(env: Env): ReturnType<typeof make> {
+  const kept = made.get(env.DB) ?? make(env);
+  made.set(env.DB, kept);
+  return kept;
+}
+type Auth = ReturnType<typeof make>["auth"];
+/** Asks Better Auth. Where the database failed meanwhile, the call fails as that, whatever Better
+ * Auth made of it. The count is of this Worker's one instance: two calls at the very moment of a
+ * failure may both fail for it, which errs to the right side. */
+async function tried<T>(env: Env, work: (auth: Auth) => Promise<T>): Promise<T> {
+  const { auth, faults } = keptOf(env);
+  const before = faults.seen;
+  let done: T;
+  try {
+    done = await work(auth);
+  } catch (e) {
+    if (faults.seen !== before || isOurs(e)) throw new Fault("the database failed", { cause: e });
+    throw e;
+  }
+  if (faults.seen !== before) throw new Fault("the database failed");
+  return done;
 }
 
 const OVER = "这次验证已经过期，请再试一次";
 const NOT_YOURS = "这个通行密钥不是给你的";
+const DONE = "已经设置过了";
 /** What Better Auth turned away, said as the Worker says it. */
 async function asked<T>(work: Promise<T>, status: Refusal["status"], why: string): Promise<T> {
   try {
@@ -140,7 +178,7 @@ async function asked<T>(work: Promise<T>, status: Refusal["status"], why: string
     // What went wrong on this side is no fault of the caller's, and is not said as one.
     if (!(e instanceof APIError) || e.statusCode >= 500) throw e;
     // What was asked of the passkey is answered once, and within a few minutes.
-    if (e.statusCode === 400 && status !== 400) throw new Refusal(400, OVER);
+    if (e.body?.code === "CHALLENGE_NOT_FOUND") throw new Refusal(400, OVER);
     const ours = e.statusCode === 409 || e.statusCode === 403 ? e.statusCode : null;
     throw new Refusal(ours ?? status, ours !== null && e.message ? e.message : why);
   }
@@ -155,7 +193,7 @@ export interface Held {
 }
 /** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's. */
 export async function holder(env: Env, headers: Headers): Promise<Held | null> {
-  const found = await authOf(env).api.getSession({ headers });
+  const found = await tried(env, (auth) => auth.api.getSession({ headers }));
   if (!found || found.user.state !== "active") return null;
   const { id, name, role } = found.user;
   return { id, name, role: role as Held["role"] };
@@ -163,16 +201,12 @@ export async function holder(env: Env, headers: Headers): Promise<Held | null> {
 
 /** Whose credential this is: an agent's id, or `engine`; null when it is nobody's. */
 export async function keyHolder(env: Env, key: string): Promise<string | null> {
-  const checked = await authOf(env).api.verifyApiKey({ body: { key } });
-  if (checked.valid && checked.key) return checked.key.referenceId;
-  // Better Auth says "not valid" for a database that did not answer, too. Asked once more here, that
-  // fails as what it is and not as a wrong credential.
-  await dbOf(env).select({ id: schema.apikey.id }).from(schema.apikey).limit(1);
-  return null;
+  const checked = await tried(env, (auth) => auth.api.verifyApiKey({ body: { key } }));
+  return checked.valid && checked.key ? checked.key.referenceId : null;
 }
 /** A credential for an agent, said once and kept as its hash. */
 export async function giveKey(env: Env, agent: string, name: string): Promise<string> {
-  const made = await authOf(env).api.createApiKey({ body: { userId: agent, name } });
+  const made = await tried(env, (auth) => auth.api.createApiKey({ body: { userId: agent, name } }));
   return made.key;
 }
 
@@ -183,7 +217,7 @@ export async function giveKey(env: Env, agent: string, name: string): Promise<st
 export async function engineSession(env: Env, key: string): Promise<string | null> {
   const whose = await keyHolder(env, key);
   if (whose !== "engine") return null;
-  const { internalAdapter, secret } = await authOf(env).$context;
+  const { internalAdapter, secret } = await keptOf(env).auth.$context;
   const forADay = true;
   const session = await internalAdapter.createSession("engine", forADay);
   const signature = await createHMAC("SHA-256", "base64").sign(secret, session.token);
@@ -193,7 +227,7 @@ export async function engineSession(env: Env, key: string): Promise<string | nul
 /** What comes with a call, without whose session it is: a passkey is asked and answered for whom the
  * route let in, whoever is signed in where it happens. What was asked of the passkey stays. */
 async function unsigned(env: Env, headers: Headers): Promise<Headers> {
-  const { authCookies } = await authOf(env).$context;
+  const { authCookies } = await keptOf(env).auth.$context;
   const session = `${authCookies.sessionToken.name}=`;
   const kept = (headers.get("cookie") ?? "")
     .split(/;\s*/)
@@ -209,10 +243,9 @@ async function unsigned(env: Env, headers: Headers): Promise<Headers> {
 /** What a passkey is asked to sign in with. */
 export async function askSignIn(env: Env, headers: Headers) {
   const sent = await unsigned(env, headers);
-  const { headers: set, response } = await authOf(env).api.generatePasskeyAuthenticationOptions({
-    headers: sent,
-    returnHeaders: true,
-  });
+  const { headers: set, response } = await tried(env, (auth) =>
+    auth.api.generatePasskeyAuthenticationOptions({ headers: sent, returnHeaders: true }),
+  );
   return { challenge: response.challenge, cookies: cookiesOf(set) };
 }
 /** Signs in with what the passkey answered. The cookies hold the session. */
@@ -227,28 +260,37 @@ export async function signIn(env: Env, headers: Headers, a: Assertion): Promise<
     },
   };
   const sent = await unsigned(env, headers);
-  const verify = authOf(env).api.verifyPasskeyAuthentication({
-    body: { response },
-    headers: sent,
-    returnHeaders: true,
-  });
+  const verify = tried(env, (auth) =>
+    auth.api.verifyPasskeyAuthentication({
+      body: { response },
+      headers: sent,
+      returnHeaders: true,
+    }),
+  );
   const { headers: set } = await asked(verify, 401, "没有认出这个通行密钥");
   return cookiesOf(set);
 }
-/** Ends the session these headers come with. */
+/** Ends the session these headers come with. That it is over is looked at, not taken on trust:
+ * Better Auth answers a sign-out it could not store like one it could. */
 export async function signOut(env: Env, headers: Headers): Promise<string[]> {
-  const { headers: set } = await authOf(env).api.signOut({ headers, returnHeaders: true });
+  const { headers: set } = await tried(env, (auth) =>
+    auth.api.signOut({ headers, returnHeaders: true }),
+  );
+  const still = await holder(env, headers);
+  if (still !== null) throw new Fault("the session did not end");
   return cookiesOf(set);
 }
 
 /** What a new passkey is made with, for one the route has let in. */
 export async function askPasskey(env: Env, headers: Headers, who: Joining) {
   const sent = await unsigned(env, headers);
-  const { headers: set, response } = await authOf(env).api.generatePasskeyRegistrationOptions({
-    query: { context: JSON.stringify(who) },
-    headers: sent,
-    returnHeaders: true,
-  });
+  const { headers: set, response } = await tried(env, (auth) =>
+    auth.api.generatePasskeyRegistrationOptions({
+      query: { context: JSON.stringify(who) },
+      headers: sent,
+      returnHeaders: true,
+    }),
+  );
   return { options: response, cookies: cookiesOf(set) };
 }
 /** Stores the passkey that was made, if it was asked for `who`, and signs its holder in. */
@@ -260,11 +302,31 @@ export async function addPasskey(
 ): Promise<string[]> {
   const sent = await unsigned(env, headers);
   sent.set(LET_IN, encodeURIComponent(JSON.stringify(who)));
-  const verify = authOf(env).api.verifyPasskeyRegistration({
-    body: { response, createSession: true },
-    headers: sent,
-    returnHeaders: true,
-  });
+  const verify = tried(env, (auth) =>
+    auth.api.verifyPasskeyRegistration({
+      body: { response, createSession: true },
+      headers: sent,
+      returnHeaders: true,
+    }),
+  );
   const { headers: set } = await asked(verify, 400, "通行密钥没有通过验证");
+  if (who.as === "owner") await first(env, who, response, set);
   return cookiesOf(set);
+}
+
+/** The setup makes one passkey. Of two answered at the same moment both are stored, for Better Auth
+ * stores each by itself; then the later one takes itself away again, in one statement, and with it
+ * the session it was given. */
+async function first(env: Env, who: Joining, response: unknown, set: Headers): Promise<void> {
+  const { id } = Object(response) as { id?: unknown };
+  const { passkey } = schema;
+  const earlier = sql`(SELECT MIN(rowid) FROM ${passkey} WHERE userId = ${who.id})`;
+  const late = await dbOf(env).run(
+    sql`DELETE FROM ${passkey}
+        WHERE userId = ${who.id} AND credentialID = ${String(id)} AND rowid > ${earlier}`,
+  );
+  if (!late.meta.changes) return;
+  const given = cookiesOf(set).map((cookie) => cookie.split(";")[0]);
+  await signOut(env, new Headers({ cookie: given.join("; ") }));
+  throw new Refusal(409, DONE);
 }

@@ -151,14 +151,11 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
       // The table asks for one until the old tables go; the credential is Better Auth's.
       credentialHash: `kept by Better Auth: ${id}`,
     };
+    // The credential first: one without an agent opens nothing, and an agent without one would be
+    // in the way of its own name.
+    const secret = await giveKey(env, id, r.target);
     await db.insert(agents).values(made);
-    try {
-      return await giveKey(env, id, r.target);
-    } catch (e) {
-      // Without a credential it is no agent: nothing of it is left, and it can be added again.
-      await db.delete(agents).where(eq(agents.id, id));
-      throw e;
-    }
+    return secret;
   }
   // Invited with a secret of the Worker's own: it lets one passkey be made, and is no credential.
   const secret = newSecret();

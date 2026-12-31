@@ -193,7 +193,8 @@ export class Stack {
     // The engine's credential as the release puts it there: its SHA-256, as Better Auth keeps one.
     const hash = createHash("sha256").update(this.engineToken).digest("base64url");
     const engine = `INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt)
-      VALUES ('engine', 'engine', '${hash}', 'engine', ${Date.now()}, ${Date.now()});`;
+      VALUES ('engine', 'engine', '${hash}', 'engine', ${Date.now()}, ${Date.now()});
+      INSERT OR IGNORE INTO handovers (id, at) VALUES ('better-auth', ${Date.now()});`;
     {
       const file = join(this.dir, "before.sql");
       writeFileSync(file, `${engine}\n${before ?? ""}`);

@@ -78,8 +78,12 @@ export async function start(
     await before[f]?.(db as unknown as D1Database);
     for (const s of statements(`../migrations/${f}`)) await db.prepare(s).run();
   }
-  // As the release does after the migrations: what was kept before Better Auth is carried over.
+  // As the release does: what was kept before Better Auth is carried over, and once the Worker is
+  // deployed it has taken over. `before["handover"]` is what the Worker of then still did meanwhile.
   await carry(db as unknown as D1Database);
+  await before.handover?.(db as unknown as D1Database);
+  await carry(db as unknown as D1Database);
+  await db.prepare(HANDOVER).bind(Date.now()).run();
   // The engine's credential, as the release puts it there: its SHA-256 in base64url.
   const hashed = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(ENGINE)));
   await db
@@ -121,7 +125,9 @@ const statements = (file: string): string[] =>
     .replace(/^\s*--.*$/gm, "")
     .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)
     .filter((x) => x.trim());
-/** Carries over what the tables of before Better Auth hold, as every release does. */
+/** What the release writes down once the new Worker is deployed. */
+const HANDOVER = "INSERT OR IGNORE INTO handovers (id, at) VALUES ('better-auth', ?)";
+/** Carries over what the tables of before Better Auth hold, as the release does until then. */
 export async function carry(db: D1Database): Promise<void> {
   for (const s of statements("../carried/from-before-better-auth.sql")) await db.prepare(s).run();
 }

@@ -197,6 +197,8 @@ class Frontend {
   sessions = 0;
   /** The next call is turned away as one whose session is over. */
   over = false;
+  /** It is the frontend of before sessions. */
+  old = false;
   /** The next answers are lost after the frontend stored what came. */
   lose = 0;
   requests: Json[] = [];
@@ -213,6 +215,8 @@ class Frontend {
     // For its credential the engine is given a session, which its calls come with.
     if (q.url === SESSION_PATH) {
       this.sessions += 1;
+      // One from before sessions has none to give, and takes the credential itself.
+      if (this.old) return void r.writeHead(404).end();
       const known = q.headers.authorization === "Bearer engine-token";
       if (!known || this.down) return void r.writeHead(known ? 503 : 403).end();
       return void r.end(JSON.stringify({ token: SESSION }));
@@ -225,7 +229,8 @@ class Frontend {
         return;
       }
       this.calls += 1;
-      this.authorized &&= q.headers.authorization === `Bearer ${SESSION}`;
+      const comesWith = this.old ? "engine-token" : SESSION;
+      this.authorized &&= q.headers.authorization === `Bearer ${comesWith}`;
       if (this.over) {
         // Its session is over: it has to show its credential again.
         this.over = false;

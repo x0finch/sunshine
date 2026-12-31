@@ -58,6 +58,13 @@ export class Pass {
         redirect: "manual",
         signal: AbortSignal.any([this.#signal, AbortSignal.timeout(20_000)]),
       });
+      // A frontend from before sessions has none to give and takes the credential itself: so that
+      // one put back hears the engine, the emergency stop included. Asked again with the next call,
+      // for the frontend that gives sessions looks a credential up at a cost.
+      if (r.status === 404) {
+        this.#move("NOT_GIVEN");
+        return this.#config.token;
+      }
       if (r.status !== 200) throw new NoSession(`the frontend gave no session: ${r.status}`);
       const { token } = (await r.json()) as { token?: unknown };
       if (typeof token !== "string" || token === "")

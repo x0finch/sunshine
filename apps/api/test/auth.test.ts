@@ -120,63 +120,6 @@ describe("what was kept before Better Auth", () => {
     expect((await w.call("/engine/sync", plain)).status).toBe(200);
   });
 
-  it("what the Worker before this one did since is carried over with the next release", async () => {
-    const db = w.db as unknown as D1Database;
-    const late = await SoftPasskey.create("sunshine.test", ORIGIN);
-    const NEW = "an-agent-added-by-the-worker-before-0000000";
-    // That Worker serves again: it lets a viewer in with a passkey, adds an agent, and removes one
-    // it had, each as it writes them.
-    await db.batch([
-      db
-        .prepare(
-          "INSERT INTO users (id, role, name, state, createdAt) VALUES ('v2', 'viewer', '后来的', 'active', ?)",
-        )
-        .bind(AT),
-      db
-        .prepare("INSERT INTO passkeys VALUES (?, 'v2', ?, ?, ?)")
-        .bind(late.id, toBase64Url(await late.cose()), await late.spki(), AT),
-      db
-        .prepare("INSERT INTO agents VALUES ('a3', 'later', 'added', ?, ?, ?)")
-        .bind(await secretHash(NEW), "2099-01-01T00:00:00.000Z", AT),
-      db
-        .prepare("INSERT INTO agents VALUES ('a4', 'leaving', 'active', ?, ?, ?)")
-        .bind(await secretHash(GONE + "4"), AT, AT),
-    ]);
-    await carry(db);
-    expect((await tool(w, GONE + "4", "list_strategies")).error).toBe(false);
-    await db.batch([
-      db.prepare(
-        "UPDATE agents SET state = 'removed', credentialHash = 'revoked:' || id WHERE id = 'a4'",
-      ),
-      db.prepare("UPDATE users SET state = 'removed' WHERE id = 'v2'"),
-    ]);
-    // Before it is carried over, a credential already opens nothing for an agent that stands no more.
-    expect((await w.call("/mcp", { ...post({}), as: GONE + "4" })).status).toBe(401);
-    const before = await signIn(w, late);
-    expect(before.status).toBe(200);
-    await carry(db);
-    // Removed there, removed here: the session ends, and the passkey signs in no more.
-    expect(
-      (await w.call("/api/board", { as: { cookie: cookieOf(before), key: late } })).status,
-    ).toBe(401);
-    expect((await signIn(w, late)).status).toBe(401);
-    expect((await tool(w, NEW, "list_strategies")).error).toBe(false);
-    const keys = await w.db.prepare("SELECT id FROM apikey ORDER BY id").all();
-    expect(keys.results.map((k) => k.id)).toEqual(["a1", "a3", "engine"]);
-    // Carried again, nothing is another.
-    const all = async () =>
-      JSON.stringify(
-        await w.db.batch([
-          w.db.prepare("SELECT * FROM user ORDER BY id"),
-          w.db.prepare("SELECT * FROM passkey ORDER BY id"),
-          w.db.prepare("SELECT id, key, referenceId FROM apikey ORDER BY id"),
-        ]),
-      ).replace(/"meta":\{[^}]*\}/g, "");
-    const once = await all();
-    await carry(db);
-    expect(await all()).toBe(once);
-  });
-
   it("who is removed now is removed for the Worker before this one too", async () => {
     const session: Session = { cookie: cookieOf(await signIn(w, owner)), key: owner };
     await ask(w, session, request("removeAgent", "a1"));
@@ -189,6 +132,236 @@ describe("what was kept before Better Auth", () => {
       .first();
     expect(was).toEqual({ hash: "revoked:a1", viewer: "removed" });
   });
+});
+
+describe("while the Worker before this one still serves, and once this one has taken over", () => {
+  let w: Worker;
+  let owner: SoftPasskey;
+  let late: SoftPasskey;
+  const KEPT = "an-agent-there-from-the-start-000000000000";
+  const LEFT = "an-agent-removed-in-the-meantime-0000000000";
+  const NEW = "an-agent-added-in-the-meantime-000000000000";
+  const AT = "2026-11-01T08:00:00.123Z";
+  const FAR = "2099-01-01T00:00:00.000Z";
+  beforeAll(async () => {
+    owner = await SoftPasskey.create("sunshine.test", ORIGIN);
+    late = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const key = async (p: SoftPasskey) => [p.id, toBase64Url(await p.cose()), await p.spki()];
+    w = await start(undefined, undefined, {
+      "0011_auth.sql": async (db) => {
+        await db.batch([
+          db
+            .prepare(
+              "INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', ?)",
+            )
+            .bind(AT),
+          db
+            .prepare(
+              "INSERT INTO users (id, role, name, state, createdAt) VALUES ('v1', 'viewer', '要走的', 'active', ?)",
+            )
+            .bind(AT),
+          db
+            .prepare("INSERT INTO passkeys VALUES (?, 'owner', ?, ?, ?)")
+            .bind(...(await key(owner)), AT),
+          db
+            .prepare("INSERT INTO agents VALUES ('a1', 'kept', 'active', ?, ?, ?)")
+            .bind(await secretHash(KEPT), AT, AT),
+          db
+            .prepare("INSERT INTO agents VALUES ('a2', 'leaving', 'active', ?, ?, ?)")
+            .bind(await secretHash(LEFT), AT, AT),
+        ]);
+      },
+      // The migrations are applied and everything was carried once; the deploy has not come yet, and
+      // the Worker of then lets a viewer in, adds an agent, and removes a viewer and an agent.
+      handover: async (db) => {
+        await db.batch([
+          db
+            .prepare(
+              "INSERT INTO users (id, role, name, state, createdAt) VALUES ('v2', 'viewer', '后来的', 'active', ?)",
+            )
+            .bind(AT),
+          db
+            .prepare("INSERT INTO passkeys VALUES (?, 'v2', ?, ?, ?)")
+            .bind(...(await key(late)), AT),
+          db
+            .prepare("INSERT INTO agents VALUES ('a3', 'later', 'added', ?, ?, ?)")
+            .bind(await secretHash(NEW), FAR, AT),
+          db.prepare(
+            "UPDATE agents SET state = 'removed', credentialHash = 'revoked:' || id WHERE id = 'a2'",
+          ),
+          db.prepare("UPDATE users SET state = 'removed' WHERE id = 'v1'"),
+        ]);
+      },
+    });
+  }, 60_000);
+  afterAll(() => w.mf.dispose());
+  const everything = async () =>
+    JSON.stringify(
+      await w.db.batch([
+        w.db.prepare("SELECT * FROM user ORDER BY id"),
+        w.db.prepare("SELECT * FROM passkey ORDER BY id"),
+        w.db.prepare("SELECT id, key, referenceId FROM apikey ORDER BY id"),
+      ]),
+    ).replace(/"meta":\{[^}]*\}/g, "");
+
+  it("what that Worker did before the deploy came with it", async () => {
+    expect((await signIn(w, late)).status).toBe(200);
+    expect((await tool(w, NEW, "list_strategies")).error).toBe(false);
+    expect((await tool(w, KEPT, "list_strategies")).error).toBe(false);
+    expect((await w.call("/mcp", { ...post({}), as: LEFT })).status).toBe(401);
+    const people = await w.db.prepare("SELECT id, state FROM user ORDER BY id").all();
+    expect(people.results).toEqual([
+      { id: "engine", state: "active" },
+      { id: "owner", state: "active" },
+      { id: "v1", state: "removed" },
+      { id: "v2", state: "active" },
+    ]);
+    const keys = await w.db.prepare("SELECT id FROM apikey ORDER BY id").all();
+    expect(keys.results.map((k) => k.id)).toEqual(["a1", "a3", "engine"]);
+  });
+
+  it("a credential opens nothing for an agent that stands no more, whatever is kept of it", async () => {
+    await w.db.prepare("UPDATE agents SET state = 'removed' WHERE id = 'a3'").run();
+    expect((await w.call("/mcp", { ...post({}), as: NEW })).status).toBe(401);
+    await w.db.prepare("UPDATE agents SET state = 'active' WHERE id = 'a3'").run();
+  });
+
+  it("once this Worker has taken over, nothing is carried: a lost phone's passkey stays gone", async () => {
+    const before = await everything();
+    await carry(w.db as unknown as D1Database);
+    expect(await everything()).toBe(before);
+    // The phone is lost. As the steps say: the owner's rows go, here and in the tables of before.
+    await w.db.batch([
+      w.db.prepare("DELETE FROM passkey WHERE userId = 'owner'"),
+      w.db.prepare("DELETE FROM session WHERE userId = 'owner'"),
+      w.db.prepare("DELETE FROM user WHERE id = 'owner'"),
+    ]);
+    // A release in between, and one after the setup: neither brings anything back, with the old
+    // rows still there as with them gone.
+    await carry(w.db as unknown as D1Database);
+    expect((await signIn(w, owner)).status).toBe(401);
+    const again = await setUp(w);
+    await carry(w.db as unknown as D1Database);
+    expect((await signIn(w, owner)).status).toBe(401);
+    const { owner: who } = await json<People>(w.call("/api/people", { as: again }));
+    expect(who.keys.map((k) => k.id)).toEqual([again.key.id]);
+  });
+});
+
+describe("a failure on this side is one, whatever Better Auth makes of it", () => {
+  let w: Worker;
+  let owner: Session;
+  let agent: string;
+  beforeAll(async () => {
+    w = await start();
+    owner = await setUp(w);
+    agent = await add(w, owner, "addAgent", "an agent");
+  }, 60_000);
+  afterAll(() => w.mf.dispose());
+  /** The database refuses one kind of statement on one table, for as long as `work` takes. */
+  async function failing(what: string, work: () => Promise<void>): Promise<void> {
+    await w.db
+      .prepare(`CREATE TRIGGER down BEFORE ${what} BEGIN SELECT RAISE(ABORT, 'down'); END`)
+      .run();
+    try {
+      await work();
+    } finally {
+      await w.db.prepare("DROP TRIGGER down").run();
+    }
+  }
+
+  it("a credential that could not be looked up is not called a wrong one", async () => {
+    await failing("UPDATE ON apikey", async () => {
+      expect((await w.call("/mcp", { ...post({}), as: agent })).status).toBe(500);
+      expect((await w.call("/engine/session", { method: "POST", as: ENGINE })).status).toBe(500);
+    });
+    expect((await tool(w, agent, "list_strategies")).error).toBe(false);
+  });
+
+  it("a sign-in that could not be stored is not called a wrong passkey, nor one that ran out", async () => {
+    await failing("INSERT ON session", async () => {
+      expect((await signIn(w, owner.key)).status).toBe(500);
+    });
+    expect((await signIn(w, owner.key)).status).toBe(200);
+    // A passkey nobody knows is still a wrong one.
+    const stranger = await SoftPasskey.create("sunshine.test", ORIGIN);
+    expect((await signIn(w, stranger)).status).toBe(401);
+  });
+
+  it("a sign-out that could not be stored is not called done", async () => {
+    const session: Session = { cookie: cookieOf(await signIn(w, owner.key)), key: owner.key };
+    await failing("DELETE ON session", async () => {
+      expect((await w.call("/api/session/end", { ...post({}), as: session })).status).toBe(500);
+    });
+    expect((await w.call("/api/board", { as: session })).status).toBe(200);
+    expect((await w.call("/api/session/end", { ...post({}), as: session })).status).toBe(200);
+    expect((await w.call("/api/board", { as: session })).status).toBe(401);
+  });
+});
+
+describe("the setup", () => {
+  it("whose passkey is stored after another's takes it away again, and signs nobody in", async () => {
+    const fresh = await start();
+    try {
+      // Another setup is answered at the same moment: its passkey lands just before this one's.
+      await fresh.db
+        .prepare(
+          `CREATE TRIGGER rival BEFORE INSERT ON passkey WHEN NEW.userId = 'owner' AND NEW.id != 'rival'
+           BEGIN INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp)
+             VALUES ('rival', 'k', 'owner', 'rival', 0, 'multiDevice', 1); END`,
+        )
+        .run();
+      const key = await SoftPasskey.create("sunshine.test", ORIGIN);
+      const asked = await fresh.call("/api/setup/options", post({ code: CODE }));
+      const { challenge } = await json<{ challenge: string }>(asked);
+      const answer = post({ code: CODE, response: await key.register(challenge) });
+      const done = await fresh.call("/api/setup", {
+        ...answer,
+        headers: { cookie: cookieOf(asked) },
+      });
+      expect(done.status).toBe(409);
+      expect(done.headers.getSetCookie().some((c) => /session_token=[^;]/.test(c))).toBe(false);
+      const kept = await fresh.db.prepare("SELECT credentialID id FROM passkey").all();
+      expect(kept.results).toEqual([{ id: "rival" }]);
+      expect(await fresh.db.prepare("SELECT count(*) n FROM session").first("n")).toBe(0);
+    } finally {
+      await fresh.mf.dispose();
+    }
+  }, 60_000);
+
+  it("answered by several at the same moment, makes one passkey and signs one in", async () => {
+    for (let round = 0; round < 3; round++) {
+      const fresh = await start();
+      try {
+        const eight = await Promise.all(
+          Array.from({ length: 8 }, async () => {
+            const key = await SoftPasskey.create("sunshine.test", ORIGIN);
+            const asked = await fresh.call("/api/setup/options", post({ code: CODE }));
+            const { challenge } = await json<{ challenge: string }>(asked);
+            const answer = post({ code: CODE, response: await key.register(challenge) });
+            return { key, answer, headers: { cookie: cookieOf(asked) } };
+          }),
+        );
+        const done = await Promise.all(
+          eight.map(({ answer, headers }) => fresh.call("/api/setup", { ...answer, headers })),
+        );
+        const made = done.filter((r) => r.status === 200);
+        expect(done.map((r) => r.status).sort((a, b) => a - b)).toEqual([
+          200,
+          ...Array<number>(7).fill(409),
+        ]);
+        const kept = await fresh.db.prepare("SELECT credentialID id FROM passkey").all();
+        expect(kept.results).toHaveLength(1);
+        const sessions = await fresh.db.prepare("SELECT count(*) n FROM session").first("n");
+        expect(sessions).toBe(1);
+        const winner = eight.find((e) => e.key.id === kept.results[0]!.id)!;
+        const session = { cookie: cookieOf(made[0]!), key: winner.key };
+        expect(await json(fresh.call("/api/me", { as: session }))).toMatchObject({ role: "owner" });
+      } finally {
+        await fresh.mf.dispose();
+      }
+    }
+  }, 120_000);
 });
 
 /** The engine's credential once the scene of its session has replaced it. */

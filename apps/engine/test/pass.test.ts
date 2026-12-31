@@ -32,3 +32,21 @@ play("a frontend that is down gives none, and is asked again once it is back", a
   const calls = s.front.calls;
   await s.until(() => s.front.calls > calls);
 });
+
+play(
+  "a frontend from before sessions is called with the credential, and asked again once it gives them",
+  async (s) => {
+    s.front.old = true;
+    await s.open();
+    const answered = s.ask("stop", "engine");
+    expect(await answered).toMatchObject({ ok: true });
+    expect(s.front.authorized).toBe(true);
+    expect(s.engine.pass.state).toBe("none");
+    // Put forward again, it gives a session, and the engine calls with that.
+    s.front.old = false;
+    await s.until(() => s.engine.pass.state === "held");
+    const calls = s.front.calls;
+    await s.until(() => s.front.calls > calls + 2);
+    expect(s.front.authorized).toBe(true);
+  },
+);

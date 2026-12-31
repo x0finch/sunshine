@@ -31,7 +31,8 @@ it("names every table there is, and no other", async () => {
   );
   // What the Worker before Better Auth kept people in stands until a later migration drops it, so
   // that that Worker can be put back. This one knows none of it.
-  const before = ["users", "passkeys", "sessions", "challenges"];
+  // `handovers` is the release's own: whether this Worker has taken over yet.
+  const before = ["users", "passkeys", "sessions", "challenges", "handovers"];
   const now = there.map((t) => t.name).filter((name) => !before.includes(name));
   expect(known.map((t) => t.name).sort()).toEqual(now.sort());
 });
