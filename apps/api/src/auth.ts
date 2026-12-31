@@ -24,6 +24,9 @@ import * as schema from "./schema.ts";
 import { move } from "./state.ts";
 
 const SESSION_SECONDS = (30 * DAY) / 1000;
+/** How long a call that only reads goes by what the browser holds of a session, without asking the
+ * database whether it still stands. */
+const REMEMBERED_SECONDS = 5 * 60;
 /** Who registers a passkey, as the route that let them in says it. */
 export interface Joining {
   id: string;
@@ -66,7 +69,15 @@ function make(env: Env) {
       },
     },
     // A session ends thirty days after it began, however much it is used.
-    session: { expiresIn: SESSION_SECONDS, disableSessionRefresh: true },
+    session: {
+      expiresIn: SESSION_SECONDS,
+      disableSessionRefresh: true,
+      // Who holds a session is kept beside it in a cookie Better Auth signs, for a few minutes: a
+      // call that only reads asks the database nothing meanwhile. The owner's choice, and its
+      // price: who was removed goes on reading for as long, though not changing anything
+      // (`holder`).
+      cookieCache: { enabled: true, maxAge: REMEMBERED_SECONDS },
+    },
     // Of who signs in, neither the address nor the browser is kept: nothing here goes by them, and
     // the address would be what the caller says it is.
     databaseHooks: {
@@ -256,12 +267,23 @@ export interface Held {
   name: string;
   role: "owner" | "viewer" | "engine";
 }
-/** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's. */
-export async function holder(env: Env, headers: Headers): Promise<Held | null> {
-  const found = await tried(env, (auth) => auth.api.getSession({ headers }));
-  if (!found || found.user.state !== "active") return null;
+/** Whose session comes with these headers, as a cookie or in `Authorization`; null for nobody's.
+ * `fresh`: by the database as it stands now, whatever the browser holds of the session; so it is
+ * asked for whatever changes something. With it, what Better Auth has the browser keep of the
+ * session from here on, for the answer. */
+export async function holder(
+  env: Env,
+  headers: Headers,
+  fresh: boolean,
+): Promise<{ held: Held | null; cookies: string[] }> {
+  const query = fresh ? { disableCookieCache: true } : {};
+  const { headers: set, response: found } = await tried(env, (auth) =>
+    auth.api.getSession({ headers, query, returnHeaders: true }),
+  );
+  const cookies = cookiesOf(set);
+  if (!found || found.user.state !== "active") return { held: null, cookies };
   const { id, name, role } = found.user;
-  return { id, name, role: role as Held["role"] };
+  return { held: { id, name, role: role as Held["role"] }, cookies };
 }
 
 /** Whose credential this is: an agent's id, or `engine`; null when it is nobody's. */
@@ -345,8 +367,8 @@ export async function signOut(env: Env, headers: Headers): Promise<string[]> {
   const { headers: set } = await tried(env, (auth) =>
     auth.api.signOut({ headers, returnHeaders: true }),
   );
-  const still = await holder(env, headers);
-  if (still !== null) throw new Fault("the session did not end");
+  const still = await holder(env, headers, true);
+  if (still.held !== null) throw new Fault("the session did not end");
   return cookiesOf(set);
 }
 

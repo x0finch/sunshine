@@ -20,6 +20,7 @@ import {
   sync,
   type Session,
   type Worker,
+  later,
 } from "./worker.ts";
 
 let w: Worker;
@@ -149,7 +150,7 @@ it("in use, each of them takes every turn it has", async () => {
     await ask(w, owner, request("removeViewer", (await viewer(n)).id));
     expect((await viewer(n)).state).toBe("removed");
   }
-  expect((await w.call("/api/board", { as: ken })).status).toBe(401);
+  expect((await w.call("/api/board", { as: later(ken) })).status).toBe(401);
 
   // Agents, the same.
   const mcp = (credential: string) =>

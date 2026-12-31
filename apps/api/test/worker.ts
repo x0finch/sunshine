@@ -121,6 +121,18 @@ export interface Session {
   cookie: string;
   key: SoftPasskey;
 }
+/** The same session a few minutes on: the browser no longer holds what it was given to remember of
+ * it, and the database is asked whether it stands. */
+export const later = <S extends { cookie: string }>(session: S): S => ({
+  ...session,
+  cookie: session.cookie
+    .split("; ")
+    .filter((cookie) => !cookie.includes("session_data"))
+    .join("; "),
+});
+/** A write, which is never answered by what the browser remembers. */
+export const writes = (w: Worker, as: Session): Promise<Response> =>
+  w.call("/api/phones/off", { ...post({ hash: "none" }), as });
 export const post = (value: unknown): RequestInit => ({
   method: "POST",
   body: JSON.stringify(value),
