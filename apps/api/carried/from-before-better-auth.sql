@@ -7,8 +7,8 @@
 -- Once this Worker has taken over, nobody and no passkey is brought here any more: what is missing
 -- from its tables then is missing on purpose, as a passkey taken away after a phone was lost. What
 -- goes on being carried, for as long as the old tables stand, is what takes away and what cannot
--- bring anything back: whoever the Worker of then removed, should it have served again, and the
--- credential of an agent it added.
+-- bring anything back: whoever the Worker of then removed, should it have served again, a passkey
+-- it took away, and the credential of an agent it added.
 
 -- People: whoever is not there yet, and how each stands.
 INSERT INTO user (id, name, email, createdAt, updatedAt, role, state, inviteHash, deadline)
@@ -32,6 +32,14 @@ INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, b
 SELECT id, replace(replace(publicKey, '-', '+'), '_', '/') || substr('==', 1, (4 - length(publicKey) % 4) % 4),
   userId, id, 0, 'multiDevice', 1, '', CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER)
 FROM passkeys WHERE id NOT IN (SELECT credentialID FROM passkey) AND NOT EXISTS (SELECT 1 FROM handovers WHERE id = 'better-auth');
+
+-- A passkey that was carried and is no longer there was taken away there, as after a phone was lost
+-- while the Worker of then served: it is taken away here, with the sessions of whose it was. One
+-- that was carried goes by its credential's own name; one Better Auth made has a name of its making,
+-- and is never touched. This only takes away, and is done after this Worker took over too.
+DELETE FROM session WHERE userId IN (
+  SELECT userId FROM passkey WHERE id = credentialID AND id NOT IN (SELECT id FROM passkeys));
+DELETE FROM passkey WHERE id = credentialID AND id NOT IN (SELECT id FROM passkeys);
 
 -- An agent's credential, kept as its SHA-256 in hexadecimal, is kept by Better Auth as the same hash
 -- in base64url: three digits make two characters, and the last digit one. Only of an agent that

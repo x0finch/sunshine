@@ -226,7 +226,7 @@ describe("while the Worker before this one still serves, and once this one has t
     await w.db.prepare("UPDATE agents SET state = 'active' WHERE id = 'a3'").run();
   });
 
-  it("once this Worker has taken over, nothing is carried: a lost phone's passkey stays gone", async () => {
+  it("once this Worker has taken over, nobody and no passkey is brought: a lost phone's stays gone", async () => {
     const before = await everything();
     await releaseAgain(w.db as unknown as D1Database);
     expect(await everything()).toBe(before);
@@ -262,9 +262,86 @@ describe("while the Worker before this one still serves, and once this one has t
     expect((await w.call("/api/board", { as: session })).status).toBe(401);
     expect((await signIn(w, late)).status).toBe(401);
     expect((await tool(w, LATER, "list_strategies")).error).toBe(false);
-    // And still nobody it knew is brought back: the owner's lost passkey stays gone.
-    expect((await signIn(w, owner)).status).toBe(401);
   });
+});
+
+describe("a phone lost while the Worker of before serves", () => {
+  const AT = "2026-11-01T08:00:00.123Z";
+  const old = async (p: SoftPasskey) => [p.id, toBase64Url(await p.cose()), await p.spki()];
+  /** That Worker's own steps: the owner's rows go from its tables, and he sets up again there. */
+  const lostAndSetUpAgain = async (db: D1Database, next: SoftPasskey) => {
+    await db.batch([
+      db.prepare("DELETE FROM passkeys WHERE userId = 'owner'"),
+      db.prepare("DELETE FROM sessions WHERE userId = 'owner'"),
+      db.prepare("DELETE FROM users WHERE id = 'owner'"),
+    ]);
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', ?)",
+        )
+        .bind(AT),
+      db
+        .prepare("INSERT INTO passkeys VALUES (?, 'owner', ?, ?, ?)")
+        .bind(...(await old(next)), AT),
+    ]);
+  };
+  const before = (lost: SoftPasskey) => ({
+    "0011_auth.sql": async (db: D1Database) => {
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', ?)",
+          )
+          .bind(AT),
+        db
+          .prepare("INSERT INTO passkeys VALUES (?, 'owner', ?, ?, ?)")
+          .bind(...(await old(lost)), AT),
+      ]);
+    },
+  });
+
+  it("before this Worker's first deploy came through: the lost passkey is not the owner's here", async () => {
+    const lost = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const next = await SoftPasskey.create("sunshine.test", ORIGIN);
+    // The first release carried everything and its deploy failed; the phone is lost; the next comes through.
+    const w = await start(undefined, undefined, {
+      ...before(lost),
+      handover: (db) => lostAndSetUpAgain(db, next),
+    });
+    try {
+      expect((await signIn(w, lost)).status).toBe(401);
+      const session: Session = { cookie: cookieOf(await signIn(w, next)), key: next };
+      const { owner: who } = await json<People>(w.call("/api/people", { as: session }));
+      expect(who.keys.map((k) => k.id)).toEqual([next.id]);
+    } finally {
+      await w.mf.dispose();
+    }
+  }, 60_000);
+
+  it("gone back to after this one took over: the lost passkey and its sessions end here, and the setup is done again", async () => {
+    const lost = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const next = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const w = await start(undefined, undefined, before(lost));
+    try {
+      const db = w.db as unknown as D1Database;
+      const open: Session = { cookie: cookieOf(await signIn(w, lost)), key: lost };
+      expect((await w.call("/api/board", { as: open })).status).toBe(200);
+      await lostAndSetUpAgain(db, next);
+      await releaseAgain(db);
+      expect((await w.call("/api/board", { as: open })).status).toBe(401);
+      expect((await signIn(w, lost)).status).toBe(401);
+      // No passkey is brought over any more, so the owner has none here, and sets up once more.
+      expect((await signIn(w, next)).status).toBe(401);
+      const again = await setUp(w);
+      expect(await json(w.call("/api/me", { as: again }))).toMatchObject({ role: "owner" });
+      // And a later release leaves the passkey he made here alone.
+      await releaseAgain(db);
+      expect(await json(w.call("/api/me", { as: again }))).toMatchObject({ role: "owner" });
+    } finally {
+      await w.mf.dispose();
+    }
+  }, 60_000);
 });
 
 describe("a failure on this side is one, whatever Better Auth makes of it", () => {
@@ -363,6 +440,33 @@ describe("a failure on this side is one, whatever Better Auth makes of it", () =
   });
 });
 
+describe("a release with another credential for the engine", () => {
+  it("ends the sessions given for the one before, and one with the same ends none", async () => {
+    const w = await start();
+    try {
+      const db = w.db as unknown as D1Database;
+      const session = async (credential: string) => {
+        const given = await w.call("/engine/session", { method: "POST", as: credential });
+        return given.status === 200 ? (await json<{ token: string }>(given)).token : given.status;
+      };
+      const heard = async (token: string) =>
+        (await w.call("/engine/sync", { ...post({ after: 0, uploads: [] }), as: token })).status;
+      const first = (await session(ENGINE)) as string;
+      await releaseAgain(db);
+      expect(await heard(first)).toBe(200);
+      const other = "another-engine-credential-0000000000000000";
+      await releaseAgain(db, other);
+      expect(await heard(first)).toBe(401);
+      expect(await session(ENGINE)).toBe(403);
+      const second = await session(other);
+      expect(typeof second).toBe("string");
+      expect(await heard(second as string)).toBe(200);
+    } finally {
+      await w.mf.dispose();
+    }
+  }, 60_000);
+});
+
 describe("the setup", () => {
   it("whose passkey is stored after another's takes it away again, and signs nobody in", async () => {
     const fresh = await start();
@@ -430,8 +534,6 @@ describe("the setup", () => {
   }, 120_000);
 });
 
-/** The engine's credential once the scene of its session has replaced it. */
-const OTHER = "another-engine-credential-0000000000000000";
 describe("who is let in", () => {
   let w: Worker;
   let owner: Session;
@@ -458,7 +560,7 @@ describe("who is let in", () => {
     expect((await w.call("/engine/sync", { ...sync, as: asOwner })).status).toBe(403);
   });
 
-  it("the engine's session lasts a day however much it is used, and ends with its credential", async () => {
+  it("the engine's session lasts a day however much it is used, and is no token of the database's", async () => {
     const given = await w.call("/engine/session", { method: "POST", as: ENGINE });
     const { token } = await json<{ token: string }>(given);
     const [id] = token.split(".");
@@ -485,22 +587,6 @@ describe("who is let in", () => {
       .first<string>("token");
     const asStored = { headers: { authorization: `Bearer ${stored}` } };
     expect((await w.call("/api/board", asStored)).status).toBe(401);
-    // Another credential, written as the release writes it: the session given for the one before is
-    // over, and the engine with the new one is given another.
-    const other = OTHER;
-    const digest = await crypto.subtle.digest("SHA-256", Buffer.from(other));
-    const hash = Buffer.from(digest).toString("base64url");
-    await w.db.batch([
-      w.db
-        .prepare(
-          "DELETE FROM session WHERE userId = 'engine' AND NOT EXISTS (SELECT 1 FROM apikey WHERE id = 'engine' AND key = ?)",
-        )
-        .bind(hash),
-      w.db.prepare("UPDATE apikey SET key = ? WHERE id = 'engine'").bind(hash),
-    ]);
-    expect((await w.call("/engine/sync", sync)).status).toBe(401);
-    expect((await w.call("/engine/session", { method: "POST", as: other })).status).toBe(200);
-    expect((await w.call("/engine/session", { method: "POST", as: ENGINE })).status).toBe(403);
   });
 
   it("an invitation taken where the owner is signed in makes a viewer, and the owner no passkey", async () => {
@@ -584,10 +670,8 @@ describe("who is let in", () => {
       const asked = await ask(w, owner, request("removeViewer", target));
       expect(await json(asked)).toMatchObject({ state: "failed", answer: "没有这个访客" });
     }
-    // The engine goes on: with the credential it has by now, it is given a session and is heard.
-    const given = await w.call("/engine/session", { method: "POST", as: OTHER });
-    const { token } = await json<{ token: string }>(given);
-    const sync = { ...post({ after: 0, uploads: [] }), as: token };
+    // The engine goes on.
+    const sync = { ...post({ after: 0, uploads: [] }), as: ENGINE };
     expect((await w.call("/engine/sync", sync)).status).toBe(200);
     expect(await json(w.call("/api/me", { as: owner }))).toMatchObject({ role: "owner" });
     // Eighty characters a request lets a name be; and "engine" is nobody's name yet.
@@ -605,6 +689,66 @@ describe("who is let in", () => {
       w.call("/api/phones/off", { ...post({ hash: "x" }), headers: { ...elsewhere, ...more } });
     expect((await off({})).status).toBe(403);
     expect((await off({ authorization: `Bearer ${"z".repeat(40)}` })).status).toBe(403);
+  });
+
+  it("an invitation is for its guest whatever cookie comes with it, however it is written", async () => {
+    const value = owner.cookie.split("session_token=")[1]!;
+    const name = owner.cookie.split("=")[0]!;
+    for (const forged of [
+      `${name} =${value}`,
+      ` ${name}=${value}`,
+      `${name}=${value}; ${name} =${value}`,
+    ]) {
+      const token = await add(
+        w,
+        owner,
+        "invite",
+        `客人 ${forged.length} ${Math.random()}`.slice(0, 30),
+      );
+      const guest = await SoftPasskey.create("sunshine.test", ORIGIN);
+      const asked = await w.call("/api/invite/options", {
+        ...post({ token }),
+        headers: { cookie: forged },
+      });
+      const { challenge } = await json<{ challenge: string }>(asked);
+      const made = await w.call("/api/invite", {
+        ...post({ token, response: await guest.register(challenge) }),
+        headers: { cookie: `${forged}; ${cookieOf(asked)}` },
+      });
+      expect(made.status).toBe(200);
+      const session: Session = { cookie: cookieOf(made), key: guest };
+      expect(await json(w.call("/api/me", { as: session }))).toMatchObject({ role: "viewer" });
+    }
+    const { owner: who } = await json<People>(w.call("/api/people", { as: owner }));
+    expect(who.keys.map((k) => k.id)).toEqual([owner.key.id]);
+  });
+
+  it("an answer Better Auth could not store spends no invitation", async () => {
+    const token = await add(w, owner, "invite", "再试一次的");
+    const guest = await SoftPasskey.create("sunshine.test", ORIGIN);
+    const ask1 = await w.call("/api/invite/options", post({ token }));
+    const first = await json<{ challenge: string }>(ask1);
+    const made = await guest.register(first.challenge);
+    // Its shape is wrong where Better Auth reads it only after it has let the guest in.
+    const wrong = { ...made, response: { ...made.response, transports: "internal" } };
+    const refused = await w.call("/api/invite", {
+      ...post({ token, response: wrong }),
+      headers: { cookie: cookieOf(ask1) },
+    });
+    expect(refused.status).toBe(400);
+    // And a passkey somebody has already is nobody's new one.
+    const ask2 = await w.call("/api/invite/options", post({ token }));
+    const second = await json<{ challenge: string }>(ask2);
+    const taken = await w.call("/api/invite", {
+      ...post({ token, response: await owner.key.register(second.challenge) }),
+      headers: { cookie: cookieOf(ask2) },
+    });
+    expect(taken.status).toBe(409);
+    // The invitation is as good as it was.
+    expect(await json(w.call("/api/me", { as: await join(w, token) }))).toMatchObject({
+      role: "viewer",
+      name: "再试一次的",
+    });
   });
 
   it("who is removed signs in no more, though the passkey is still theirs", async () => {

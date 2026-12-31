@@ -4,9 +4,9 @@
 -- Nothing is taken away here, and nothing copied. The tables there were (users, passkeys, sessions,
 -- challenges, and the hash of a credential in agents) stay as they are, so that the Worker before
 -- this one goes on working until this one is deployed, and again should it have to be put back. What
--- they hold is carried over by ../carried/from-before-better-auth.sql, with every release until
--- this Worker has taken over (`handovers`), so that what that Worker did until then is not lost. A
--- later migration drops them.
+-- they hold is carried over by ../carried/from-before-better-auth.sql with every release. Until
+-- this Worker has taken over (`handovers`) that brings everything; after it, only what takes
+-- something away and the credentials of agents, as that file says. A later migration drops them.
 
 CREATE TABLE user (
   id TEXT PRIMARY KEY,
@@ -109,8 +109,8 @@ CREATE INDEX apikey_key ON apikey (key);
 CREATE INDEX apikey_reference ON apikey (referenceId);
 
 -- Whether this Worker has taken over from the one before it, which the release writes down once it
--- is deployed. Until then what the old tables hold is carried over with every release; from then on
--- never again, for what is missing here then was taken away on purpose.
+-- is deployed. Until then whoever and whatever passkey the old tables hold is brought here with
+-- every release; from then on none is, for what is missing here then was taken away on purpose.
 CREATE TABLE handovers (
   id TEXT PRIMARY KEY,
   at INTEGER NOT NULL

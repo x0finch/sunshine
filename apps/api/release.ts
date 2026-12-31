@@ -28,7 +28,7 @@ VALUES ('engine', 'engine', '${key}', 'engine', ${now}, ${now});`;
 
 export function after(engineToken: string, now = Date.now()): string {
   const key = hashOf(engineToken);
-  // The credential first: whatever fails after it, the Worker knows the engine that is released.
+  // The engine's sessions and credential first, then the rest: the statements go to D1 together.
   return `DELETE FROM session
 WHERE userId = 'engine' AND NOT EXISTS (SELECT 1 FROM apikey WHERE id = 'engine' AND key = '${key}');
 UPDATE apikey SET key = '${key}', updatedAt = ${now} WHERE id = 'engine' AND key != '${key}';

@@ -100,6 +100,8 @@ export const verification = sqliteTable(
 export const passkey = sqliteTable(
   "passkey",
   {
+    /** Of Better Auth's making; the credential's own name for one carried from before (../carried,
+     * which goes by that). */
     id: text().primaryKey(),
     name: text(),
     /** The key as the authenticator gave it, in base64. */
@@ -154,8 +156,9 @@ export const agents = sqliteTable("agents", {
   id: text().primaryKey(),
   name: text().notNull(),
   state: text().notNull(),
-  /** From before Better Auth kept the credentials, and still asked for by the table: nothing reads
-   * it. It goes with the tables of that time. */
+  /** From before Better Auth kept the credentials, and still asked for by the table. The Worker
+   * does not read it; what a release carries over does (../carried). It goes with the tables of
+   * that time. */
   credentialHash: text().notNull().unique(),
   deadline: text().notNull(),
   createdAt: text().notNull(),

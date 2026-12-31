@@ -15,6 +15,7 @@ import { APIError } from "better-auth/api";
 import { betterAuth } from "better-auth/minimal";
 import { bearer } from "better-auth/plugins/bearer";
 import { eq, sql } from "drizzle-orm";
+import { z } from "zod";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { drizzle } from "drizzle-orm/d1";
 import { dbOf, watched } from "./db.ts";
@@ -83,6 +84,7 @@ function make(env: Env) {
       passkeys({
         rpID: env.RP_ID,
         rpName: "Sunshine",
+        advanced: { webAuthnChallengeCookie: CHALLENGE },
         origin: env.ORIGIN,
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
         registration: {
@@ -93,8 +95,17 @@ function make(env: Env) {
           extensions: { prf: {} } as never,
           resolveUser: ({ context }) => joining(context),
           // The passkey is good: now, and before it is stored, whoever it is for is let in.
-          afterVerification: async ({ context, ctx }) => {
+          afterVerification: async ({ context, ctx, user, verification }) => {
             const who = joining(context);
+            // For whom Better Auth would store it, as it says itself: nobody but who was let in.
+            if (user.id !== who.id) throw new APIError("FORBIDDEN", { message: NOT_YOURS });
+            // One it has already is nobody's new passkey: said before anybody is let in for it.
+            const credential = verification.registrationInfo?.credential.id ?? "";
+            const known = await db
+              .select({ id: schema.passkey.id })
+              .from(schema.passkey)
+              .where(eq(schema.passkey.credentialID, credential));
+            if (known.length > 0) throw new APIError("CONFLICT", { message: KNOWN });
             // What the passkey was asked for and whom the route lets in now are one: an answer to
             // what was asked at the setup is no answer to an invitation.
             const sent = ctx.headers?.get(LET_IN);
@@ -150,6 +161,8 @@ function joining(context: string | null | undefined): Joining {
 /** The header in which a route says, to the hook above, whom it let in. Made here and never taken
  * from the caller. */
 const LET_IN = "x-sunshine-let-in";
+/** The cookie in which what was asked of a passkey is kept until it answers. */
+const CHALLENGE = "passkey-asked";
 
 const made = new WeakMap<D1Database, Auth>();
 function authOf(env: Env): Auth {
@@ -176,6 +189,7 @@ async function tried<T>(env: Env, work: (auth: Auth) => Promise<T>): Promise<T> 
 const OVER = "这次验证已经过期，请再试一次";
 const NOT_YOURS = "这个通行密钥不是给你的";
 const DONE = "已经设置过了";
+const KNOWN = "这个通行密钥已经登记过了";
 /** What Better Auth turned away, said as the Worker says it. */
 async function asked<T>(work: Promise<T>, status: Refusal["status"], why: string): Promise<T> {
   try {
@@ -231,18 +245,22 @@ export async function engineSession(env: Env, key: string): Promise<string | nul
 }
 
 /** What comes with a call, without whose session it is: a passkey is asked and answered for whom the
- * route let in, whoever is signed in where it happens. What was asked of the passkey stays. */
+ * route let in, whoever is signed in where it happens. Of the cookies only what was asked of the
+ * passkey is passed on, by its name as Better Auth reads one; whatever else there is, is not. */
 async function unsigned(env: Env, headers: Headers): Promise<Headers> {
-  const { authCookies } = await authOf(env).$context;
-  const session = `${authCookies.sessionToken.name}=`;
-  const kept = (headers.get("cookie") ?? "")
-    .split(/;\s*/)
-    .filter((cookie) => cookie !== "" && !cookie.startsWith(session));
+  const context = await authOf(env).$context;
+  const asked = context.createAuthCookie(CHALLENGE).name;
+  const kept = (headers.get("cookie") ?? "").split(";").filter((cookie) => {
+    const name = cookie.slice(0, Math.max(0, cookie.indexOf("="))).trim();
+    return name === asked;
+  });
   const out = new Headers(headers);
   out.delete("authorization");
   out.delete("cookie");
   out.delete(LET_IN);
-  if (kept.length) out.set("cookie", kept.join("; "));
+  const [first] = kept;
+  // One, as a browser sends it. More than one of the name is nobody's doing but a forger's.
+  if (first !== undefined && kept.length === 1) out.set("cookie", first.trim());
   return out;
 }
 
@@ -299,13 +317,28 @@ export async function askPasskey(env: Env, headers: Headers, who: Joining) {
   );
   return { options: response, cookies: cookiesOf(set) };
 }
+/** What a new passkey answers with, as far as its shape goes: what Better Auth reads of it after it
+ * has let somebody in must not fail then. */
+const Made = z.looseObject({
+  id: z.string().min(1).max(1024),
+  rawId: z.string().min(1).max(1024),
+  type: z.literal("public-key"),
+  response: z.looseObject({
+    clientDataJSON: z.string().min(1),
+    attestationObject: z.string().min(1),
+    transports: z.array(z.string().max(32)).max(16).optional(),
+  }),
+});
 /** Stores the passkey that was made, if it was asked for `who`, and signs its holder in. */
 export async function addPasskey(
   env: Env,
   headers: Headers,
-  response: unknown,
+  answer: unknown,
   who: Joining,
 ): Promise<string[]> {
+  const made = Made.safeParse(answer);
+  if (!made.success) throw new Refusal(400, "看不懂这个通行密钥的回应");
+  const response = made.data;
   const sent = await unsigned(env, headers);
   sent.set(LET_IN, encodeURIComponent(JSON.stringify(who)));
   const verify = tried(env, (auth) =>

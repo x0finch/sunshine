@@ -42,7 +42,7 @@ if (!owner) throw new Error("nobody has set it up yet: the owner does that first
 const spki = await soft.spki();
 const cose = Buffer.from(await soft.cose()).toString("base64");
 d1(`INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt)
-    VALUES ('${soft.id}', '${cose}', '${owner.id}', '${soft.id}', 0, 'multiDevice', 1, '', ${Date.now()})`);
+    VALUES ('seed-${soft.id}', '${cose}', '${owner.id}', '${soft.id}', 0, 'multiDevice', 1, '', ${Date.now()})`);
 const keysFile = join(at.dir, "owner-keys.json");
 const known = JSON.parse(readFileSync(keysFile, "utf8")) as object[];
 if (!known.length) throw new Error(`the engine does not know the owner's key yet: ${keysFile}`);

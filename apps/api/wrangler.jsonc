@@ -49,6 +49,8 @@
   // before Better Auth finds people as they stood when this one took over, less whoever was removed
   // since. Coming forward again, a release brings here whoever that Worker removed and the agents it
   // added, and nothing else: a viewer it let in is invited anew. A phone lost while gone back is
-  // dealt with here too, by the steps above, once come forward: that Worker's own steps name its
-  // tables alone, and this one would still know the lost passkey.
+  // dealt with by that Worker's own steps; coming forward, the release takes the lost passkey away
+  // here as well, and since no passkey is brought over any more, the setup is done once more on
+  // this Worker. ENGINE_TOKEN is left as it is while gone back: this Worker learns another only
+  // once it is deployed.
 }
