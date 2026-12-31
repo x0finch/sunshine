@@ -72,7 +72,8 @@ export const lastPoints = sqliteTable(
   (t) => [primaryKey({ columns: [t.strategy, t.field] })],
 );
 
-/** Every point this engine kept, and those read back from D1 for a strategy that asked. */
+/** Every point this engine kept, and those read back from D1 for a strategy that asked. D1 keeps one
+ * a minute, under the minute: one read back gives way to the engine's own of the same minute. */
 export const points = sqliteTable(
   "points",
   {
@@ -80,8 +81,14 @@ export const points = sqliteTable(
     field: text().notNull(),
     at: text().notNull(),
     value: real().notNull(),
+    /** The first sixteen characters of `at`. */
+    minute: text().notNull(),
+    readBack: integer({ mode: "boolean" }).notNull(),
   },
-  (t) => [primaryKey({ columns: [t.strategy, t.field, t.at] })],
+  (t) => [
+    primaryKey({ columns: [t.strategy, t.field, t.at] }),
+    index("pointsByMinute").on(t.strategy, t.field, t.minute),
+  ],
 );
 
 /** Of each figure whose course was read back, from when it is whole here; `cut` when D1 answered with
@@ -126,8 +133,9 @@ CREATE TABLE lastPoints (
 ) WITHOUT ROWID;
 CREATE TABLE points (
   strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
-  PRIMARY KEY (strategy, field, at)
+  minute TEXT NOT NULL, readBack INTEGER NOT NULL, PRIMARY KEY (strategy, field, at)
 ) WITHOUT ROWID;
+CREATE INDEX pointsByMinute ON points (strategy, field, minute);
 CREATE TABLE courses (
   strategy TEXT NOT NULL, field TEXT NOT NULL, since TEXT NOT NULL, cut INTEGER NOT NULL,
   PRIMARY KEY (strategy, field)

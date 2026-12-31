@@ -165,10 +165,12 @@ export async function sync(
       );
     if (of("point"))
       statements.push(
-        // Every point of a figure whose course a strategy keeps, for a week (`prune`).
+        // A figure whose course a strategy keeps, once a minute at most, for a week (`prune`): the
+        // last value said in a minute, under the minute. D1 counts every row written.
         db.run(
           sql`INSERT INTO ${points}
-            SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
+            SELECT ${f("strategy")}, ${f("name")}, substr(${f("at")}, 1, 16) || ':00.000Z',
+              ${f("value")}
             ${each(sql`= 'point'`)} ORDER BY j.value ->> '$.rev'
             ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
         ),

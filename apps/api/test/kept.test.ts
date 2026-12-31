@@ -62,6 +62,8 @@ const thing = (rev: number, id: string, state: string, data: unknown, gone?: boo
   kind: "thing",
   data: { id, state, data, ...(gone && { gone }) },
 });
+/** The minute a point is kept under: one of a figure a minute. */
+const minuteOf = (at: string) => `${at.slice(0, 16)}:00.000Z`;
 const stored = () =>
   w.db.prepare("SELECT machine, id, state, data, rev FROM engineThings ORDER BY machine, id").all();
 
@@ -241,12 +243,12 @@ it("keeps every point of a figure, gives the latest of them, and forgets them ap
       data: { strategy: "s", name: "funds", at: at(m), value: m },
     })),
   });
-  const q = `strategy=s&name=funds&since=${encodeURIComponent(at(2))}&most=5`;
+  const q = `strategy=s&name=funds&since=${encodeURIComponent(minuteOf(at(2)))}&most=5`;
   // The newest first: the engine asks for the page before with `until`.
   const latest = await get(`/engine/points?${q}`);
   expect(latest).toEqual([
-    [at(3), 3],
-    [at(2), 2],
+    [minuteOf(at(3)), 3],
+    [minuteOf(at(2)), 2],
   ]);
   await w.db.prepare("INSERT INTO metrics VALUES ('s', 'funds', ?, 1)").bind(at(0)).run();
   await synced({
@@ -267,8 +269,20 @@ it("brings over what an engine kept on its disk once, and only from the engine t
   const things = [{ machine: "exchangeKey", id: "k", state: "usable", data: { name: "日常" } }];
   const fromAnother = await statusOf(bring({ generation: generation - 1, things }));
   expect(fromAnother).toBe(409);
-  const brought = await statusOf(bring({ generation, things }));
+  // Every point of the old disk, kept as the engine's are: one a minute, its last.
+  const minute = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
+  const points = [10, 40].map((second, i) => ({
+    strategy: "b",
+    name: "funds",
+    at: `${minute}:${second}.000Z`,
+    value: i + 1,
+  }));
+  const brought = await statusOf(bring({ generation, things, points }));
   expect(brought).toBe(200);
+  const broughtPoints = await w.db
+    .prepare("SELECT at, value FROM points WHERE strategy = 'b'")
+    .all();
+  expect(broughtPoints.results).toEqual([{ at: `${minute}:00.000Z`, value: 2 }]);
   const kept = w.db.prepare("SELECT data FROM engineThings WHERE machine = 'exchangeKey'");
   const data = await kept.first("data");
   expect(data).toBe('{"name":"日常"}');
@@ -306,12 +320,66 @@ it("keeps every point of a week apart from the chart, and gives a figure's cours
     `/engine/points?strategy=c&name=funds&since=${since}&most=1000`,
   );
   expect(first).toHaveLength(500);
-  expect(first[0]).toEqual([at(0), 0]);
+  expect(first[0]).toEqual([minuteOf(at(0)), 0]);
   const until = encodeURIComponent(first.at(-1)![0]);
   const rest = await get<[string, number][]>(
     `/engine/points?strategy=c&name=funds&since=${since}&until=${until}&most=1000`,
   );
   expect(rest.map(([, v]) => v)).toEqual([...Array.from({ length: 200 }, (_, i) => 500 + i), 99]);
+});
+
+it("keeps a figure once a minute, at most: the last value said in it", async () => {
+  const { generation } = await begin();
+  const base = generation * 2 ** 32 + 400;
+  const minute = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
+  const said = [
+    [`${minute}:10.000Z`, 1],
+    [`${minute}:20.000Z`, 2],
+    [`${minute}:50.000Z`, 3],
+  ] as const;
+  // Said in one call, and again in another: a minute is one point either way.
+  await synced({
+    generation,
+    uploads: said.slice(0, 2).map(([at, value], i) => ({
+      rev: base + i,
+      kind: "point",
+      data: { strategy: "m", name: "funds", at, value },
+    })),
+  });
+  await synced({
+    generation,
+    uploads: [
+      {
+        rev: base + 5,
+        kind: "point",
+        data: { strategy: "m", name: "funds", at: said[2][0], value: 3 },
+      },
+    ],
+  });
+  const kept = await w.db
+    .prepare("SELECT at, value FROM points WHERE strategy = 'm' ORDER BY at")
+    .all();
+  expect(kept.results).toEqual([{ at: `${minute}:00.000Z`, value: 3 }]);
+});
+
+it("forgets every point older than a week, however many there are", async () => {
+  const now = Date.now();
+  const old = new Date(now - 9 * 86_400_000).getTime();
+  // A figure kept every few seconds for a day, more than ten thousand points.
+  await w.db
+    .prepare(
+      `WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 12499)
+       INSERT INTO points SELECT 'many', 'funds',
+         strftime('%Y-%m-%dT%H:%M:%fZ', (? + i * 7000) / 1000.0, 'unixepoch'), i FROM n`,
+    )
+    .bind(old)
+    .run();
+  const three = new Date(now);
+  three.setUTCHours(3, 1, 0, 0);
+  const worker = await w.mf.getWorker();
+  await worker.scheduled({ cron: "* * * * *", scheduledTime: three });
+  const left = await valueOf("SELECT count(*) n FROM points WHERE strategy = 'many'", "n");
+  expect(left).toBe(0);
 });
 
 it("forgets points older than a week by their time, and only those", async () => {

@@ -2,7 +2,7 @@
 // brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
 import type { BeginAnswer, StoredThing } from "@sunshine/shared/records";
 
-/** Of a figure, every point is kept for a week; of what is older, one an hour (`metrics`). */
+/** Of a figure, one point a minute is kept for a week; of what is older, one an hour (`metrics`). */
 const WEEK = 7 * 86_400_000;
 import { sql } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
@@ -122,7 +122,7 @@ export async function packages(env: Env, after: number): Promise<string> {
 }
 
 /** The latest points of a figure from `since` and before `until`, at most so many, the newest first:
- * every point of the last week, and one an hour before it. A page at a time; the next is asked for
+ * one a minute of the last week, and one an hour before it. A page at a time; the next is asked for
  * with `until` the oldest of this one. */
 export async function points(
   env: Env,
@@ -183,9 +183,11 @@ export async function bring(env: Env, text: string): Promise<void> {
           FROM json_each(${list(given.transitions)}) j`,
     ),
     db.run(
-      sql`INSERT OR IGNORE INTO ${kept}
-          SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
-          FROM json_each(${list(given.points)}) j`,
+      // One a minute, its last, under the minute: as the engine's points are kept (`engine.ts`).
+      sql`INSERT INTO ${kept}
+          SELECT ${f("strategy")}, ${f("name")}, substr(${f("at")}, 1, 16) || ':00.000Z', ${f("value")}
+          FROM json_each(${list(given.points)}) j WHERE true ORDER BY ${f("at")}
+          ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
     ),
   ]);
 }

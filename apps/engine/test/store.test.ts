@@ -93,3 +93,26 @@ test("a course read while its strategy is taken off is not kept", async () => {
   expect(kept.asked.length).toBe(2);
   store.close();
 });
+
+test("of a figure's points said in a minute, only the last waits to be sent", async () => {
+  let second = 0;
+  const store = new Store(() => new Date(START + second * 1000));
+  for (const [s, value] of [
+    [5, 1],
+    [20, 2],
+    [50, 3],
+    [65, 4],
+  ] as const) {
+    second = s;
+    store.addPoint("s", "f", value);
+  }
+  const sent = store
+    .takeUploads(100, 1_000_000)
+    .filter((u) => u.kind === "point")
+    .map((u) => (u.data as { value: number }).value);
+  expect(sent).toEqual([3, 4]);
+  // Every point is still the engine's own.
+  const own = await store.points("s", "f", new Date(0).toISOString(), 100);
+  expect(own.map(([, value]) => value)).toEqual([1, 2, 3, 4]);
+  store.close();
+});

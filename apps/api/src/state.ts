@@ -162,11 +162,22 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
   if (beat.length) await move(db, "engineLink", "engine", "BEAT_LOST");
 }
 
+/** Points deleted in one statement. */
+const POINTS_AT_ONCE = 1000;
+/** The most statements of them in one night: what is left goes the next. */
+const MOST_PARTS = 200;
+
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
-  // A figure's every point is kept for a week; of what is older, `metrics` has one an hour.
+  // A figure's points, one a minute, are kept for a week; of what is older, `metrics` has one an hour.
   const week = iso(at - 7 * 86_400_000);
+  // A thousand at a time, as D1 asks of a large delete, as many times as there are to go.
+  const counted = await db.get<{ n: number }>(
+    sql`SELECT count(*) n FROM ${points} WHERE at < ${week}`,
+  );
+  const oldPoints = counted?.n ?? 0;
+  const parts = Math.min(Math.ceil(oldPoints / POINTS_AT_ONCE), MOST_PARTS);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
@@ -174,12 +185,11 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
     ),
-    // A thousand at a time, as D1 asks of a large delete; ten thousand a day is more than its
-    // figures keep.
-    ...Array.from({ length: 10 }, () =>
+    ...Array.from({ length: parts }, () =>
       db.run(
         sql`DELETE FROM ${points} WHERE (strategy, name, at) IN
-            (SELECT strategy, name, at FROM ${points} WHERE at < ${week} ORDER BY at LIMIT 1000)`,
+            (SELECT strategy, name, at FROM ${points} WHERE at < ${week}
+             ORDER BY at LIMIT ${POINTS_AT_ONCE})`,
       ),
     ),
   ]);

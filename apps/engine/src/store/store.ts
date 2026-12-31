@@ -30,7 +30,8 @@ const log = logger("engine.store");
 
 // A later report of one of these replaces an earlier one still waiting to be sent. Not a thing: what is
 // kept of one has to come in the order it was made, with what refers to it.
-const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine"]);
+// A point replaces one of its figure in the same minute: the frontend keeps one a minute.
+const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "engine", "point"]);
 /** What is only to be kept, and need not reach the frontend at once: it goes with the next call that
  * there is a reason for, and of each thing only the latest is written. D1 counts every row written. */
 const KEPT_ONLY = ["thing", "point", "dropPoints"];
@@ -361,13 +362,24 @@ export class Store {
         .values({ strategy, field, value })
         .onConflictDoUpdate({ target: [lastPoints.strategy, lastPoints.field], set: { value } })
         .run();
-      // Every point is kept here too, so that a course read back has all that is not in D1 yet.
+      // Every point is kept here too, so that a course read back has all that is not in D1 yet. One
+      // read back of the same minute gives way: this one is what D1 will keep of it.
+      const minuteOfPoint = at.slice(0, 16);
+      const readBackOfMinute = and(
+        eq(points.strategy, strategy),
+        eq(points.field, field),
+        eq(points.minute, minuteOfPoint),
+        eq(points.readBack, true),
+      );
+      this.#db.delete(points).where(readBackOfMinute).run();
       this.#db
         .insert(points)
-        .values({ strategy, field, at, value })
+        .values({ strategy, field, at, value, minute: minuteOfPoint, readBack: false })
         .onConflictDoUpdate({ target: [points.strategy, points.field, points.at], set: { value } })
         .run();
-      this.report("point", { strategy, name: field, at, value });
+      const point = JSON.stringify({ strategy, name: field, at, value });
+      const minute = `${strategy}/${field}/${at.slice(0, 16)}`;
+      this.#add("point", minute, point);
     });
     return at;
   }
@@ -426,7 +438,28 @@ export class Store {
     const kept = await this.#read(strategy, field, since, most);
     // Taken off while it was read: what was read is of no strategy any more.
     if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
-    const rows = kept.map(([at, value]) => ({ strategy, field, at, value }));
+    // A minute the engine has points of itself is theirs: D1 holds the last of them.
+    const own = and(
+      eq(points.strategy, strategy),
+      eq(points.field, field),
+      eq(points.readBack, false),
+    );
+    const ownRows = this.#db
+      .selectDistinct({ minute: points.minute })
+      .from(points)
+      .where(own)
+      .all();
+    const ownMinutes = new Set(ownRows.map((r) => r.minute));
+    const rows = kept
+      .map(([at, value]) => ({
+        strategy,
+        field,
+        at,
+        value,
+        minute: at.slice(0, 16),
+        readBack: true,
+      }))
+      .filter((r) => !ownMinutes.has(r.minute));
     // Cut at `most`, it is whole only from its oldest point on.
     const cut = kept.length >= most;
     const from = cut ? kept[0]![0] : since;
