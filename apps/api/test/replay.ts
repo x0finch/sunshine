@@ -91,13 +91,22 @@ export async function record(db: D1Database, vars: Vars, call: Call) {
   return { tape, status: r.status, bytes: (await r.arrayBuffer()).byteLength };
 }
 
-export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
-  const turn: Record<string, number> = {};
+/** The database of a tape, the same one each time it is played: what the Worker builds once for a
+ * database, as Better Auth is, it builds once here too, as where it is deployed. */
+const played = new WeakMap<Tape, { DB: D1Database; again: () => void }>();
+function databaseOf(tape: Tape) {
+  let turn: Record<string, number> = {};
   const DB = database(async (list) =>
     list.map(([sql]) => {
       const i = (turn[sql] = (turn[sql] ?? -1) + 1);
       return tape.answers[sql]?.[i] ?? NOTHING;
     }),
   );
-  await (await answer(request, { ...vars, DB, HUB })).arrayBuffer();
+  return { DB, again: () => void (turn = {}) };
+}
+export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
+  const kept = played.get(tape) ?? databaseOf(tape);
+  played.set(tape, kept);
+  kept.again();
+  await (await answer(request, { ...vars, DB: kept.DB, HUB })).arrayBuffer();
 }

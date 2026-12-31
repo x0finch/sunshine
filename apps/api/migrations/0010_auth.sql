@@ -1,8 +1,12 @@
 -- Who somebody is, is Better Auth's to say from here on: its tables for people, their sessions, their
--- passkeys and the credentials of agents and of the engine. What was kept before goes over to them, so
--- that every passkey and every credential stands as it stood; only the sessions end, and everybody
--- signs in once more.
-PRAGMA defer_foreign_keys = on;
+-- passkeys and the credentials of agents and of the engine. What was kept before is copied to them,
+-- so that every passkey and every credential stands as it stood; only the sessions do not go over,
+-- and everybody signs in once more.
+--
+-- Nothing is taken away here. The tables there were (users, passkeys, sessions, challenges, and the
+-- hash of a credential in agents) stay as they are, so that the Worker before this one goes on
+-- working until this one is deployed, and again should it have to be put back. A later migration
+-- drops them.
 
 CREATE TABLE user (
   id TEXT PRIMARY KEY,
@@ -18,9 +22,7 @@ CREATE TABLE user (
   inviteHash TEXT UNIQUE,
   deadline TEXT
 );
--- The name is the old table's until that is gone.
-DROP INDEX one_owner;
-CREATE UNIQUE INDEX one_owner ON user (role) WHERE role = 'owner';
+CREATE UNIQUE INDEX user_one_owner ON user (role) WHERE role = 'owner';
 INSERT INTO user (id, name, email, createdAt, updatedAt, role, state, inviteHash, deadline)
 SELECT id, name, id || '@sunshine.invalid', CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER),
   CAST(unixepoch(createdAt, 'subsec') * 1000 AS INTEGER), role, state, inviteHash, deadline
@@ -138,20 +140,3 @@ SELECT part.id, agents.name,
   part.id, CAST(unixepoch(agents.createdAt, 'subsec') * 1000 AS INTEGER),
   CAST(unixepoch(agents.createdAt, 'subsec') * 1000 AS INTEGER)
 FROM part JOIN agents ON agents.id = part.id WHERE g = 21;
-
--- An agent keeps its name and how it stands; its credential is no longer here.
-CREATE TABLE agents_new (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  state TEXT NOT NULL,
-  deadline TEXT NOT NULL,
-  createdAt TEXT NOT NULL
-);
-INSERT INTO agents_new SELECT id, name, state, deadline, createdAt FROM agents;
-DROP TABLE agents;
-ALTER TABLE agents_new RENAME TO agents;
-
-DROP TABLE sessions;
-DROP TABLE challenges;
-DROP TABLE passkeys;
-DROP TABLE users;

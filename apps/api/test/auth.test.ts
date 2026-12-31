@@ -95,15 +95,19 @@ describe("what was kept before Better Auth", () => {
     ]);
   });
 
-  it("the sessions there were are over, and the old tables gone", async () => {
+  it("the sessions there were are over; what the Worker before this one reads is as it was", async () => {
     const old = { cookie: "__Host-session=old", key: owner };
     expect((await w.call("/api/board", { as: old })).status).toBe(401);
-    const left = await w.db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE name IN ('users', 'passkeys', 'sessions', 'challenges')",
-      )
-      .all();
-    expect(left.results).toEqual([]);
+    // Should that Worker be put back, it finds its people, their passkeys and sessions, and its agents.
+    const count = async (table: string) =>
+      (await w.db.prepare(`SELECT count(*) n FROM ${table}`).first<number>("n"))!;
+    expect([await count("users"), await count("passkeys"), await count("sessions")]).toEqual([
+      2, 1, 1,
+    ]);
+    const hash = await w.db
+      .prepare("SELECT credentialHash FROM agents WHERE id = 'a1'")
+      .first<string>("credentialHash");
+    expect(hash).toBe(await secretHash(AGENT));
   });
 });
 

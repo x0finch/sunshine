@@ -41,7 +41,7 @@ export const user = sqliteTable(
     deadline: text(),
   },
   (t) => [
-    uniqueIndex("one_owner")
+    uniqueIndex("user_one_owner")
       .on(t.role)
       .where(sql`role = 'owner'`),
   ],
@@ -154,6 +154,9 @@ export const agents = sqliteTable("agents", {
   id: text().primaryKey(),
   name: text().notNull(),
   state: text().notNull(),
+  /** From before Better Auth kept the credentials, and still asked for by the table: nothing reads
+   * it. It goes with the tables of that time. */
+  credentialHash: text().notNull().unique(),
   deadline: text().notNull(),
   createdAt: text().notNull(),
 });

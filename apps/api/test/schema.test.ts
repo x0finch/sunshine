@@ -29,7 +29,11 @@ it("names every table there is, and no other", async () => {
   const there = await all<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT LIKE 'd1_%'",
   );
-  expect(known.map((t) => t.name).sort()).toEqual(there.map((t) => t.name).sort());
+  // What the Worker before Better Auth kept people in stands until a later migration drops it, so
+  // that that Worker can be put back. This one knows none of it.
+  const before = ["users", "passkeys", "sessions", "challenges"];
+  const now = there.map((t) => t.name).filter((name) => !before.includes(name));
+  expect(known.map((t) => t.name).sort()).toEqual(now.sort());
 });
 
 it("says of each column what the database says", async () => {
