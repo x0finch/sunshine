@@ -45,6 +45,20 @@ play("the watch says when volatility is high, once, and shows what it saw", asyn
   expect(s.front.said.filter((t) => t.includes(high))).toHaveLength(1);
 });
 
+play("刷新 has a strategy do now what it does by the clock", async (s) => {
+  await s.open();
+  // Without its button: only the clock would have it look again, a minute from now.
+  const files = folder("vol-watch");
+  files["manifest.json"] = files["manifest.json"]!.replace(', "label": "马上检查"', "");
+  await s.done(s.approve(await s.submit(files)));
+  const run = (): Json => s.front.find("strategy", "vol-watch")!;
+  await s.until(() => run().report.iv === 53);
+  s.okx.vol = 0.98;
+  expect(await press(s, "vol-watch", "look")).toMatchObject({ ok: false });
+  expect(await press(s, "vol-watch", "callNow")).toMatchObject(DONE);
+  await s.until(() => run().report.level === "偏高");
+});
+
 play("the watch logs that volatility fell back, once it is clearly under the limit", async (s) => {
   await s.open();
   const run = await put(s, "vol-watch");
@@ -94,7 +108,7 @@ play("the buyer buys low, sells half when asked to and then the rest", async (s)
 play("the desk keeps an agent to what the owner set", async (s) => {
   await s.open();
   const run = await put(s, "idea-desk");
-  await s.told("Agent 期权分析师 第 1 稿 待审核");
+  await s.told("Agent 期权分析师 第 1 版 第 1 稿 待审核");
   // It asks for a decision, and comes with what its author said of it.
   expect(s.front.of("notice").find((n) => n.message.what === "待审核")).toMatchObject({
     asks: true,

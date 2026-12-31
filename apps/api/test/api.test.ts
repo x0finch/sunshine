@@ -540,6 +540,34 @@ describe("an order the owner signed", () => {
     expect(await list("?strategy=")).toEqual(every);
     expect(await list("?strategy=nobody")).toEqual([]);
   });
+  it("is called by the version that asked for it, as that version is called everywhere", async () => {
+    const files = watcher();
+    const manifest = { ...JSON.parse(files["manifest.json"]!), id: "asker", name: "提单的" };
+    const sent = { ...files, "manifest.json": JSON.stringify(manifest) };
+    // Two drafts, and the owner approved the second: it is the first version.
+    for (const note of ["第一稿的说明", "第二稿的说明"]) {
+      const code = `${files["strategy.ts"]}// ${note}\n`;
+      await tool(w, agent, "submit_package", { files: { ...sent, "strategy.ts": code }, note });
+    }
+    const said = { blocked: "", dropped: [], result: null, display: false };
+    const at = new Date().toISOString();
+    const order = { strategy: "asker", state: "waiting", createdAt: at };
+    await sync(w, [
+      {
+        rev: rev++,
+        kind: "version",
+        data: { id: "asker@2", state: "current", release: 1, ...said },
+      },
+      { rev: rev++, kind: "order", data: { ...order, id: "asked-1", version: "asker@2" } },
+      { rev: rev++, kind: "order", data: { ...order, id: "asked-2", version: "asker@9" } },
+    ]);
+    const page = (id: string) => json<OrderPage>(w.call(`/api/orders/${id}`, { as: viewer }));
+    const known = await page("asked-1");
+    expect(known.version).toEqual({ release: 1, draft: null });
+    // Of a version nothing is kept of, nothing is said.
+    const unknown = await page("asked-2");
+    expect(unknown.version).toBeNull();
+  });
   it("that does not exist is not found", async () => {
     const none = await w.call("/api/orders/none", { as: owner });
     expect(none.status).toBe(404);
@@ -675,9 +703,10 @@ it("drafts wait side by side; the last leads, and of one the engine forgot nothi
   expect(first.version.release).toBeNull();
 
   // The second was approved: the engine says which version it is, and forgets the first.
-  const said = (id: string, state: string, release: number | null) => ({
+  const said = (id: string, state: string, release: number | null, nth: number | null = null) => ({
     id,
     ...{ state, release, blocked: "", dropped: [], result: null, display: false },
+    draft: nth === null ? null : { of: 2, nth },
   });
   const at = new Date().toISOString();
   const moved = { machine: "packageVersion", id: "drafts@1", seq: 1, at };
@@ -689,12 +718,15 @@ it("drafts wait side by side; the last leads, and of one the engine forgot nothi
       data: { ...moved, event: "LATER_APPROVED", from: "submitted", to: "dropped" },
     },
     { rev: 9003, kind: "version", data: said("drafts@1", "dropped", null) },
+    { rev: 9004, kind: "version", data: said("drafts@3", "submitted", null, 1) },
   ]);
   expect((await page(1)).status).toBe(404);
   const steps = "SELECT COUNT(*) n FROM transitions WHERE id = 'drafts@1'";
   expect(await w.db.prepare(steps).first("n")).toBe(0);
   const second = await json<VersionPage>(page(2));
-  expect(second.version).toMatchObject({ n: 2, release: 1, state: "current" });
+  expect(second.version).toMatchObject({ n: 2, release: 1, draft: null, state: "current" });
+  // What the engine says a draft is called is what its page is given.
+  expect(second.drafts.map((d) => d.draft)).toEqual([{ of: 2, nth: 1 }]);
   // The one handed in after it waits on.
   expect(second.drafts.map((d) => d.id)).toEqual(["drafts@3"]);
   expect(await waiting()).toEqual(["drafts@3"]);

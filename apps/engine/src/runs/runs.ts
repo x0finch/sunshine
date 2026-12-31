@@ -22,6 +22,9 @@ import { Todos } from "./todos.ts";
 
 export { MOST_READS } from "./call.ts";
 
+/** The platform's command that has a strategy do now what it does by the clock. */
+const CALL_NOW = "callNow";
+
 export class Runs {
   readonly #held: Held;
   readonly #todos: Todos;
@@ -104,12 +107,18 @@ export class Runs {
     const run = this.#held.get(id);
     const m = run && run.data.manifest;
     const buttons = m ? buttonsOf(m) : {};
-    if (run !== null && m !== null && Object.hasOwn(buttons, name)) {
+    const own = Object.hasOwn(buttons, name);
+    if (run !== null && m !== null && (own || name === CALL_NOW)) {
       const asked =
         Object.hasOwn(run.data.cameOf ?? {}, request) ||
         run.data.todo.some((t) => t[2] === request);
       if (!asked) {
         if (run.state !== "running") return [false, "它现在没有运行，不能执行"];
+        if (!own) {
+          const why = this.#todos.again(id, m, request);
+          if (why) return [false, why];
+          return this.cameOf(id, request);
+        }
         const input = value ?? {};
         const wants = buttons[name]!.input;
         for (const word of new Set([...Object.keys(wants), ...Object.keys(input)])) {

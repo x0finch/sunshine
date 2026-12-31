@@ -134,13 +134,13 @@ it("the log says what the strategy did, and stays through a reload", async () =>
 it("a page whose engine is gone says how old its figures are", async () => {
   await d.owner.go("/strategies/call-buyer");
   await d.owner.sees("持仓中");
-  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+  await d.owner.sees("刚刚更新");
   await d.s.kill("engine");
   // The minute passes on the phone alone.
   await d.owner.page.clock.install();
   await d.owner.page.reload();
   await d.owner.sees("持仓中");
-  expect(await d.owner.page.getByText(/更新$/).count()).toBe(0);
+  await d.owner.sees("刚刚更新");
   await d.owner.page.clock.fastForward("01:05");
   await d.owner.sees("1 分钟前更新");
 });
