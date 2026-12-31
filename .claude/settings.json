@@ -20,7 +20,8 @@
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" message" }
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" message" },
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/finish.ts\" begin" }
         ]
       }
     ],
@@ -39,6 +40,13 @@
         "matcher": "compact",
         "hooks": [
           { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/rules.ts\" forget" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bun \"$CLAUDE_PROJECT_DIR/scripts/finish.ts\" check", "timeout": 20 }
         ]
       }
     ]
