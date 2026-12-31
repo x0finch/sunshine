@@ -76,7 +76,26 @@ export async function move(
   if (next.effects.includes("endSessions")) await db.delete(session).where(eq(session.userId, id));
   if (next.effects.includes("revokeCredential"))
     await db.delete(apikey).where(eq(apikey.referenceId, id));
+  await before(db, machine, id, next);
   return next.state;
+}
+
+/** Until the tables of before Better Auth go: what ends here ends for the Worker of then too, which
+ * may be put back. Whoever was removed since stays removed there, and a credential that was taken
+ * away opens nothing there either. Its tables are not this Worker's, so they are named as text. */
+async function before(
+  db: Db,
+  machine: Owned,
+  id: string,
+  next: { state: string; effects: string[] },
+): Promise<void> {
+  if (machine === "viewer")
+    await db.batch([
+      db.run(sql`UPDATE users SET state = ${next.state} WHERE id = ${id}`),
+      db.run(sql`DELETE FROM sessions WHERE userId = ${id} AND ${next.state} != 'active'`),
+    ]);
+  if (next.effects.includes("revokeCredential"))
+    await db.run(sql`UPDATE ${agents} SET credentialHash = 'revoked:' || id WHERE id = ${id}`);
 }
 
 /** A release restarts the engine, which is no news; what lasts longer is. */

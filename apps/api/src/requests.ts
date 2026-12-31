@@ -12,7 +12,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { and, eq, inArray } from "drizzle-orm";
-import { giveKey } from "./auth.ts";
+import { addressOf, giveKey } from "./auth.ts";
 import { CHANGED, dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { nudge } from "./line.ts";
@@ -146,7 +146,7 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
   const secret = newSecret();
   const at = new Date();
   await db.insert(user).values({
-    ...{ id, name: r.target, email: `${id}@sunshine.invalid`, createdAt: at, updatedAt: at },
+    ...{ id, name: r.target, email: addressOf(id), createdAt: at, updatedAt: at },
     ...{ role: "viewer", state: initial("viewer"), deadline },
     inviteHash: await secretHash(secret),
   });

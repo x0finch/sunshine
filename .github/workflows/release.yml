@@ -127,11 +127,15 @@ jobs:
             > "$RUNNER_TEMP/secrets.json"
           bunx wrangler d1 migrations apply sunshine --remote
           # The engine's credential, as Better Auth keeps one: its SHA-256 in base64url. Written again
-          # with every release, so that another ENGINE_TOKEN is all it takes to change it.
+          # with every release, so that another ENGINE_TOKEN is all it takes to change it: the
+          # sessions given for the one before end with it.
           key=$(printf %s "$ENGINE_TOKEN" | openssl dgst -sha256 -binary | basenc --base64url | tr -d '=')
           now=$(($(date +%s) * 1000))
-          printf "INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt) VALUES ('engine', 'engine', '%s', 'engine', %s, %s) ON CONFLICT (id) DO UPDATE SET key = excluded.key, updatedAt = excluded.updatedAt;\n" \
-            "$key" "$now" "$now" > "$RUNNER_TEMP/engine.sql"
+          {
+            printf "DELETE FROM session WHERE userId = 'engine' AND NOT EXISTS (SELECT 1 FROM apikey WHERE id = 'engine' AND key = '%s');\n" "$key"
+            printf "INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt) VALUES ('engine', 'engine', '%s', 'engine', %s, %s) ON CONFLICT (id) DO UPDATE SET key = excluded.key, updatedAt = excluded.updatedAt;\n" \
+              "$key" "$now" "$now"
+          } > "$RUNNER_TEMP/engine.sql"
           bunx wrangler d1 execute sunshine --remote --yes --file "$RUNNER_TEMP/engine.sql" > /dev/null
           bunx wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
             --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \

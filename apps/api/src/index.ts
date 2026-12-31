@@ -327,6 +327,11 @@ async function whoIs(c: C): Promise<Caller> {
   if (key === undefined) return nobody;
   const id = await auth.keyHolder(c.env, key);
   if (id === null) return nobody;
+  // Until the tables of before Better Auth go: an engine from then comes with its credential in
+  // every call, and is heard, so that a signature and the emergency stop reach it while one release
+  // takes over from another. Looking the credential up writes a row each time; this engine asks for
+  // a session.
+  if (id === "engine") return { role: "engine", id, name: "engine" };
   const db = dbOf(c.env);
   const [a] = await db
     .select({ id: agents.id, name: agents.name, state: agents.state })

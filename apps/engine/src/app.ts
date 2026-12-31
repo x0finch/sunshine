@@ -43,8 +43,9 @@ export class Engine {
   readonly #http: Http;
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
-  /** Its line to the frontend, over which it hears that there is something to fetch. */
+  /** Its session with the frontend, which its calls and its line come with. */
   readonly pass: Pass;
+  /** Its line to the frontend, over which it hears that there is something to fetch. */
   readonly line: Line;
   /** Rings when there is a reason to call the frontend now: it said so, or there is something to
    * tell it. */
