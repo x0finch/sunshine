@@ -2,7 +2,7 @@
 // with it: `bun run --filter @sunshine/e2e keep`, once he has set it up and added a trade key. It is
 // written to the file the stack was started with, which is his.
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { running, type Kept } from "./kept.ts";
@@ -22,15 +22,25 @@ function d1(sql: string): Record<string, string>[] {
 }
 
 // The first passkey is the one the signer made at the setup; any after it is the seed's.
-const [passkey] = d1("SELECT id, publicKey, spki FROM passkeys ORDER BY createdAt LIMIT 1");
-if (!passkey) throw new Error("nobody has set it up yet");
+const [first] = d1("SELECT credentialID id, publicKey FROM passkey ORDER BY createdAt LIMIT 1");
+if (!first) throw new Error("nobody has set it up yet");
+// As the engine knows it, which was told so after the setup.
+const known = JSON.parse(readFileSync(join(at.dir, "owner-keys.json"), "utf8")) as {
+  credentialId: string;
+  spki: string;
+}[];
+const spki = known.find((k) => k.credentialId === first.id)?.spki;
+if (spki === undefined) throw new Error("the engine was not told the owner's key yet");
+// Kept in base64url, as it always was; Better Auth keeps it in base64.
+const publicKey = Buffer.from(first.publicKey!, "base64").toString("base64url");
+const passkey = { id: first.id!, publicKey, spki };
 const [locked] = d1(
   `SELECT l.id, l.credential, l.iv, l.data, r.data ->> '$.name' name FROM locked_keys l
      JOIN records r ON r.kind = 'key' AND r.id = l.id WHERE l.credential = '${passkey.id}' LIMIT 1`,
 );
 const kept: Kept = {
   host: at.host,
-  passkey: { id: passkey.id!, publicKey: passkey.publicKey!, spki: passkey.spki! },
+  passkey,
   trade: locked
     ? {
         id: locked.id!,

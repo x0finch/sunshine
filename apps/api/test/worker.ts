@@ -28,7 +28,13 @@ export const TELEGRAM = {
 export const PUSH_URL = "http://127.0.0.1:9";
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url).href);
 
-export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) {
+/** `before`: what is done to the database just before the migration of that name, as on one that was
+ * in use when it came. */
+export async function start(
+  telegram = TELEGRAM.TELEGRAM_URL,
+  apple = PUSH_URL,
+  before: Record<string, (db: D1Database) => Promise<void>> = {},
+) {
   const out = await build({
     entryPoints: [at("../src/worker.ts")],
     bundle: true,
@@ -69,6 +75,7 @@ export async function start(telegram = TELEGRAM.TELEGRAM_URL, apple = PUSH_URL) 
   });
   const db = await mf.getD1Database("DB");
   for (const f of readdirSync(at("../migrations")).sort()) {
+    await before[f]?.(db as unknown as D1Database);
     const sql = readFileSync(at(`../migrations/${f}`), "utf8").replace(/^\s*--.*$/gm, "");
     for (const s of sql
       .split(/;\s*\n(?=CREATE|INSERT|DELETE|ALTER|UPDATE|DROP|WITH|PRAGMA|\s*$)/)

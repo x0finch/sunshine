@@ -12,7 +12,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { signerOf } from "@sunshine/capabilities/sign";
-import { toBase64Url } from "@sunshine/shared/bytes";
 import { keyBinding, needsPasskey, type OwnerRequest } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
@@ -38,13 +37,12 @@ function d1(sql: string): Record<string, string>[] {
 
 // A passkey of the owner's in software: the Worker takes its sign-in, the engine its signature.
 const soft = await SoftPasskey.create(at.host, at.console);
-const [owner] = d1("SELECT id FROM users WHERE role = 'owner'");
+const [owner] = d1("SELECT id FROM user WHERE role = 'owner'");
 if (!owner) throw new Error("nobody has set it up yet: the owner does that first");
 const spki = await soft.spki();
-const cose = toBase64Url(await soft.cose());
-const now = new Date().toISOString();
-d1(`INSERT INTO passkeys (id, userId, publicKey, spki, createdAt)
-    VALUES ('${soft.id}', '${owner.id}', '${cose}', '${spki}', '${now}')`);
+const cose = Buffer.from(await soft.cose()).toString("base64");
+d1(`INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt)
+    VALUES ('${soft.id}', '${cose}', '${owner.id}', '${soft.id}', 0, 'multiDevice', 1, '', ${Date.now()})`);
 const keysFile = join(at.dir, "owner-keys.json");
 const known = JSON.parse(readFileSync(keysFile, "utf8")) as object[];
 if (!known.length) throw new Error(`the engine does not know the owner's key yet: ${keysFile}`);
@@ -56,11 +54,20 @@ const call = (path: string, init: RequestInit = {}, more: Record<string, string>
     headers: { origin: at.console, "content-type": "application/json", ...more },
   });
 const post = (value: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(value) });
+/** What an answer has the browser keep, as the browser sends it back. */
+const cookieOf = (answer: Response): string =>
+  answer.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0]!)
+    .filter((c) => !c.endsWith("="))
+    .join("; ");
 const asked = await call("/api/session/challenge", post({}));
 const { challenge } = (await asked.json()) as { challenge: string };
-const signedIn = await call("/api/session", post(await soft.assert(challenge)));
+// What was asked is kept by the browser, and comes back with the answer.
+const answered = post(await soft.assert(challenge));
+const signedIn = await call("/api/session", answered, { cookie: cookieOf(asked) });
 if (signedIn.status !== 200) throw new Error(`sign-in: ${await signedIn.text()}`);
-const cookie = signedIn.headers.get("set-cookie")!.split(";")[0]!;
+const cookie = cookieOf(signedIn);
 async function get<T>(path: string): Promise<T> {
   const answer = await call(path, {}, { cookie });
   return (await answer.json()) as T;

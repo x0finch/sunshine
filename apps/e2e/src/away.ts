@@ -29,12 +29,16 @@ s.build();
 // passkey he has, and sets nothing up.
 const kept = keptFor(file, host);
 const { id, publicKey, spki } = kept?.passkey ?? { id: "", publicKey: "", spki: "" };
-const at = new Date().toISOString();
+const at = Date.now();
+// The key as Better Auth keeps one: base64, of the base64url it is kept in for the next stack.
+const stored = Buffer.from(publicKey, "base64url").toString("base64");
 const known0 = kept ? JSON.stringify([{ credentialId: id, spki }]) : "[]";
 await s.start(
   kept
-    ? `INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', '${at}');
-       INSERT INTO passkeys VALUES ('${id}', 'owner', '${publicKey}', '${spki}', '${at}');`
+    ? `INSERT INTO user (id, role, name, email, state, createdAt, updatedAt)
+         VALUES ('owner', 'owner', '管理员', 'owner@sunshine.invalid', 'active', ${at}, ${at});
+       INSERT INTO passkey (id, publicKey, userId, credentialID, counter, deviceType, backedUp, transports, createdAt)
+         VALUES ('${id}', '${stored}', 'owner', '${id}', 0, 'multiDevice', 1, '', ${at});`
     : undefined,
 );
 const keys = join(s.dir, "owner-keys.json");

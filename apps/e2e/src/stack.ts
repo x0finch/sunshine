@@ -85,6 +85,7 @@ export interface Saved {
   dir: string;
   setupCode: string;
   engineToken: string;
+  authSecret: string;
   ownerKeys: string;
 }
 
@@ -93,12 +94,15 @@ export class Stack {
   readonly dir = mkdtempSync(join(tmpdir(), "sunshine-"));
   readonly setupCode: string;
   private readonly engineToken: string;
+  /** What Better Auth signs its cookies with: the sessions of one stack are no other's. */
+  private readonly authSecret: string;
   private beats: NodeJS.Timeout | undefined;
   /** Under the names it goes by; and as it was kept, where it begins from another's work. */
   constructor(names: Names = DRILLS, from?: Saved) {
     this.names = names;
     this.setupCode = from?.setupCode ?? randomBytes(32).toString("hex");
     this.engineToken = from?.engineToken ?? randomBytes(32).toString("hex");
+    this.authSecret = from?.authSecret ?? randomBytes(32).toString("hex");
     if (from) this.ownerKeys = from.ownerKeys;
   }
   private readonly children = new Map<string, ChildProcess>();
@@ -179,9 +183,13 @@ export class Stack {
       stdio: "pipe",
       env: { ...process.env, ...QUIET },
     });
-    if (before) {
+    // The engine's credential as the release puts it there: its SHA-256, as Better Auth keeps one.
+    const hash = createHash("sha256").update(this.engineToken).digest("base64url");
+    const engine = `INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt)
+      VALUES ('engine', 'engine', '${hash}', 'engine', ${Date.now()}, ${Date.now()});`;
+    {
       const file = join(this.dir, "before.sql");
-      writeFileSync(file, before);
+      writeFileSync(file, `${engine}\n${before ?? ""}`);
       execFileSync(wrangler, ["d1", "execute", "sunshine", "--local", ...kept, "--file", file], {
         cwd: join(ROOT, "apps/api"),
         stdio: "pipe",
@@ -208,9 +216,14 @@ export class Stack {
     this.beats = setInterval(() => void this.beat().catch(() => {}), 5000);
   }
   private async beat(): Promise<void> {
+    // As the engine does: a session for the credential, and the call with the session.
+    const asEngine = { authorization: `Bearer ${this.engineToken}` };
+    const given = await fetch(`${WORKER}/engine/session`, { method: "POST", headers: asEngine });
+    if (!given.ok) throw new Error(`the engine's session: ${given.status} ${await given.text()}`);
+    const { token } = (await given.json()) as { token: string };
     const said = await fetch(`${WORKER}/engine/sync`, {
       method: "POST",
-      headers: { authorization: `Bearer ${this.engineToken}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ after: Number.MAX_SAFE_INTEGER, uploads: [] }),
     });
     if (!said.ok) throw new Error(`the engine's call: ${said.status} ${await said.text()}`);
@@ -225,8 +238,8 @@ export class Stack {
     this.startWorker();
     await this.up();
     this.startEngine();
-    const { setupCode, engineToken, ownerKeys } = this;
-    return { dir, setupCode, engineToken, ownerKeys };
+    const { setupCode, engineToken, authSecret, ownerKeys } = this;
+    return { dir, setupCode, engineToken, authSecret, ownerKeys };
   }
 
   private async up(): Promise<void> {
@@ -247,7 +260,7 @@ export class Stack {
       RP_ID: this.names.rp,
       ORIGIN: this.names.console,
       SETUP_HASH: sha256(this.setupCode),
-      ENGINE_HASH: sha256(this.engineToken),
+      BETTER_AUTH_SECRET: this.authSecret,
       TELEGRAM_URL: OKX,
       TELEGRAM_TOKEN: "bot",
       TELEGRAM_CHAT: "1",

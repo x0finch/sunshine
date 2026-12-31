@@ -11,6 +11,8 @@ name: Release
 #     SETUP_CODE        any password; typed once on the console and worth nothing after that, so
 #                       make the passkey as soon as the first release is up
 #     ENGINE_TOKEN      `openssl rand -hex 32`; nobody types it
+#     BETTER_AUTH_SECRET  `openssl rand -base64 32`; nobody types it. Better Auth signs its cookies
+#                       with it: another one later signs everybody out, and nothing else
 #     TELEGRAM_TOKEN    the bot's
 #     HEARTBEAT_URL     optional: a dead-man's switch such as healthchecks.io
 #   variables
@@ -102,9 +104,15 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SETUP_CODE: ${{ secrets.SETUP_CODE }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
         run: |
           set -euo pipefail
+          # Before anything is changed: without it nobody could sign in to what is deployed.
+          if [ "${#BETTER_AUTH_SECRET}" -lt 32 ]; then
+            echo "::error::BETTER_AUTH_SECRET 没有填，或者太短。在 release 环境的 secrets 里加上：openssl rand -base64 32"
+            exit 1
+          fi
           find_db() { bunx wrangler d1 list --json | jq -r '.[] | select(.name == "sunshine") | .uuid'; }
           id=$(find_db)
           if [ -z "$id" ]; then
@@ -114,10 +122,17 @@ jobs:
           test -n "$id"
           sed -i "s/\"database_id\": \"local\"/\"database_id\": \"$id\"/" wrangler.jsonc
           hash() { printf %s "$1" | sha256sum | cut -d' ' -f1; }
-          jq -n --arg s "$(hash "$SETUP_CODE")" --arg e "$(hash "$ENGINE_TOKEN")" \
-            '{SETUP_HASH: $s, ENGINE_HASH: $e, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
+          jq -n --arg s "$(hash "$SETUP_CODE")" \
+            '{SETUP_HASH: $s, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
             > "$RUNNER_TEMP/secrets.json"
           bunx wrangler d1 migrations apply sunshine --remote
+          # The engine's credential, as Better Auth keeps one: its SHA-256 in base64url. Written again
+          # with every release, so that another ENGINE_TOKEN is all it takes to change it.
+          key=$(printf %s "$ENGINE_TOKEN" | openssl dgst -sha256 -binary | basenc --base64url | tr -d '=')
+          now=$(($(date +%s) * 1000))
+          printf "INSERT INTO apikey (id, name, key, referenceId, createdAt, updatedAt) VALUES ('engine', 'engine', '%s', 'engine', %s, %s) ON CONFLICT (id) DO UPDATE SET key = excluded.key, updatedAt = excluded.updatedAt;\n" \
+            "$key" "$now" "$now" > "$RUNNER_TEMP/engine.sql"
+          bunx wrangler d1 execute sunshine --remote --yes --file "$RUNNER_TEMP/engine.sql" > /dev/null
           bunx wrangler deploy --domain "$CONSOLE_HOST" --secrets-file "$RUNNER_TEMP/secrets.json" \
             --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \
             --var "TELEGRAM_CHAT:$TELEGRAM_CHAT"
