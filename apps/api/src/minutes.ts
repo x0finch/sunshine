@@ -1,10 +1,11 @@
 // A figure whose course a strategy keeps, a minute to a row (0013_point_minutes.sql): how a minute is
 // kept, from the engine's call and from what an engine before kept on its disk alike.
 import { sql, type SQL } from "drizzle-orm";
-import type { PointMinute } from "@sunshine/shared/records";
+import { MOST_POINT_BYTES, type PointMinute } from "@sunshine/shared/records";
 import { pointMinutes } from "./schema.ts";
 
-/** Whether it can be kept: points of that minute, each a time and a number, the oldest first. */
+/** Whether it can be kept: points of that minute, each a time and a value of JSON no larger than a
+ * value may be. What the value is, is the strategy's. */
 export function soundMinute(given: Partial<PointMinute>): boolean {
   const { minute, points } = given;
   if (typeof minute !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(minute)) return false;
@@ -15,8 +16,8 @@ export function soundMinute(given: Partial<PointMinute>): boolean {
       p.length === 2 &&
       typeof p[0] === "string" &&
       p[0].startsWith(minute) &&
-      typeof p[1] === "number" &&
-      Number.isFinite(p[1]),
+      p[1] !== undefined &&
+      new TextEncoder().encode(JSON.stringify(p[1])).length <= MOST_POINT_BYTES,
   );
 }
 

@@ -6,7 +6,7 @@ import { STRIP } from "./strip.ts";
 import type { FromShell, ToShell } from "./words.ts";
 
 type State = Record<string, unknown>;
-type Points = { at: string; value: number }[];
+type Points = { at: string; value: unknown }[];
 const say = (it: FromShell): void => parent.postMessage(it, "*");
 
 // No header stops WebRTC in every browser, and it reaches any address.

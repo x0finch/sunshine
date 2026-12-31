@@ -8,7 +8,7 @@ export interface ToShell {
   state?: Record<string, unknown>;
   /** The theme's variables, and which look they are of. */
   look?: { dark: boolean; colours: Record<string, string> };
-  points?: { ask: number; points: { at: string; value: number }[] };
+  points?: { ask: number; points: { at: string; value: unknown }[] };
   ping?: number;
 }
 /** To the console. */

@@ -133,7 +133,7 @@ export async function points(
   since: string,
   until: string,
   most: number,
-): Promise<[string, number][]> {
+): Promise<[string, unknown][]> {
   const week = new Date(Date.now() - WEEK).toISOString();
   const answered = Math.max(1, Math.min(most, MOST));
   const db = dbOf(env);
@@ -142,7 +142,7 @@ export async function points(
   // The newest minutes first, a few rows at a time and more each time, until they hold as many
   // points as are asked for: D1 counts every row read, and a minute may hold one point or sixty. The
   // minutes of `since` and `until` are read whole, and their points sorted out by time.
-  const found: [string, number][] = [];
+  const found: [string, unknown][] = [];
   let before: string | null = null;
   for (let take = FIRST_MINUTES; found.length < answered; take = Math.min(take * 2, MOST)) {
     const newer: SQL = before === null ? sql`minute <= ${toMinute}` : sql`minute < ${before}`;
@@ -152,7 +152,7 @@ export async function points(
           ORDER BY minute DESC LIMIT ${take}`,
     );
     for (const m of minutes) {
-      const said = JSON.parse(m.points) as [string, number][];
+      const said = JSON.parse(m.points) as [string, unknown][];
       const inWindow = said.filter(([at]) => at >= since && at < until);
       found.push(...inWindow.reverse());
     }
@@ -164,7 +164,7 @@ export async function points(
         AND at >= ${since} AND at < ${until} AND at < ${week}
         ORDER BY at DESC LIMIT ${answered}`,
   );
-  const older = hourly.map((r): [string, number] => [r.at, r.value]);
+  const older = hourly.map((r): [string, unknown] => [r.at, r.value]);
   const newestFirst = [...found, ...older].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
   return newestFirst.slice(0, answered);
 }

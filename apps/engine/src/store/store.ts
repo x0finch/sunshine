@@ -47,7 +47,7 @@ export type ReadPoints = (
   field: string,
   since: string,
   most: number,
-) => Promise<[string, number][]>;
+) => Promise<[string, unknown][]>;
 /** What the engine reads back when it starts. */
 export interface Loaded {
   generation: number;
@@ -349,8 +349,10 @@ export class Store {
   // The figures a strategy keeps the history of.
 
   /** Keeps a point, unless the figure is as it was last; when it is of, or null. */
-  addPoint(strategy: string, field: string, value: number): string | null {
+  addPoint(strategy: string, field: string, said: unknown): string | null {
     this.#live();
+    // Whatever the strategy holds in the field: kept as JSON, and compared as JSON.
+    const value = JSON.stringify(said);
     const figure = and(eq(lastPoints.strategy, strategy), eq(lastPoints.field, field));
     const last = this.#db.select().from(lastPoints).where(figure).get();
     if (last?.value === value) return null;
@@ -396,7 +398,7 @@ export class Store {
           minute: r.minute,
           points: [],
         };
-        minute.points.push([r.at, r.value]);
+        minute.points.push([r.at, JSON.parse(r.value) as unknown]);
         minutes.set(key, minute);
       }
       for (const minute of minutes.values()) this.report("points", minute);
@@ -423,7 +425,7 @@ export class Store {
     field: string,
     since: string,
     most: number,
-  ): Promise<[string, number][]> {
+  ): Promise<[string, unknown][]> {
     this.#live();
     const answered = this.#answered(strategy, field, since, most);
     if (!answered) await this.#readCourse(strategy, field, since, most);
@@ -436,7 +438,7 @@ export class Store {
       .orderBy(desc(points.at))
       .limit(most)
       .all();
-    return rows.reverse().map((r) => [r.at, r.value]);
+    return rows.reverse().map((r): [string, unknown] => [r.at, JSON.parse(r.value)]);
   }
 
   /** Whether what is here answers it: it is whole from then, or D1 answered with as many as were
@@ -458,8 +460,9 @@ export class Store {
     const kept = await this.#read(strategy, field, since, most);
     // Taken off while it was read: what was read is of no strategy any more.
     if (this.#closed || (this.#drops.get(strategy) ?? 0) !== drops) return;
-    const rows = kept.map(([at, value]) => {
+    const rows = kept.map(([at, said]) => {
       const minute = at.slice(0, 16);
+      const value = JSON.stringify(said);
       return { strategy, field, at, value, minute, sent: true };
     });
     // Cut at `most`, it is whole only from its oldest point on.

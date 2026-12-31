@@ -107,8 +107,8 @@ export class Kept {
     field: string,
     since: string,
     most: number,
-  ): Promise<[string, number][]> {
-    const out: [string, number][] = [];
+  ): Promise<[string, unknown][]> {
+    const out: [string, unknown][] = [];
     let until = "";
     while (out.length < most) {
       const q = new URLSearchParams({
@@ -118,7 +118,7 @@ export class Kept {
         until,
         most: String(most - out.length),
       });
-      const page = await this.call<[string, number][]>(`/engine/points?${q}`);
+      const page = await this.call<[string, unknown][]>(`/engine/points?${q}`);
       out.push(...page);
       // A page holds no more than the frontend gives at a time; one that holds less is the last.
       if (page.length < Math.min(POINTS_PAGE, most - out.length + page.length)) break;

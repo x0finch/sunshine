@@ -161,14 +161,17 @@ export interface LogLine {
   level: "info" | "warning" | "error";
   text: string;
 }
-/** The points of a figure said in one minute, the oldest first. `minute`: the first sixteen
- * characters of their `at`. */
+/** The points of a figure said in one minute. `minute`: the first sixteen characters of their `at`.
+ * A value is whatever the strategy holds in the field, as JSON: a number, a text, a list. */
 export interface PointMinute {
   strategy: string;
   name: string;
   minute: string;
-  points: [at: string, value: number][];
+  points: [at: string, value: unknown][];
 }
+/** The most bytes of one value of a figure, as JSON: a minute of a figure said every second stays
+ * well inside what one call carries. */
+export const MOST_POINT_BYTES = 8192;
 export interface MetricPoint {
   strategy: string;
   name: string;

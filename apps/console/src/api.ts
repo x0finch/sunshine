@@ -99,6 +99,16 @@ export const queries = {
       refetchInterval: 300_000,
       staleTime: 30_000,
     }),
+  // Every value of a figure that holds no number, of the last days.
+  points: (id: string, field: string, days: number) =>
+    queryOptions({
+      ...get<{ at: string; value: unknown }[]>(
+        "strategies",
+        id,
+        `points?field=${encodeURIComponent(field)}&days=${days}`,
+      ),
+      staleTime: 30_000,
+    }),
   reviewed: get<Board["versions"]>("versions"),
   /** A version's page.html. A version never changes. */
   html: (id: string) =>

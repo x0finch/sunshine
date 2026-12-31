@@ -363,6 +363,33 @@ it("keeps a figure's points a minute to a row, every one of them as it was said"
   ]);
 });
 
+it("keeps whatever a figure holds, as the strategy said it, and no value too large", async () => {
+  const { generation } = await begin();
+  const base = generation * 2 ** 32 + 500;
+  const minute = new Date(Date.now() - 3600_000).toISOString().slice(0, 16);
+  const said: [string, unknown][] = [
+    [`${minute}:10.000Z`, { title: "降息", link: "https://example.com/a" }],
+    [`${minute}:20.000Z`, "平稳"],
+  ];
+  const tooLarge: [string, unknown][] = [[`${minute}:30.000Z`, "x".repeat(9000)]];
+  await synced({
+    generation,
+    uploads: [
+      minuteOf(base, "n", "news", said as [string, number][]),
+      minuteOf(base + 1, "n", "big", tooLarge as [string, number][]),
+    ],
+  });
+  const course = await get(`/engine/points?strategy=n&name=news&since=&most=10`);
+  expect(course).toEqual([...said].reverse());
+  const big = await valueOf("SELECT count(*) n FROM pointMinutes WHERE name = 'big'", "n");
+  expect(big).toBe(0);
+  // The strategy's page reads it too.
+  const page = await w.call("/api/strategies/n/points?field=news&days=1", { as: owner });
+  expect(page.status).toBe(200);
+  const shown: unknown = await page.json();
+  expect(shown).toEqual(said.map(([at, value]) => ({ at, value })));
+});
+
 it("forgets old minutes as far as a night's writes allow, and goes on the next night", async () => {
   const now = Date.now();
   const old = new Date(now - 9 * 86_400_000).getTime();

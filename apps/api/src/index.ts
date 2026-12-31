@@ -226,6 +226,28 @@ export const ROUTES: Route[] = (
         ),
     },
     {
+      // Every value of a figure that is no number, of the last days, for the strategy's page: a
+      // figure holds what its strategy chose. Kept a week.
+      method: "get",
+      path: "/api/strategies/:id/points",
+      roles: READERS,
+      run: async (c) => {
+        const days = Math.min(7, Math.max(1, Number(c.req.query("days")) || 7));
+        const since = new Date(Date.now() - days * 86_400_000).toISOString();
+        const field = c.req.query("field") ?? "";
+        const newestFirst = await keeping.points(
+          c.env,
+          c.req.param("id")!,
+          field,
+          since,
+          "9999",
+          300,
+        );
+        const course = newestFirst.reverse().map(([at, value]) => ({ at, value }));
+        return c.json(course);
+      },
+    },
+    {
       method: "get",
       path: "/api/versions",
       roles: READERS,

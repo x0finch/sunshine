@@ -487,6 +487,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/strategies/strategy-1", ", 384 KB"),
     get("/api/strategies/strategy-0/metrics?days=30"),
     get("/api/strategies/strategy-0/metrics?days=90", ", 90 days"),
+    get("/api/strategies/strategy-0/points?field=m1&days=7"),
     get("/api/versions"),
     get("/api/versions/strategy-0@100"),
     get("/api/versions/strategy-1@100", ", 2 × 384 KB"),
