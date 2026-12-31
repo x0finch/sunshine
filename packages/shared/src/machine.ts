@@ -3,6 +3,7 @@ import appStart from "../../../contracts/machines/appStart.json" with { type: "j
 import command from "../../../contracts/machines/command.json" with { type: "json" };
 import confirmDialog from "../../../contracts/machines/confirmDialog.json" with { type: "json" };
 import emergencyStop from "../../../contracts/machines/emergencyStop.json" with { type: "json" };
+import engineLine from "../../../contracts/machines/engineLine.json" with { type: "json" };
 import engineLink from "../../../contracts/machines/engineLink.json" with { type: "json" };
 import exchangeKey from "../../../contracts/machines/exchangeKey.json" with { type: "json" };
 import faultNotice from "../../../contracts/machines/faultNotice.json" with { type: "json" };
@@ -45,6 +46,7 @@ export const MACHINES = {
   command,
   confirmDialog,
   emergencyStop,
+  engineLine,
   engineLink,
   exchangeKey,
   faultNotice,
@@ -80,6 +82,7 @@ export type MachineName =
   | "command"
   | "confirmDialog"
   | "emergencyStop"
+  | "engineLine"
   | "engineLink"
   | "exchangeKey"
   | "faultNotice"

@@ -54,6 +54,7 @@ const HUB = {
   getByName: () => ({
     say: () => Promise.resolve(0),
     check: () => Promise.resolve(0),
+    silent: () => Promise.resolve(),
     fetch: () => Promise.resolve(new Response(null, { status: 426 })),
   }),
 } as unknown as Env["HUB"];

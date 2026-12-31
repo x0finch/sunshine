@@ -21,7 +21,7 @@ import type {
 import type { Locked } from "@sunshine/shared/requests";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { messageOf, type Said } from "./messages.ts";
-import { sweep } from "./state.ts";
+import { ON_LINE, sweep } from "./state.ts";
 
 const VERSION =
   "id, package, json_extract(json_extract(files, '$.\"manifest.json\"'), '$.name') AS name, type, n, release, state, hash, author, base, note, createdAt, blocked, dropped, result, display";
@@ -67,7 +67,9 @@ export async function board(env: Env): Promise<Board> {
   const [link, engine, strategies, orders, signed, versions, stop, known] = await db.batch([
     // On its line the engine is there now, whenever it last called.
     db
-      .prepare("SELECT state, CASE WHEN linked THEN ? ELSE lastSeen END lastSeen FROM engineLink")
+      .prepare(
+        `SELECT state, CASE WHEN ${ON_LINE} THEN ? ELSE lastSeen END lastSeen FROM engineLink`,
+      )
       .bind(iso()),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     // What each has is for its own page: together they would be megabytes every few seconds.

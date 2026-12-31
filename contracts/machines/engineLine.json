@@ -1,0 +1,32 @@
+{
+  "description": "Whether the engine is on its line, as the frontend keeps it. While it is, that the engine is there shows by the line and nothing notes that it called. The engine's own view of the same line is another machine (line).",
+  "owner": "frontend",
+  "scope": "one for the engine",
+  "initial": "none",
+  "states": {
+    "none": {
+      "label": "没有连接",
+      "meaning": "No line. Whether the engine is there shows by its calls."
+    },
+    "open": {
+      "label": "已连接",
+      "meaning": "At least one line is open and gives a sign of life."
+    },
+    "ended": {
+      "label": "刚断开",
+      "meaning": "The last line ended a moment ago. The engine has as long as it always had to call or to open one again."
+    }
+  },
+  "events": {
+    "OPENED": "The engine opened a line.",
+    "ENDED": "The last line was closed.",
+    "SILENT": "No line gives a sign of life any more, or none is there although one is written down.",
+    "SETTLED": "The engine's time to come back is over."
+  },
+  "transitions": [
+    { "from": ["none", "ended"], "on": "OPENED", "to": "open", "do": ["watchLine"] },
+    { "from": ["open"], "on": "ENDED", "to": "ended", "do": ["noteSeen", "settleLater"] },
+    { "from": ["open"], "on": "SILENT", "to": "none", "do": ["settle"] },
+    { "from": ["ended"], "on": "SETTLED", "to": "none", "do": ["settle"] }
+  ]
+}

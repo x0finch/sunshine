@@ -1,6 +1,7 @@
 // The engine's line, as the rest of the back end knows it.
 import { LINE } from "@sunshine/shared/link";
 import type { Env } from "./env.ts";
+import { ON_LINE } from "./state.ts";
 
 /** There is one engine, so one object that holds its line. */
 const hub = (env: Env) => env.HUB.getByName("engine");
@@ -12,10 +13,7 @@ export const join = (env: Env, request: Request): Promise<Response> => hub(env).
  * there is none. The engine is then taken for gone as soon as it has not called for long enough,
  * which after a silent line is at once. */
 export async function watch(env: Env, at = Date.now()): Promise<void> {
-  const linked = await env.DB.prepare(
-    "SELECT linked FROM engineLink WHERE id = 'engine'",
-  ).first<number>("linked");
-  if (!linked) return;
+  if (!(await onLine(env))) return;
   let alive: number;
   try {
     alive = await hub(env).check(at);
@@ -23,11 +21,11 @@ export async function watch(env: Env, at = Date.now()): Promise<void> {
     console.error("the engine's line could not be looked at", e);
     return;
   }
-  if (alive === 0)
-    await env.DB.prepare(
-      "UPDATE engineLink SET linked = 0 WHERE id = 'engine' AND linked = 1",
-    ).run();
+  if (alive === 0) await hub(env).silent();
 }
+
+const onLine = async (env: Env): Promise<boolean> =>
+  (await env.DB.prepare(`SELECT ${ON_LINE} open`).first<number>("open")) === 1;
 
 /** Says that there is something for the engine. It finds it without being told too, only later, so
  * that this fails keeps nothing from being stored. */
@@ -47,6 +45,5 @@ const FRESH_MS = 55_000;
  * for them. On its line only; without one it says them as often as it always did. */
 export async function looked(env: Env, id: string, updatedAt: string): Promise<void> {
   if (Date.now() - Date.parse(updatedAt) < FRESH_MS) return;
-  const linked = await env.DB.prepare("SELECT linked FROM engineLink").first<number>("linked");
-  if (linked) await say(env, LINE.show + id);
+  if (await onLine(env)) await say(env, LINE.show + id);
 }

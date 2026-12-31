@@ -1,8 +1,9 @@
 // Where the engine's line ends. It holds no data: it passes on that there is something for the engine
-// to fetch, so the engine need not ask every second, and writes down when a line is taken and when
-// the last one ends, which is how the frontend knows that the engine is there.
+// to fetch, so the engine need not ask every second, and moves the machine that says whether the
+// engine is on its line (engineLine), which is how the frontend knows that the engine is there.
 import { DurableObject } from "cloudflare:workers";
 import { LINE } from "@sunshine/shared/link";
+import { step } from "@sunshine/shared/machine";
 import { iso, type Env } from "./env.ts";
 import { BEAT_MS, move, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
@@ -24,29 +25,57 @@ export class Hub extends DurableObject<Env> {
     this.ctx.acceptWebSocket(pair[1]);
     // Until its first sign of life, a line is as old as this.
     pair[1].serializeAttachment({ since: Date.now() });
+    await this.#move("OPENED");
     const db = this.env.DB;
-    await db
-      .prepare("UPDATE engineLink SET linked = 1, lastSeen = ? WHERE id = 'engine'")
-      .bind(iso())
-      .run();
     if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
       await move(db, "engineLink", "engine", "HEARTBEAT");
-    await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
     return new Response(null, { status: 101, webSocket: pair[0] });
   }
 
-  /** While there is a line: whether it still gives a sign of life, which asks the database nothing.
-   * Once there is none: the engine had its time to call or come back, so whether it is gone is
-   * settled and the owner told now, not when somebody next looks. */
+  /** Moves the machine and does what the move asks for. */
+  async #move(event: string): Promise<void> {
+    const db = this.env.DB;
+    const before = await db.prepare("SELECT state FROM engineLine").first<string>("state");
+    const effects = before === null ? null : step("engineLine", before, event)?.effects;
+    if (effects == null || (await move(db, "engineLine", "engine", event)) === null) return;
+    if (effects.includes("noteSeen"))
+      await db.prepare("UPDATE engineLink SET lastSeen = ? WHERE id = 'engine'").bind(iso()).run();
+    if (effects.includes("watchLine")) await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
+    if (effects.includes("settleLater"))
+      await this.ctx.storage.setAlarm(Date.now() + BEAT_MS + 1000);
+    // Whether the engine is gone is settled and the owner told now, not when somebody next looks.
+    if (effects.includes("settle")) {
+      await sweep(db);
+      await tell(this.env);
+    }
+  }
+
   override async alarm(): Promise<void> {
+    await this.look();
+  }
+
+  /** What the alarm is for. While a line is open: whether it still gives a sign of life, which asks
+   * the database nothing. After the last one ended: the engine had its time. */
+  async look(): Promise<void> {
     if (this.check(Date.now()) > 0) {
       await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
       return;
     }
-    const db = this.env.DB;
-    await db.prepare("UPDATE engineLink SET linked = 0 WHERE id = 'engine' AND linked = 1").run();
-    await sweep(db);
-    await tell(this.env);
+    await this.#move("SILENT");
+    await this.#move("SETTLED");
+  }
+
+  /** Says a word to every engine on the line. How many heard it. */
+  say(word: string): number {
+    let told = 0;
+    for (const ws of this.ctx.getWebSockets())
+      try {
+        ws.send(word);
+        told += 1;
+      } catch {
+        // Gone just now: it asks by itself again.
+      }
+    return told;
   }
 
   /** Ends the lines that give no sign of life any more. How many are left. */
@@ -66,27 +95,14 @@ export class Hub extends DurableObject<Env> {
     return alive;
   }
 
-  /** The last line ended: from now on the engine shows that it is there by calling, and has as long
-   * for it as it always had. A line taken anew meanwhile leaves this as it is. */
-  async #ended(gone: WebSocket): Promise<void> {
-    if (this.ctx.getWebSockets().some((ws) => ws !== gone)) return;
-    await this.env.DB.prepare("UPDATE engineLink SET linked = 0, lastSeen = ? WHERE id = 'engine'")
-      .bind(iso())
-      .run();
-    await this.ctx.storage.setAlarm(Date.now() + BEAT_MS + 1000);
+  /** The minute's look found no line that lives although one is written down. */
+  async silent(): Promise<void> {
+    await this.#move("SILENT");
   }
 
-  /** Says a word to every engine on the line. How many heard it. */
-  say(word: string): number {
-    let told = 0;
-    for (const ws of this.ctx.getWebSockets())
-      try {
-        ws.send(word);
-        told += 1;
-      } catch {
-        // Gone just now: it asks by itself again.
-      }
-    return told;
+  /** A line ended. While another is open nothing has changed. */
+  async #ended(gone: WebSocket): Promise<void> {
+    if (!this.ctx.getWebSockets().some((ws) => ws !== gone)) await this.#move("ENDED");
   }
 
   override webSocketMessage(): void {
