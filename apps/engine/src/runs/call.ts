@@ -179,17 +179,18 @@ export class Calls {
     for (const [name, { history }] of Object.entries(m.state)) {
       const value = d.memory[name];
       if (!history || typeof value !== "number") continue;
-      if (this.#held.store.addPoint(run.id, name, value)) this.#figure(run, name, value);
+      const at = this.#held.store.addPoint(run.id, name, value);
+      if (at !== null) this.#figure(run, name, value, at);
       else if (name === d.funds?.metric) d.has = value;
     }
   }
-  #figure(run: Run, name: string, value: number): void {
+  #figure(run: Run, name: string, value: number, at: string): void {
     const d = run.data;
     if (name === d.funds?.metric) {
       d.has = value;
       d.began ??= value;
     }
-    this.#held.telling.figure(run.id, name, iso(this.#held.store.now()), value);
+    this.#held.telling.figure(run.id, name, at, value);
   }
 
   /** One thing a strategy did. */

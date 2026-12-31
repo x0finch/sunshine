@@ -125,11 +125,13 @@ play("the engine never holds the trade key nor the read key in the open", async 
   expect(await s.sign(await s.buy())).toMatchObject({ ok: true });
   await s.order("filled");
   const { data } = s.config;
-  const stored = Buffer.concat(
-    readdirSync(data, { recursive: true, withFileTypes: true })
+  // What it keeps is kept at the frontend; what it writes on its own disk is looked at too.
+  const stored = Buffer.concat([
+    ...readdirSync(data, { recursive: true, withFileTypes: true })
       .filter((f) => f.isFile())
       .map((f) => readFileSync(join(f.parentPath, f.name))),
-  );
+    Buffer.from(JSON.stringify([...s.front.kept.values()])),
+  ]);
   expect(stored.includes("trader")).toBe(true);
   const told = JSON.stringify([...s.front.uploads.values()]);
   for (const { secret, passphrase } of [TRADE, READ])

@@ -200,10 +200,14 @@ export async function add(
   if (!r.secret) throw new Error(JSON.stringify(r));
   return r.secret;
 }
-export const sync = async (w: Worker, uploads: object[] = [], after = 0) =>
-  (await (
-    await w.call("/engine/sync", { ...post({ after, uploads }), as: ENGINE })
-  ).json()) as import("@sunshine/shared/records").SyncAnswer;
+/** A call as the engine makes it, under the number the last engine that started was given. */
+export async function sync(w: Worker, uploads: object[] = [], after = 0) {
+  const turn = w.db.prepare("SELECT generation FROM engineGeneration WHERE id = 'engine'");
+  const generation = (await turn.first<number>("generation")) ?? 0;
+  const body = post({ after, uploads, generation });
+  const answered = await w.call("/engine/sync", { ...body, as: ENGINE });
+  return (await answered.json()) as import("@sunshine/shared/records").SyncAnswer;
+}
 
 export async function tool(
   w: Worker,

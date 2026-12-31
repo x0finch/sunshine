@@ -1,11 +1,13 @@
 import type { SyncAnswer, SyncBody, Upload } from "@sunshine/shared/records";
 import { and, eq, gt, sql, type SQL } from "drizzle-orm";
-import { dbOf, first as firstOf, type Statement } from "./db.ts";
+import { dbOf, first as firstOf, type Db, type Statement } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
 import { finish } from "./requests.ts";
 import { initial } from "@sunshine/shared/machine";
 import {
+  engineGeneration,
   engineLink,
+  engineThings,
   lockedKeys,
   logs,
   metrics,
@@ -25,7 +27,10 @@ const NEEDS: Record<string, string[]> = {
   ...{ notice: ["id", "topic", "asks", "at"], answer: ["id", "ok", "text"] },
   transition: ["machine", "id", "seq", "event", "from", "to", "at"],
   metric: ["strategy", "name", "at", "value"],
+  point: ["strategy", "name", "at", "value"],
   log: ["strategy", "version", "at", "level", "text"],
+  thing: ["id", "state"],
+  dropPoints: ["strategy"],
 };
 /** Whether an upload can be stored. One that cannot would fail all that came with it, and with them
  * the answer, which may carry the emergency stop to the engine. */
@@ -34,7 +39,10 @@ function sound(upload: unknown): upload is Upload {
   const needs = typeof kind === "string" ? NEEDS[kind] : undefined;
   if (needs === undefined || !Number.isInteger(rev)) return false;
   if (typeof data !== "object" || data === null) return false;
-  return needs.every((field) => (data as Record<string, unknown>)[field] != null);
+  const given = data as Record<string, unknown>;
+  // A thing that is not gone is stored with what it holds.
+  if (kind === "thing" && given.gone !== true && given.data == null) return false;
+  return needs.every((field) => given[field] != null);
 }
 /** No further package goes into an answer that already holds this much; the next call brings it. */
 const PACKAGE_CHARACTERS = 100_000;
@@ -61,6 +69,7 @@ export async function sync(
   if (!Array.isArray(body.uploads) || !Number.isInteger(body.after))
     throw new Refusal(400, "not a sync body");
   const db = dbOf(env);
+  const generation = await theOne(db, body.generation);
   const uploads = body.uploads.filter(sound);
   const left = body.uploads.length - uploads.length;
   if (left) console.error(`sync: ${left} uploads cannot be stored and are left out`);
@@ -150,14 +159,44 @@ export async function sync(
         ),
         db.delete(versions).where(eq(versions.state, FORGOTTEN)),
       );
-    if (of("metric"))
+    if (of("metric", "point"))
       statements.push(
-        // One point an hour, its last: a strategy says a figure at every tick, and a chart reads months.
+        // Every point as it was said; after a week one an hour is kept (`prune`). What a strategy asks
+        // of a figure's course is read from here.
         db.run(
           sql`INSERT INTO ${metrics}
-            SELECT ${f("strategy")}, ${f("name")}, strftime('%Y-%m-%dT%H:00:00.000Z', ${f("at")}), ${f("value")}
-            ${each(sql`= 'metric'`)} ORDER BY j.value ->> '$.rev'
+            SELECT ${f("strategy")}, ${f("name")}, ${f("at")}, ${f("value")}
+            ${each(sql`IN ('metric', 'point')`)} ORDER BY j.value ->> '$.rev'
             ON CONFLICT DO UPDATE SET value = excluded.value WHERE excluded.value != value`,
+        ),
+      );
+    if (of("thing"))
+      statements.push(
+        // What the engine keeps, the latest of each thing this call says: only what is another than
+        // it was is written.
+        db.run(
+          sql`INSERT INTO ${engineThings}
+            SELECT substr(id, 1, instr(id, '/') - 1), substr(id, instr(id, '/') + 1), state, data, rev
+            FROM (${latestThings(each)}) WHERE gone IS NOT 1
+            ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = excluded.rev
+            WHERE excluded.rev > engineThings.rev
+              AND (excluded.state != engineThings.state OR excluded.data != engineThings.data)`,
+        ),
+      );
+    // Only where one is gone: by its key, so that nothing else is read.
+    if (uploads.some((u) => u.kind === "thing" && u.data.gone === true))
+      statements.push(
+        db.run(
+          sql`DELETE FROM ${engineThings} WHERE (machine, id) IN
+              (SELECT substr(id, 1, instr(id, '/') - 1), substr(id, instr(id, '/') + 1)
+               FROM (${latestThings(each)}) WHERE gone IS 1)`,
+        ),
+      );
+    if (of("dropPoints"))
+      statements.push(
+        db.run(
+          sql`DELETE FROM ${metrics} WHERE strategy IN
+              (SELECT ${f("strategy")} ${each(sql`= 'dropPoints'`)})`,
         ),
       );
     if (of("log"))
@@ -190,28 +229,68 @@ export async function sync(
   // goes before whatever else waits.
   const [asked, packages, due] = await db.batch([
     db
-      .select({ request: requests.request, assertion: requests.assertion, sealed: requests.sealed })
+      .select({
+        id: requests.id,
+        request: requests.request,
+        assertion: requests.assertion,
+        sealed: requests.sealed,
+        handedTo: requests.handedTo,
+      })
       .from(requests)
       .where(and(eq(requests.state, "waiting"), gt(requests.deadline, iso())))
       .orderBy(sql`${requests.kind} = 'stop' DESC`, requests.createdAt)
       .limit(5),
-    db.all<Omit<SyncAnswer["packages"][number], "files"> & { files: string }>(
-      sql`SELECT seq, id, package, n, hash, author, base, note, createdAt, files FROM (
-            SELECT *, SUM(length(files)) OVER (ORDER BY seq) - length(files) before
-            FROM (SELECT * FROM ${versions} WHERE seq > ${body.after} ORDER BY seq LIMIT 5))
-          WHERE before < ${PACKAGE_CHARACTERS}`,
-    ),
+    packagesAfter(db, sql`seq > ${body.after}`),
     anyDue(db),
   ]);
+  // Written down before the engine has them: one that starts after it knows that this one may have
+  // acted on them.
+  const handed = asked.filter((r) => r.handedTo !== generation).map((r) => r.id);
+  if (handed.length)
+    await db.run(
+      sql`UPDATE ${requests} SET handedTo = ${generation}
+          WHERE id IN (SELECT value FROM json_each(${JSON.stringify(handed)}))`,
+    );
   if (due.length) later(tell(env));
-  const read = (v: string | null | undefined): unknown => (v == null ? null : JSON.parse(v));
   return {
     now: iso(),
     requests: asked.map((r) => ({
       request: read(r.request),
       assertion: read(r.assertion),
       sealed: read(r.sealed),
+      before: r.handedTo !== null && r.handedTo < generation,
     })),
     packages: packages.map((p) => ({ ...p, files: read(p.files) })) as SyncAnswer["packages"],
   };
+}
+
+const read = (v: string | null | undefined): unknown => (v == null ? null : JSON.parse(v));
+
+/** The latest of each thing a call says, by its `machine/id`, and whether it is gone. */
+const latestThings = (each: (kinds: SQL) => SQL): SQL =>
+  sql`SELECT j.value ->> '$.data.id' id, j.value ->> '$.data.state' state,
+        j.value -> '$.data.data' data, j.value ->> '$.data.gone' gone, MAX(j.value ->> '$.rev') rev
+      ${each(sql`= 'thing'`)} GROUP BY 1`;
+
+/** Package versions from where the engine is, a few at a time, and not more than so many characters
+ * after the first. */
+const packagesAfter = (db: Db, where: SQL) =>
+  db.all<Omit<SyncAnswer["packages"][number], "files"> & { files: string }>(
+    sql`SELECT seq, id, package, n, hash, author, base, note, createdAt, files FROM (
+          SELECT *, SUM(length(files)) OVER (ORDER BY seq) - length(files) before
+          FROM (SELECT * FROM ${versions} WHERE ${where} ORDER BY seq LIMIT 5))
+        WHERE before < ${PACKAGE_CHARACTERS}`,
+  );
+
+/** The number of the engine that may call, which has to be the caller's. An engine of before numbers
+ * says none, and is heard while no engine that has one has started. */
+async function theOne(db: Db, said: unknown): Promise<number> {
+  if (said !== undefined && !Number.isSafeInteger(said)) throw new Refusal(400, "not a number");
+  const row = await firstOf<{ generation: number }>(
+    db,
+    sql`SELECT generation FROM ${engineGeneration} WHERE id = 'engine'`,
+  );
+  const generation = row?.generation ?? 0;
+  if ((said ?? 0) !== generation) throw new Refusal(409, "another engine took over");
+  return generation;
 }

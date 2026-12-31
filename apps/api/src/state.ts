@@ -9,6 +9,7 @@ import {
   engineLine,
   engineLink,
   logs,
+  metrics,
   notices,
   phones,
   pushes,
@@ -164,12 +165,19 @@ export async function sweep(db: Db, at = Date.now()): Promise<void> {
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
+  // A figure's every point is kept for a week, and of what is older the last point of each hour.
+  const week = iso(at - 7 * 86_400_000);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
+    ),
+    db.run(
+      sql`DELETE FROM ${metrics} WHERE at < ${week} AND at < (
+            SELECT MAX(m.at) FROM ${metrics} m WHERE m.strategy = metrics.strategy
+              AND m.name = metrics.name AND substr(m.at, 1, 13) = substr(metrics.at, 1, 13))`,
     ),
   ]);
 }

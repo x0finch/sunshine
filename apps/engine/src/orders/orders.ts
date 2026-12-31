@@ -234,8 +234,9 @@ export class Orders {
 
   // The owner signs.
 
-  /** Records and sends what the phone signed. Returns why not, or an empty text. */
-  async sign(request: SignOrder, sealed: Sealed | null): Promise<string> {
+  /** Records and sends what the phone signed. Returns why not, or an empty text. `before`: it was
+   * handed to an engine before this one, which may have sent it: it is looked up, never sent. */
+  async sign(request: SignOrder, sealed: Sealed | null, before = false): Promise<string> {
     const store = this.#store;
     const o = store.get("order", request.target);
     if (o === null) return "引擎没有这张订单";
@@ -243,6 +244,7 @@ export class Orders {
     if (o.data.signedBy === request.id) return "";
     if (!UNSIGNED.includes(o.state)) return `这张单现在是“${label("order", o.state)}”，不能签名`;
     if (request.hash !== o.data.hash) return "签名的内容和引擎的建议单不一样，没有发送";
+    if (before) return this.#perhapsSent(o, request);
     const onMessage = await this.#follower(o.id);
     if (!onMessage) return "策略还没有接上这张单，没有发送，请过一会儿再签";
     let signed: unknown;
@@ -257,6 +259,24 @@ export class Orders {
     const deliver = () => this.#signed(o, onMessage, request, signed, () => resolve(""));
     void this.#tasks.run(`signed ${o.id}`, async () => resolve(await deliver()));
     return unless(this.#tasks.signal, promise);
+  }
+
+  /** An engine before this one was handed the signature and is gone: whether it sent it nobody knows.
+   * It is taken as sent and looked up, as one is that was being sent when the engine stopped. Not
+   * found once its signature can no longer be accepted, the owner is asked to sign again. */
+  #perhapsSent(o: Stored, request: SignOrder): string {
+    const signedAt = new Date(request.signedAt);
+    const changes = {
+      note: "",
+      signedBy: request.id,
+      since: iso(this.#store.now()),
+      windowEnds: iso(plus(signedAt, o.data.signatureSeconds)),
+    };
+    const effects = this.#move(o, "SIGNED", { acceptable: true }, changes);
+    if (!effects.includes("sendRequest")) return "这张单已经不能签名";
+    // Looked up once its strategy follows it again; one that already does looks now.
+    if (this.#functions.has(o.id)) this.#move(o, "RESTARTED");
+    return "";
   }
 
   /** Has an order take in that it was signed. Why nothing was sent, or an empty text. */

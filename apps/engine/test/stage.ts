@@ -1,8 +1,16 @@
 // The engine as it runs, between a stand-in for OKX and one for the frontend. The owner's phone is
 // played by its keys: a passkey, the trade key and the seal.
 import { expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import {
+  createHash,
+  createPrivateKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+  type KeyObject,
+} from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -13,10 +21,11 @@ import { SESSION_PATH } from "../src/pass.ts";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
-import type { SyncBody } from "@sunshine/shared/records";
+import type { StoredThing, SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import { Engine } from "../src/app.ts";
+import { jwkOf } from "../src/keys/seal.ts";
 import { Config, PACE } from "../src/config.ts";
 import type { Package } from "../src/store/store.ts";
 import { iso } from "../src/util.ts";
@@ -205,6 +214,14 @@ class Frontend {
   packages: Package[] = [];
   uploads = new Map<number, Upload>();
   readonly #records = new Map<string, Upload>();
+  /** The number of the engine that started last; only its calls are taken. */
+  generation = 0;
+  /** Whether what an engine kept on its own disk came over. */
+  imported = false;
+  /** What the engine keeps here, by `machine/id`, the latest of each. */
+  readonly kept = new Map<string, { thing: StoredThing; rev: number }>();
+  /** To which engine each request was handed, by its number. */
+  readonly #handed = new Map<string, number>();
   authorized = true;
   url = "";
   port = 0;
@@ -228,7 +245,9 @@ class Frontend {
         this.#hold.held = true;
         return;
       }
-      this.calls += 1;
+      const url = new URL(q.url ?? "/", "http://frontend");
+      const syncs = url.pathname === "/engine/sync";
+      if (syncs) this.calls += 1;
       const comesWith = this.old ? "engine-token" : SESSION;
       this.authorized &&= q.headers.authorization === `Bearer ${comesWith}`;
       if (this.over) {
@@ -237,8 +256,14 @@ class Frontend {
         return void r.writeHead(401).end();
       }
       if (this.down) return void r.writeHead(503).end();
-      const answer = this.#sync(JSON.parse(raw) as SyncBody);
-      if (this.lose > 0) {
+      const given = (raw ? JSON.parse(raw) : {}) as Json;
+      // Of an engine another started after, nothing is taken.
+      const own = (given.generation ?? 0) === this.generation;
+      if ((syncs || url.pathname.startsWith("/engine/bring")) && !own)
+        return void r.writeHead(409).end();
+      const answer = this.#answer(url, given);
+      if (answer === undefined) return void r.writeHead(404).end();
+      if (syncs && this.lose > 0) {
         this.lose--;
         return void q.socket.destroy();
       }
@@ -264,16 +289,118 @@ class Frontend {
     return this.#hold.held;
   }
 
+  /** What the frontend answers to a call of the engine's; undefined for one it does not know. */
+  #answer(url: URL, given: Json): unknown {
+    const q = (name: string) => url.searchParams.get(name) ?? "";
+    switch (url.pathname) {
+      case "/engine/sync":
+        return this.#sync(given as SyncBody);
+      case "/engine/begin":
+        return this.#begin();
+      case "/engine/things":
+        return { things: [...this.kept.values()].map((k) => k.thing), next: "" };
+      case "/engine/packages":
+        return this.packages
+          .filter((p) => p.seq > Number(q("after")) && this.kept.has(`packageVersion/${p.id}`))
+          .slice(0, 20);
+      case "/engine/points":
+        return this.points
+          .filter((p) => p.strategy === q("strategy") && p.name === q("name") && p.at >= q("since"))
+          .map((p): [string, number] => [p.at, p.value])
+          .slice(-Number(q("most")));
+      case "/engine/bring":
+        for (const t of (given.things ?? []) as StoredThing[]) {
+          const spoilt = this.spoil && t.machine === "exchangeKey";
+          const thing = spoilt ? { ...t, state: "dead" } : t;
+          this.kept.set(`${t.machine}/${t.id}`, { thing, rev: 0 });
+        }
+        return {};
+      case "/engine/brought":
+        this.imported = true;
+        return {};
+      default:
+        return undefined;
+    }
+  }
+
+  /** What it is brought over from a disk is spoilt on the way: one thing is not as it was. */
+  spoil = false;
+  /** Has this request be one that was handed to an engine before the one that runs. */
+  handBefore(id: string): void {
+    this.#handed.set(id, this.generation - 1);
+  }
+
+  /** Changes what is kept of a thing, as an engine of another time may have left it. */
+  edit(machine: string, id: string, change: (data: Json) => void): void {
+    const kept = this.kept.get(`${machine}/${id}`);
+    if (!kept) throw new Error(`nothing kept of ${machine} ${id}`);
+    change(kept.thing.data as Json);
+  }
+
+  /** The points of figures the engine said, as they are kept. */
+  get points(): { strategy: string; name: string; at: string; value: number }[] {
+    const dropped = (strategy: string, rev: number) =>
+      [...this.uploads.values()].some(
+        (u) => u.kind === "dropPoints" && u.data.strategy === strategy && u.rev > rev,
+      );
+    const out = new Map<string, Json>();
+    for (const u of [...this.uploads.values()].sort((a, b) => a.rev - b.rev))
+      if (u.kind === "point" && !dropped(u.data.strategy, u.rev))
+        out.set(`${u.data.strategy}/${u.data.name}/${u.data.at}`, u.data);
+    return [...out.values()].sort((a, b) => (a.at < b.at ? -1 : 1)) as never;
+  }
+
+  #begin(): Json {
+    this.generation += 1;
+    const numbers = (ids: string[]) => Math.max(0, ...ids.map(Number).filter(Number.isFinite));
+    const things = [...this.kept.values()].map((k) => k.thing);
+    const history = this.of("transition")
+      .filter((t) => t.machine === "packageVersion")
+      .sort((a, b) => (a.id === b.id ? a.seq - b.seq : a.id < b.id ? -1 : 1))
+      .map((t) => ({ id: t.id, event: t.event, to: t.to }));
+    return {
+      generation: this.generation,
+      imported: this.imported,
+      counters: {
+        order: numbers(things.filter((t) => t.machine === "order").map((t) => t.id)),
+        notice: numbers(this.of("notice").map((n) => String(n.id).slice(1))),
+        package: Math.max(
+          0,
+          ...this.packages.filter((p) => this.kept.has(`packageVersion/${p.id}`)).map((p) => p.seq),
+        ),
+      },
+      history,
+      steps: [...stepsOf(this.of("transition"))].map(([id, seq]) => ({ id, seq })),
+    };
+  }
+
   #sync(body: SyncBody): Json {
     for (const u of body.uploads as Upload[]) {
       this.uploads.set(u.rev, u);
       const key = `${u.kind} ${u.data.id ?? ""}`;
       if (u.rev >= (this.#records.get(key)?.rev ?? 0)) this.#records.set(key, u);
+      if (u.kind !== "thing" || u.rev < (this.kept.get(u.data.id)?.rev ?? 0)) continue;
+      const at = u.data.id.indexOf("/");
+      const thing = {
+        machine: u.data.id.slice(0, at),
+        id: u.data.id.slice(at + 1),
+        state: u.data.state,
+        data: u.data.data,
+      };
+      if (u.data.gone) this.kept.delete(u.data.id);
+      else this.kept.set(u.data.id, { thing, rev: u.rev });
     }
     const answered = new Set(this.of("answer").map((a) => a.id));
+    const requests = this.requests
+      .filter((r) => !answered.has(r.request.id))
+      .map((r) => {
+        const handed = this.#handed.get(r.request.id);
+        this.#handed.set(r.request.id, this.generation);
+        return { ...r, before: handed !== undefined && handed < this.generation };
+      });
     return {
       now: iso(new Date()),
-      requests: this.requests.filter((r) => !answered.has(r.request.id)),
+      requests,
       packages: this.packages.filter((p) => p.seq > body.after).slice(0, 5),
     };
   }
@@ -313,6 +440,40 @@ class Frontend {
     return found;
   }
 }
+
+/** Of each thing, how many lines of its history the frontend has. */
+function stepsOf(lines: Json[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const t of lines)
+    out.set(`${t.machine}/${t.id}`, Math.max(out.get(`${t.machine}/${t.id}`) ?? 0, t.seq));
+  return out;
+}
+
+const OLD_SCHEMA = `
+CREATE TABLE IF NOT EXISTS things (
+  machine TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY (machine, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS things_state ON things (machine, state);
+CREATE TABLE IF NOT EXISTS history (
+  machine TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
+  fromState TEXT NOT NULL, toState TEXT NOT NULL, at TEXT NOT NULL,
+  PRIMARY KEY (machine, id, seq)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS packages (
+  seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, package TEXT NOT NULL, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outbox (
+  rev INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
+  id TEXT NOT NULL, data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outbox_id ON outbox (kind, id);
+CREATE TABLE IF NOT EXISTS points (
+  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
+  PRIMARY KEY (strategy, field, at)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
+`;
 
 /** Those that need no passkey: they only stop something. */
 const PLAIN = ["rejectOrder", "rejectVersion", "ban", "stop", "rename", "removeKey"];
@@ -422,6 +583,43 @@ export class Stage {
         throw new Error(`did not happen in ${seconds}s: ${String(what)}`);
       await Bun.sleep(30);
     }
+  }
+
+  /** Has it all be as an engine of before this one kept it: on its own disk, with a key of its own in
+   * `seal.key`, and nothing at the frontend but what it told. The engine started next brings it over. */
+  toOldDisk(): void {
+    const db = new Database(join(this.config.data, "engine.db"));
+    db.exec(OLD_SCHEMA);
+    for (const { thing: t } of this.front.kept.values())
+      db.query("INSERT INTO things VALUES (?, ?, ?, ?)").run(
+        t.machine,
+        t.id,
+        t.state,
+        JSON.stringify(t.data),
+      );
+    for (const t of this.front.of("transition"))
+      db.query("INSERT OR IGNORE INTO history VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        ...[t.machine, t.id, t.seq, t.event, t.from, t.to, t.at],
+      );
+    for (const p of this.front.packages)
+      db.query("INSERT INTO packages VALUES (?, ?, ?, ?)").run(
+        p.seq,
+        p.id,
+        p.package,
+        JSON.stringify(p),
+      );
+    for (const p of this.front.points)
+      db.query("INSERT OR IGNORE INTO points VALUES (?, ?, ?, ?)").run(
+        p.strategy,
+        p.name,
+        p.at,
+        p.value,
+      );
+    db.close();
+    const pem = createPrivateKey({ key: jwkOf(this.config.token), format: "jwk" });
+    writeFileSync(join(this.config.data, "seal.key"), pem.export({ type: "pkcs8", format: "pem" }));
+    this.front.kept.clear();
+    this.front.imported = false;
   }
 
   /** Ends the engine and starts it again, until the trader is there anew. */

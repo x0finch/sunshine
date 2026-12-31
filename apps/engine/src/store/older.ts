@@ -1,8 +1,17 @@
+// What an engine before this one kept on its own disk, read once when this one first starts: from then
+// on the frontend keeps it (0012_engine.sql), and this file goes with the disk.
+//
 // What an engine of the time before names were written in camelCase left in its storage. Its columns,
 // the names of its machines and the keys of what it kept are written as they are now, once, before
 // anything is read: an engine that found nothing under the new names would start as if it had no
 // orders, no keys and no emergency stop.
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { StoredThing } from "@sunshine/shared/records";
+import { keyBinding } from "@sunshine/shared/requests";
+import { Seal } from "../keys/seal.ts";
+import type { KeyData } from "./things.ts";
 
 const SNAKE = /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/;
 const camel = (name: string): string =>
@@ -72,4 +81,77 @@ export function forgetClosed(db: Database): void {
     db.run(`DELETE FROM history WHERE machine = 'packageVersion' AND id IN (${closed})`);
     db.run("DELETE FROM things WHERE machine = 'packageVersion' AND state = 'closed'");
   })();
+}
+
+/** What an engine before kept on its own disk, as the frontend is to keep it from now on. */
+export interface FromDisk {
+  things: StoredThing[];
+  transitions: {
+    machine: string;
+    id: string;
+    seq: number;
+    event: string;
+    from: string;
+    to: string;
+    at: string;
+  }[];
+  points: { strategy: string; name: string; at: string; value: number }[];
+  /** What it had not told the frontend yet. */
+  untold: { kind: string; data: unknown }[];
+}
+/** Of a figure's points, those of the last week come over: of what is older the frontend keeps one an
+ * hour already. */
+const WEEK = 7 * 86_400_000;
+
+/** Reads what an engine before kept in `engine.db`, once, and seals the keys in it anew for the key
+ * this engine has: what was sealed to the engine before opens with its key, kept in `seal.key`. Null
+ * where there is no such disk. */
+export async function fromDisk(data: string, now: Date, to: Seal): Promise<FromDisk | null> {
+  const path = join(data, "engine.db");
+  if (!existsSync(path)) return null;
+  const db = new Database(path);
+  try {
+    carryOver(db);
+    forgetClosed(db);
+    const rows = <T>(sql: string, ...given: string[]) => db.query(sql).all(...given) as T[];
+    const things = rows<{ machine: string; id: string; state: string; data: string }>(
+      "SELECT machine, id, state, data FROM things ORDER BY machine, id",
+    ).map((t) => ({ ...t, data: JSON.parse(t.data) as unknown }));
+    const keys = things.filter((t) => t.machine === "exchangeKey");
+    const sealedOnes = keys.filter((k) => (k.data as KeyData).sealed !== null);
+    if (sealedOnes.length) {
+      const from = Seal.fromPem(readFileSync(join(data, "seal.key"), "utf8"));
+      for (const k of sealedOnes) {
+        const key = k.data as KeyData;
+        const bound = await keyBinding({
+          target: k.id,
+          secret: key.secret,
+          capability: key.capability,
+        });
+        key.sealed = await from.moveTo(to, key.sealed!, bound);
+      }
+    }
+    const transitions = rows<{
+      machine: string;
+      id: string;
+      seq: number;
+      event: string;
+      fromState: string;
+      toState: string;
+      at: string;
+    }>(
+      "SELECT machine, id, seq, event, fromState, toState, at FROM history ORDER BY machine, id, seq",
+    ).map(({ fromState, toState, ...t }) => ({ ...t, from: fromState, to: toState }));
+    const points = rows<{ strategy: string; field: string; at: string; value: number }>(
+      "SELECT strategy, field, at, value FROM points WHERE at >= ? ORDER BY strategy, field, at",
+      new Date(now.getTime() - WEEK).toISOString(),
+    ).map(({ field, ...p }) => ({ ...p, name: field }));
+    // A line of history it had not told is among the history above.
+    const untold = rows<{ kind: string; data: string }>(
+      "SELECT kind, data FROM outbox WHERE kind != 'transition' ORDER BY rev",
+    ).map((r) => ({ kind: r.kind, data: JSON.parse(r.data) as unknown }));
+    return { things, transitions, points, untold };
+  } finally {
+    db.close();
+  }
 }

@@ -4,6 +4,7 @@ import { Assertion } from "@sunshine/shared/requests";
 import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import * as auth from "./auth.ts";
+import * as keeping from "./kept.ts";
 import { dbOf } from "./db.ts";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
@@ -17,6 +18,14 @@ import { move, prune, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
 
 type C = Context<App>;
+/** A text that is JSON already, handed on as it is. */
+const asJson = (c: C, text: string): Response =>
+  c.body(text, 200, { "content-type": "application/json; charset=utf-8" });
+/** A whole number from a query, or 0. */
+const wholeOf = (given: string | undefined): number => {
+  const n = Number(given ?? 0);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+};
 export interface Route {
   method: "get" | "post";
   path: string;
@@ -302,6 +311,54 @@ export const ROUTES: Route[] = (
       roles: ["engine"],
       run: async (c) =>
         c.json(await sync(c.env, await c.req.text(), (work) => c.executionCtx.waitUntil(work))),
+    },
+    // What the engine keeps here: it reads it back when it starts, and brings over once what an engine
+    // before it kept on its own disk (kept.ts).
+    {
+      method: "post",
+      path: "/engine/begin",
+      roles: ["engine"],
+      run: async (c) => c.json(await keeping.begin(c.env)),
+    },
+    {
+      method: "get",
+      path: "/engine/things",
+      roles: ["engine"],
+      run: async (c) => asJson(c, await keeping.things(c.env, c.req.query("after") ?? "")),
+    },
+    {
+      method: "get",
+      path: "/engine/packages",
+      roles: ["engine"],
+      run: async (c) => asJson(c, await keeping.packages(c.env, wholeOf(c.req.query("after")))),
+    },
+    {
+      method: "get",
+      path: "/engine/points",
+      roles: ["engine"],
+      run: async (c) => {
+        const q = (name: string) => c.req.query(name) ?? "";
+        const most = wholeOf(q("most"));
+        return c.json(await keeping.points(c.env, q("strategy"), q("name"), q("since"), most));
+      },
+    },
+    {
+      method: "post",
+      path: "/engine/bring",
+      roles: ["engine"],
+      run: async (c) => {
+        await keeping.bring(c.env, await c.req.text());
+        return c.json({});
+      },
+    },
+    {
+      method: "post",
+      path: "/engine/brought",
+      roles: ["engine"],
+      run: async (c) => {
+        await keeping.brought(c.env, await c.req.text());
+        return c.json({});
+      },
     },
     {
       // The engine shows its credential and is given a session, which its other calls come with.
