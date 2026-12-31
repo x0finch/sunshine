@@ -43,12 +43,12 @@ const PAST = "2026-01-01T00:00:00.000Z";
 const PUT = {
   viewer: (id: string, state: string) =>
     d1()
-      .prepare("INSERT INTO users (id, role, name, state, createdAt) VALUES (?, 'viewer', ?, ?, ?)")
-      .bind(id, id, state, PAST),
+      .prepare(
+        "INSERT INTO user (id, role, name, email, state, createdAt, updatedAt) VALUES (?1, 'viewer', ?1, ?1 || '@sunshine.invalid', ?2, 0, 0)",
+      )
+      .bind(id, state),
   agent: (id: string, state: string) =>
-    d1()
-      .prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?)")
-      .bind(id, id, state, `hash of ${id}`, PAST, PAST),
+    d1().prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?)").bind(id, id, state, PAST, PAST),
   request: (id: string, state: string) =>
     d1()
       .prepare(
@@ -75,7 +75,7 @@ const PUT = {
       .bind(id, state, PAST),
 };
 const TABLE = {
-  viewer: "users",
+  viewer: "user",
   agent: "agents",
   request: "requests",
   engineLink: "engineLink",
@@ -142,7 +142,7 @@ it("in use, each of them takes every turn it has", async () => {
   const ken = await join(w, await add(w, owner, "invite", "Ken"));
   await add(w, owner, "invite", "Mia");
   await add(w, owner, "invite", "Leo");
-  await late("users", "Leo");
+  await late("user", "Leo");
   const viewer = async (n: string) => (await people()).viewers.find((v) => v.name === n)!;
   expect((await viewer("Leo")).state).toBe("expired");
   for (const n of ["Ken", "Mia"]) {

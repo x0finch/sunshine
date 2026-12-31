@@ -11,12 +11,13 @@ import {
   secondsFor,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
+import { addressOf, giveKey } from "./auth.ts";
 import { CHANGED, dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { nudge } from "./line.ts";
 import { signer } from "./passkeys.ts";
-import { agents, lockedKeys, requests, users } from "./schema.ts";
+import { agents, lockedKeys, requests, user } from "./schema.ts";
 import { move } from "./state.ts";
 
 const stored = async (env: Env, id: string): Promise<RequestState | null> => {
@@ -108,6 +109,11 @@ export async function finish(env: Env, id: string, ok: boolean, text: string): P
 async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
   const db = dbOf(env);
   if (r.kind === "removeAgent" || r.kind === "removeViewer") {
+    if (r.kind === "removeViewer") {
+      // The owner and the engine are kept beside those who look on, and are not removed as one.
+      const who = await db.select({ role: user.role }).from(user).where(eq(user.id, r.target));
+      if (who[0]?.role !== "viewer") throw new Refusal(404, "没有这个访客");
+    }
     const moved = await move(
       db,
       r.kind === "removeAgent" ? "agent" : "viewer",
@@ -124,25 +130,36 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
       .where(and(eq(agents.name, r.target), inArray(agents.state, ["added", "active"])))
       .limit(1),
     db
-      .select({ id: users.id })
-      .from(users)
-      .where(and(eq(users.name, r.target), inArray(users.state, ["invited", "active"])))
+      .select({ id: user.id })
+      .from(user)
+      .where(
+        and(
+          eq(user.name, r.target),
+          // The engine is kept beside them and is nobody a name is taken by.
+          ne(user.role, "engine"),
+          inArray(user.state, ["invited", "active"]),
+        ),
+      )
       .limit(1),
   ]);
   if (named.length + called.length > 0) throw new Refusal(409, "这个名字已经用了");
+  const id = crypto.randomUUID();
+  const deadline = iso(Date.now() + 7 * DAY);
+  if (r.kind === "addAgent") {
+    const made = { id, name: r.target, deadline, createdAt: iso(), state: initial("agent") };
+    // The credential first: one without an agent opens nothing, and an agent without one would be
+    // in the way of its own name.
+    const secret = await giveKey(env, id, r.target);
+    await db.insert(agents).values(made);
+    return secret;
+  }
+  // Invited with a secret of the Worker's own: it lets one passkey be made, and is no credential.
   const secret = newSecret();
-  const row = {
-    id: crypto.randomUUID(),
-    name: r.target,
-    deadline: iso(Date.now() + 7 * DAY),
-    createdAt: iso(),
-  };
-  const hash = await secretHash(secret);
-  if (r.kind === "addAgent")
-    await db.insert(agents).values({ ...row, credentialHash: hash, state: initial("agent") });
-  else
-    await db
-      .insert(users)
-      .values({ ...row, inviteHash: hash, state: initial("viewer"), role: "viewer" });
+  const at = new Date();
+  await db.insert(user).values({
+    ...{ id, name: r.target, email: addressOf(id), createdAt: at, updatedAt: at },
+    ...{ role: "viewer", state: initial("viewer"), deadline },
+    inviteHash: await secretHash(secret),
+  });
   return secret;
 }

@@ -6,8 +6,7 @@ import { TOOLS } from "../src/mcp.ts";
 import { cases, fill, type Case } from "./load.ts";
 import { record, replay, requestOf } from "./replay.ts";
 import {
-  ENGINE,
-  ENGINE_HASH,
+  BETTER_AUTH_SECRET,
   ORIGIN,
   post,
   PUSH_URL,
@@ -17,7 +16,14 @@ import {
   type Worker,
 } from "./worker.ts";
 
-const vars = { ORIGIN, RP_ID: "sunshine.test", ENGINE_HASH, SETUP_HASH, PUSH_URL, ...TELEGRAM };
+const vars = {
+  ORIGIN,
+  RP_ID: "sunshine.test",
+  BETTER_AUTH_SECRET,
+  SETUP_HASH,
+  PUSH_URL,
+  ...TELEGRAM,
+};
 let w: Worker;
 let all: Case[];
 beforeAll(async () => {
@@ -80,7 +86,7 @@ it("what a strategy and its version say every minute is one row each, as long as
   let rev = 50_000_000;
   const written = async (uploads: { kind: string; data: object }[]): Promise<number> => {
     const body = { after: 1e9, uploads: uploads.map((u) => ({ ...u, rev: ++rev })) };
-    const call = { url: "/engine/sync", init: { ...post(body), as: ENGINE } };
+    const call = { url: "/engine/sync", init: { ...post(body), as: await w.engine() } };
     await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(new Date().toISOString()).run();
     return (await record(w.db, vars, call)).tape.cost.written;
   };

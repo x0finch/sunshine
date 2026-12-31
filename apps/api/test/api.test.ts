@@ -13,6 +13,7 @@ import type {
 import { ROUTES } from "../src/index.ts";
 import { TOOLS } from "../src/mcp.ts";
 import {
+  cookieOf,
   add,
   ask,
   ENGINE,
@@ -76,6 +77,8 @@ describe("who may do what", () => {
       "/api/setup",
       "/api/invite/options",
       "/api/invite",
+      // The engine's signing in, with its credential.
+      "/engine/session",
     ]);
     for (const r of ROUTES.filter((r) => r.method === "post" && !open.has(r.path)))
       expect([["owner"], ["engine"], ["agent"]]).toContainEqual(r.roles);
@@ -659,13 +662,20 @@ it("a viewer removed is out at once", async () => {
   expect((await w.call("/api/board", { as: viewer })).status).toBe(401);
 });
 it("signs in again with the passkey, and a challenge is answered once", async () => {
-  const { challenge } = await json<{ challenge: string }>(
-    w.call("/api/session/challenge", post({})),
-  );
+  const asked = await w.call("/api/session/challenge", post({}));
+  // What the browser keeps of the question comes back with the answer.
+  const kept = { headers: { cookie: cookieOf(asked) } };
+  const { challenge } = await json<{ challenge: string }>(Promise.resolve(asked));
   const a = await owner.key.assert(challenge);
-  expect((await w.call("/api/session", post(a))).headers.get("set-cookie")).toMatch(
-    /^__Host-session=.*HttpOnly; Secure; SameSite=Strict/,
-  );
+  const signedIn = await w.call("/api/session", { ...post(a), ...kept });
+  const session = signedIn.headers.getSetCookie().find((c) => c.includes("session_token="));
+  expect(session).toMatch(/^__Secure-sunshine\.session_token=\S+;/);
+  for (const part of ["HttpOnly", "Secure", "SameSite=Strict", "Path=/"])
+    expect(session!.split("; ")).toContain(part);
+  // No domain: it is sent to this host alone.
+  expect(session).not.toMatch(/domain=/i);
+  expect((await w.call("/api/session", { ...post(a), ...kept })).status).toBe(400);
+  // And without what the browser keeps, nothing was asked.
   expect((await w.call("/api/session", post(a))).status).toBe(400);
 });
 it("the guide shows the example the engine's tests run, and it passes the check it tells of", async () => {

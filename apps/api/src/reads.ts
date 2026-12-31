@@ -23,6 +23,7 @@ import { and, desc, eq, gte, inArray, ne, sql, type SQL } from "drizzle-orm";
 import { dbOf, first, type Db } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { messageOf, type Said } from "./messages.ts";
+import { spkiOf } from "./passkeys.ts";
 import {
   agents,
   engineLink,
@@ -30,11 +31,11 @@ import {
   logs as logLines,
   metrics as figures,
   notices as said,
-  passkeys,
+  passkey,
   records,
   requests,
   transitions,
-  users,
+  user,
   versions,
 } from "./schema.ts";
 import { ON_LINE, sweep } from "./state.ts";
@@ -132,7 +133,7 @@ export async function board(env: Env): Promise<Board> {
       .limit(1),
     db.all<{ known: number }>(
       sql`SELECT 1 known FROM ${records} e, json_each(e.data, '$.owner') k
-            JOIN ${passkeys} p ON p.id = k.value JOIN ${users} u ON u.id = p.userId
+            JOIN ${passkey} p ON p.credentialID = k.value JOIN ${user} u ON u.id = p.userId
           WHERE e.kind = 'engine' AND u.role = 'owner' LIMIT 1`,
     ),
   ]);
@@ -410,12 +411,12 @@ export async function people(env: Env): Promise<People> {
   const db = dbOf(env);
   await sweep(db);
   const [owner, ownerKeys, added, viewers] = await db.batch([
-    db.select({ name: users.name }).from(users).where(eq(users.role, "owner")),
+    db.select({ name: user.name }).from(user).where(eq(user.role, "owner")),
     db
-      .select({ id: passkeys.id, spki: passkeys.spki })
-      .from(passkeys)
-      .innerJoin(users, eq(users.id, passkeys.userId))
-      .where(eq(users.role, "owner")),
+      .select({ id: passkey.credentialID, publicKey: passkey.publicKey })
+      .from(passkey)
+      .innerJoin(user, eq(user.id, passkey.userId))
+      .where(eq(user.role, "owner")),
     db
       .select({
         ...{ id: agents.id, name: agents.name, state: agents.state, createdAt: agents.createdAt },
@@ -429,10 +430,17 @@ export async function people(env: Env): Promise<People> {
       .from(agents)
       .orderBy(agents.createdAt),
     db
-      .select({ id: users.id, name: users.name, state: users.state, createdAt: users.createdAt })
-      .from(users)
-      .where(eq(users.role, "viewer"))
-      .orderBy(users.createdAt),
+      .select({ id: user.id, name: user.name, state: user.state, createdAt: user.createdAt })
+      .from(user)
+      .where(eq(user.role, "viewer"))
+      .orderBy(user.createdAt),
   ]);
-  return { owner: { name: owner[0]!.name, keys: ownerKeys }, agents: added, viewers };
+  return {
+    owner: {
+      name: owner[0]!.name,
+      keys: ownerKeys.map((k) => ({ id: k.id, spki: spkiOf(k.publicKey) })),
+    },
+    agents: added,
+    viewers: viewers.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() })),
+  };
 }

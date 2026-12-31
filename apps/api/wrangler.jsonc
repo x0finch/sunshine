@@ -3,6 +3,8 @@
   "name": "sunshine",
   "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
+  // For auth.ts, which keeps to each call whether the database failed in it.
+  "compatibility_flags": ["nodejs_als"],
   "workers_dev": false,
   "preview_urls": false,
   "assets": {
@@ -33,10 +35,11 @@
     // The chat the owner reads; the Release workflow sets it.
     "TELEGRAM_CHAT": "",
   },
-  // Three secrets. TELEGRAM_TOKEN is the bot's. The others are the SHA-256 in hex of a random text
-  // a human keeps; the Release workflow makes them of SETUP_CODE and ENGINE_TOKEN:
-  //   SETUP_HASH   the code typed once to register the owner's passkey
-  //   ENGINE_HASH  the credential the engine connects with
-  // A lost phone: delete the owner's rows in `passkeys` and `users` of D1, open /setup with the
-  // setup code, put the new public key in OWNER_KEYS and release again.
+  // Three secrets, which the Release workflow sets. TELEGRAM_TOKEN is the bot's.
+  //   SETUP_HASH          the SHA-256 in hex of SETUP_CODE, the code typed once to register the
+  //                       owner's passkey
+  //   BETTER_AUTH_SECRET  what Better Auth signs its cookies with
+  // The engine's credential is no secret of the Worker's: the workflow writes its hash to `apikey`.
+  // A lost phone: delete the owner's rows in `passkey`, `session` and `user` of D1, open /setup with
+  // the setup code, put the new public key in OWNER_KEYS and release again.
 }

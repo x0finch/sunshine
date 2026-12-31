@@ -4,6 +4,7 @@
 import { heard, LINE } from "@sunshine/shared/link";
 import { step } from "@sunshine/shared/machine";
 import type { Config } from "./config.ts";
+import type { Pass } from "./pass.ts";
 import { logger, sleep } from "./util.ts";
 
 const log = logger("engine.line");
@@ -20,14 +21,15 @@ export interface Heard {
   glanced: (strategies: string[]) => void;
 }
 /** Opens a line there, saying who asks. */
-export type Dial = (url: string, token: string) => WebSocket;
-const dial: Dial = (url, token) =>
-  // Bun's own: a browser's WebSocket takes no headers, and a token has no place in an address.
-  new WebSocket(url, { headers: { authorization: `Bearer ${token}` } } as never);
+export type Dial = (url: string, session: string) => WebSocket;
+const dial: Dial = (url, session) =>
+  // Bun's own: a browser's WebSocket takes no headers, and a session has no place in an address.
+  new WebSocket(url, { headers: { authorization: `Bearer ${session}` } } as never);
 
 export class Line {
   state = "down";
   readonly #config: Config;
+  readonly #pass: Pass;
   readonly #nudged: () => void;
   readonly #asked: (strategy: string) => void;
   readonly #glanced: (strategies: string[]) => void;
@@ -37,8 +39,9 @@ export class Line {
   /** `heard.nudged` is called when the frontend says there is something, and when a line was just opened or
    * has ended: what was said while there was none is not said again, and without one the engine has
    * to ask by itself from now on, not from when it next would have. */
-  constructor(config: Config, heard: Heard, signal: AbortSignal, open: Dial = dial) {
+  constructor(config: Config, pass: Pass, heard: Heard, signal: AbortSignal, open: Dial = dial) {
     this.#config = config;
+    this.#pass = pass;
     this.#nudged = heard.nudged;
     this.#asked = heard.asked;
     this.#glanced = heard.glanced;
@@ -71,7 +74,19 @@ export class Line {
   }
 
   /** One line from asking for it to its end. Whether it was ever up. */
-  #once(): Promise<boolean> {
+  async #once(): Promise<boolean> {
+    // Asked for with the engine's session; without one there is no line to ask for yet.
+    let session: string;
+    try {
+      session = await this.#pass.held();
+    } catch {
+      // Why there is none the engine's calls say, which ask for it as well.
+      return false;
+    }
+    return this.#with(session);
+  }
+
+  #with(session: string): Promise<boolean> {
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const { ping, pong } = this.#config.pace;
     let wasUp = false;
@@ -80,7 +95,7 @@ export class Line {
     this.#move("DIALED");
     let ws: WebSocket;
     try {
-      ws = this.#dial(this.#config.line, this.#config.token);
+      ws = this.#dial(this.#config.line, session);
     } catch (e) {
       log.warn(`no line can be asked for: ${String(e)}`);
       this.#move("CLOSED");
