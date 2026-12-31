@@ -337,8 +337,10 @@ const NOBODY: Caller = { role: "anyone", id: "", name: "" };
 async function whoIs(c: C, fresh: boolean): Promise<Caller> {
   const nobody = NOBODY;
   const { held, cookies } = await auth.holder(c.env, c.req.raw.headers, fresh);
-  // What Better Auth has the browser keep of the session goes with whatever is answered.
-  for (const cookie of cookies) c.header("set-cookie", cookie, { append: true });
+  // What Better Auth has the browser keep of the session goes with whatever is answered; to a
+  // browser, that is: who comes with a header and no cookie keeps none.
+  const browser = bearerOf(c) === undefined || c.req.header("cookie") !== undefined;
+  if (browser) for (const cookie of cookies) c.header("set-cookie", cookie, { append: true });
   if (held !== null) return held;
   const key = bearerOf(c);
   if (key === undefined) return nobody;
@@ -373,7 +375,10 @@ for (const r of ROUTES) {
   app[r.method](r.path, async (c) => {
     // What answers a line is handed on as it is.
     if (r.path !== LINE.path) c.header("cache-control", "no-store");
-    const caller = r.identifies === false ? NOBODY : await whoIs(c, r.method === "post");
+    // The engine's line is asked for with a GET and is no read: it stays open, and says the engine
+    // is there.
+    const fresh = r.method === "post" || r.path === LINE.path;
+    const caller = r.identifies === false ? NOBODY : await whoIs(c, fresh);
     if (!r.roles.includes(caller.role))
       throw new Refusal(
         caller.role === "anyone" ? 401 : 403,
