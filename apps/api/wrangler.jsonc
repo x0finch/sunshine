@@ -1,7 +1,7 @@
 {
   // The whole back end of v3. Pages are static files and never run this Worker.
   "name": "sunshine",
-  "main": "src/index.ts",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-12-01",
   "workers_dev": false,
   "preview_urls": false,
@@ -19,7 +19,10 @@
       "migrations_dir": "migrations",
     },
   ],
-  "triggers": { "crons": ["* * * * *"] },
+  // The engine's line. It keeps nothing; the free plan has objects with SQLite storage only.
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     // The domain the passkeys belong to: the console's host, or one above it.
     "RP_ID": "localhost",

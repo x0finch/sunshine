@@ -411,6 +411,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       as: o.owner,
     })),
     same("POST /api/phones/off", "/api/phones/off", { ...h.post({ phone: "x" }), as: o.owner }),
+    each("GET /engine/link", "/engine/link", async () => ({ as: h.ENGINE })),
     engine("empty", 1e6, 0),
     news("news", 1),
     news("news, said three times", 3),

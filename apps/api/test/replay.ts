@@ -48,7 +48,15 @@ export const requestOf = ({ url, init: { as, ...init } }: Call): Request => {
   return new Request(ORIGIN + url, { ...init, headers });
 };
 
-type Vars = Omit<Env, "DB">;
+type Vars = Omit<Env, "DB" | "HUB">;
+/** No engine is on the line here: what is measured is the Worker's own work. */
+const HUB = {
+  getByName: () => ({
+    say: () => Promise.resolve(0),
+    look: () => Promise.resolve(),
+    fetch: () => Promise.resolve(new Response(null, { status: 426 })),
+  }),
+} as unknown as Env["HUB"];
 /** Answers a call and ends what it left for later, which counts as its work too. */
 async function answer(request: Request, env: Env): Promise<Response> {
   const later: Promise<unknown>[] = [];
@@ -72,12 +80,12 @@ export async function record(db: D1Database, vars: Vars, call: Call) {
     tape.answers.push(text);
     return text;
   });
-  const r = await answer(requestOf(call), { ...vars, DB });
+  const r = await answer(requestOf(call), { ...vars, DB, HUB });
   return { tape, status: r.status, bytes: (await r.arrayBuffer()).byteLength };
 }
 
 export async function replay(tape: Tape, vars: Vars, request: Request): Promise<void> {
   let i = 0;
   const DB = database(async () => tape.answers[i++]!);
-  await (await answer(request, { ...vars, DB })).arrayBuffer();
+  await (await answer(request, { ...vars, DB, HUB })).arrayBuffer();
 }

@@ -21,6 +21,7 @@ import {
   type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
+import { LOOKS } from "@sunshine/shared/link";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 export class ApiError extends Error {
@@ -58,6 +59,13 @@ export interface Me {
   origin: string;
   now: string;
 }
+/** When an open page last had the engine asked how its strategies stand. */
+let engineAsked = 0;
+function engineIsDue(): boolean {
+  if (Date.now() - engineAsked < LOOKS.askAfterMs) return false;
+  engineAsked = Date.now();
+  return true;
+}
 const get = <T>(...path: string[]) =>
   queryOptions({ queryKey: path, queryFn: () => call<T>(`/api/${path.join("/")}`) });
 
@@ -68,7 +76,11 @@ export const queries = {
     refetchInterval: 60_000,
     staleTime: 30_000,
   }),
-  board: get<Board>("board"),
+  // Once a minute the engine is asked too, which says figures seldom while nobody looks.
+  board: queryOptions({
+    queryKey: ["board"],
+    queryFn: () => call<Board>(engineIsDue() ? "/api/board?fresh=1" : "/api/board"),
+  }),
   // A day ends by the clock of who reads it.
   funds: queryOptions({
     queryKey: ["funds"],

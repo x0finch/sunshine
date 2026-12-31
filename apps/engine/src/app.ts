@@ -14,9 +14,10 @@ import { Runs } from "./runs/runs.ts";
 import { Seal } from "./keys/seal.ts";
 import { Store } from "./store/store.ts";
 import type { CommandData } from "./store/things.ts";
-import { logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
+import { Bell, logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.ts";
 import { Capabilities } from "./capabilities/capabilities.ts";
 import { Door, resolve, type Http, type Resolve } from "./door.ts";
+import { Line, type Dial } from "./line.ts";
 import { listen } from "./listeners.ts";
 import { Versions } from "./versions/versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -41,6 +42,11 @@ export class Engine {
   readonly #http: Http;
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
+  /** Its line to the frontend, over which it hears that there is something to fetch. */
+  readonly line: Line;
+  /** Rings when there is a reason to call the frontend now: it said so, or there is something to
+   * tell it. */
+  readonly #call = new Bell();
 
   constructor(
     config: Config,
@@ -49,6 +55,8 @@ export class Engine {
     find: Resolve = resolve,
     /** Only a test on a machine that refuses the kernel's confinement runs package code without it. */
     confined = true,
+    /** How a line to the frontend is opened; Bun's WebSocket where nothing else is said. */
+    dial?: Dial,
   ) {
     const data = config.prepare();
     this.config = config;
@@ -75,6 +83,13 @@ export class Engine {
     );
     this.desk = new Desk(store, config, this.versions, this.runs, this.orders, this.keys);
     this.keys.used = (id, going) => this.#keyUsed(id, going);
+    store.reported = () => this.#call.ring();
+    const heard = {
+      nudged: () => this.#call.ring(),
+      asked: (id: string) => this.runs.show(id, "asked"),
+      glanced: (ids: string[]) => ids.forEach((id) => this.runs.show(id, "glanced")),
+    };
+    this.line = new Line(config, heard, signal, dial);
     listen(this);
   }
 
@@ -190,6 +205,8 @@ export class Engine {
   async #keepSyncing(): Promise<void> {
     for (;;) {
       this.turned();
+      // Taken before the call: what comes up while it is on its way is a reason for the next.
+      const rung = this.#call.next;
       const ok = await this.sync().catch((e: unknown) => {
         if (!this.#tasks.signal.aborted) log.error("sync", e);
         return false;
@@ -197,7 +214,29 @@ export class Engine {
       this.backoff = ok ? 0 : Math.min(15, Math.max(1, this.backoff * 2));
       if (this.#tasks.signal.aborted) return;
       const busy = ok && this.store.waitingUploads() > 0;
-      await sleep(busy ? 0.1 : this.config.pace.sync + this.backoff, this.#tasks.signal);
+      if (busy) await sleep(0.1, this.#tasks.signal);
+      else await this.#rest(ok ? rung : null);
+    }
+  }
+
+  /** Waits for the next call: until there is a reason for it, and no longer than the engine goes
+   * without asking. A frontend that did not answer is asked again soon, on its line or not, and for
+   * no reason sooner: what waits there may be the emergency stop. While it waits it goes on giving
+   * its sign of life, or the watchdog would take a quiet engine for one that hangs. */
+  async #rest(rung: Promise<void> | null): Promise<void> {
+    const { sync, linked, alive } = this.config.pace;
+    const pace = rung !== null && this.line.up ? linked : sync;
+    let rang = false;
+    void rung?.then(() => (rang = true));
+    for (let left = pace + this.backoff; left > 0 && !rang; left -= alive) {
+      this.turned();
+      const clock = new AbortController();
+      const signal = AbortSignal.any([this.#tasks.signal, clock.signal]);
+      const due = sleep(Math.min(left, alive), signal);
+      // Ended by the reason that came first, it has nobody waiting for it.
+      due.catch(() => {});
+      await (rung === null ? due : Promise.race([rung, due]));
+      clock.abort();
     }
   }
 
@@ -217,6 +256,7 @@ export class Engine {
   async run(): Promise<void> {
     await this.begin();
     void this.#tasks.run("sync", () => this.#keepSyncing());
+    void this.#tasks.run("line", () => this.line.run());
     this.#every(1, "expire", () => this.orders.expire());
     this.#every(1, "late", () => this.orders.remind());
     this.#every(300, "remind", () => this.keys.remind());

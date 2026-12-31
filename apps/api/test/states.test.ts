@@ -1,6 +1,7 @@
 // The machines the back end owns, on the real database.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { LINE } from "@sunshine/shared/link";
 import { MACHINES, type MachineName } from "@sunshine/shared/machine";
 import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -8,6 +9,7 @@ import type { Env } from "../src/env.ts";
 import { finish } from "../src/requests.ts";
 import { move, sweep } from "../src/state.ts";
 import {
+  ENGINE,
   add,
   ask,
   join,
@@ -51,8 +53,10 @@ const PUT = {
         "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'stop', 'engine', '{}', ?, ?, ?)",
       )
       .bind(id, state, PAST, PAST),
+  engineLine: (id: string, state: string) =>
+    db().prepare("INSERT INTO engineLine VALUES (?, ?)").bind(id, state),
   engineLink: (id: string, state: string) =>
-    db().prepare("INSERT INTO engineLink VALUES (?, ?, '')").bind(id, state),
+    db().prepare("INSERT INTO engineLink (id, state, lastSeen) VALUES (?, ?, '')").bind(id, state),
   notice: (id: string, state: string) =>
     db()
       .prepare(
@@ -73,6 +77,7 @@ const TABLE = {
   agent: "agents",
   request: "requests",
   engineLink: "engineLink",
+  engineLine: "engineLine",
   notice: "notices",
   phone: "phones",
   push: "pushes",
@@ -183,6 +188,36 @@ it("in use, each of them takes every turn it has", async () => {
   expect(await link()).toBe("online");
   await db().prepare("UPDATE engineLink SET lastSeen = ?").bind(PAST).run();
   expect(await link()).toBe("offline");
+
+  // The engine's line: opened, ended and settled, opened anew before that, and found silent.
+  const line = async () => (await all<{ state: string }>("SELECT state FROM engineLine"))[0]!.state;
+  const becomes = async (state: string): Promise<void> => {
+    for (let i = 0; i < 100 && (await line()) !== state; i++)
+      await new Promise((done) => setTimeout(done, 20));
+    expect(await line()).toBe(state);
+  };
+  const open = async (): Promise<WebSocket> => {
+    const answered = await w.call(LINE.path, { as: ENGINE, headers: { upgrade: "websocket" } });
+    const ws = (answered as unknown as { webSocket: WebSocket }).webSocket;
+    ws.accept();
+    await becomes("open");
+    return ws;
+  };
+  const hubs = await w.mf.getDurableObjectNamespace("HUB");
+  // What its alarm does, half a minute after the last line ended.
+  const hub = hubs.get(hubs.idFromName("engine")) as unknown as { look(): Promise<void> };
+  (await open()).close(1000, "done");
+  await becomes("ended");
+  await hub.look();
+  await becomes("none");
+  (await open()).close(1000, "done");
+  await becomes("ended");
+  (await open()).close(1000, "done");
+  await becomes("ended");
+  // Written down as open although no line is there: the frontend's own look sets that right.
+  await db().prepare("UPDATE engineLine SET state = 'open'").run();
+  await (await w.mf.getWorker()).scheduled({ cron: "*/5 * * * *" });
+  await becomes("none");
 
   const made = new Set(
     (

@@ -7,6 +7,7 @@ const TABLE = {
   agent: "agents",
   request: "requests",
   engineLink: "engineLink",
+  engineLine: "engineLine",
   notice: "notices",
   phone: "phones",
   push: "pushes",
@@ -89,14 +90,16 @@ const say = (db: D1Database, what: string, message: Message, wait: number): D1Pr
     )
     .bind(what, iso(), JSON.stringify(message), initial("notice"), iso(Date.now() + wait));
 
+/** Whether the engine is on its line, which shows that it is there whenever it last called. */
+export const ON_LINE = "(SELECT state FROM engineLine WHERE id = 'engine') = 'open'";
 /** How long the engine may be silent before the console calls it offline. */
 export const BEAT_MS = 30_000;
 /** The engine takes no request after its deadline, but its answer may still be on the way. */
 const ANSWER_MS = 15_000;
 
-/** Deadlines, turned into the events they stand for. Runs every minute and before what they touch is
- * read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four, and the
- * one every minute sends a message too. */
+/** Deadlines, turned into the events they stand for. Runs every five minutes and before what they
+ * touch is read. A few at a time: a call may ask D1 fifty things on the free plan, each costs four,
+ * and the one every five minutes sends a message too. */
 export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
   const [requests, invites, credentials, beat] = await db.batch<{ id: string }>([
     db
@@ -109,7 +112,9 @@ export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
       .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 1")
       .bind(iso(at)),
     db
-      .prepare("SELECT id FROM engineLink WHERE state = 'online' AND lastSeen < ?")
+      .prepare(
+        `SELECT id FROM engineLink WHERE state = 'online' AND lastSeen < ? AND NOT ${ON_LINE}`,
+      )
       .bind(iso(at - BEAT_MS)),
   ]);
   for (const r of requests!.results) await move(db, "request", r.id, "DEADLINE");

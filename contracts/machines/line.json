@@ -1,0 +1,32 @@
+{
+  "description": "The engine's open line to the frontend, over which it is told that there is something to fetch. The engine opens it and no data goes over it: without it the engine asks by itself as often as it did before there was one.",
+  "owner": "engine",
+  "scope": "one, kept in memory",
+  "initial": "down",
+  "states": {
+    "down": {
+      "label": "未连接",
+      "meaning": "There is no line. The engine asks every second or two."
+    },
+    "dialing": {
+      "label": "连接中",
+      "meaning": "It asked for a line and has no answer yet."
+    },
+    "up": {
+      "label": "已连接",
+      "meaning": "The frontend can say at once that there is something. The engine asks seldom by itself."
+    }
+  },
+  "events": {
+    "DIALED": "The engine asks for a line.",
+    "OPENED": "The frontend took it.",
+    "CLOSED": "It ended, or was never taken.",
+    "SILENT": "A sign of life was not answered in time."
+  },
+  "transitions": [
+    { "from": ["down"], "on": "DIALED", "to": "dialing" },
+    { "from": ["dialing"], "on": "OPENED", "to": "up", "do": ["catchUp"] },
+    { "from": ["dialing", "up"], "on": "CLOSED", "to": "down" },
+    { "from": ["dialing", "up"], "on": "SILENT", "to": "down", "do": ["hangUp"] }
+  ]
+}

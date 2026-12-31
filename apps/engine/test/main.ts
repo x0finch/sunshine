@@ -29,7 +29,7 @@ const http: Http = (url, init) => {
 
 // A drill waits for every answer of the engine, so it asks the console as often here as in its own
 // tests. What it does does not depend on that.
-const pace = { ...PACE, sync: 0.1, poll: 0.5 };
+const pace = { ...PACE, sync: 0.1, linked: 0.1, poll: 0.5, figures: 0 };
 const set = fromEnv();
 // oxlint-disable-next-line typescript/no-misused-spread
 const config = new Config({ ...set, owner: [...set.owner], pace });

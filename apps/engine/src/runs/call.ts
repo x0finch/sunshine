@@ -149,10 +149,13 @@ export class Calls {
         if (version.data.result !== result) {
           version.data.result = result;
           store.save(version);
-          held.versions.report(version);
+          held.telling.result(id, version.id);
         }
       }
-      held.report(run);
+      // Whatever something happened for is told at once; what the clock alone asked for may wait. A
+      // line of its log and a message go their own way, at once.
+      const happened = first || order.made() !== null;
+      held.report(run, happened ? "now" : "moved");
     });
   }
 
@@ -186,8 +189,7 @@ export class Calls {
       d.has = value;
       d.began ??= value;
     }
-    const at = iso(this.#held.store.now());
-    this.#held.store.report("metric", { strategy: run.id, name, at, value });
+    this.#held.telling.figure(run.id, name, iso(this.#held.store.now()), value);
   }
 
   /** One thing a strategy did. */
