@@ -5,10 +5,10 @@ import type { ServerWebSocket } from "bun";
 import { LINE } from "@sunshine/shared/link";
 import { PACE } from "../src/config.ts";
 import { HANGS_AFTER } from "../src/serve.ts";
-import { play, type Stage } from "./stage.ts";
+import { play, SESSION, type Stage } from "./stage.ts";
 
 /** The frontend's end of the line, as a test holds it. */
-function hub({ token = "engine-token", answers = true } = {}) {
+function hub({ token = SESSION, answers = true } = {}) {
   const open = new Set<ServerWebSocket<unknown>>();
   let taken = 0;
   const server = Bun.serve({

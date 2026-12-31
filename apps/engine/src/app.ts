@@ -18,6 +18,7 @@ import { Bell, logger, messageOf, nameOf, NoAnswer, sleep, Tasks } from "./util.
 import { Capabilities } from "./capabilities/capabilities.ts";
 import { Door, resolve, type Http, type Resolve } from "./door.ts";
 import { Line, type Dial } from "./line.ts";
+import { Pass } from "./pass.ts";
 import { listen } from "./listeners.ts";
 import { Versions } from "./versions/versions.ts";
 import { markOf } from "./watchdog.ts";
@@ -43,6 +44,7 @@ export class Engine {
   readonly #seal: Seal;
   readonly #tasks = new Tasks("engine");
   /** Its line to the frontend, over which it hears that there is something to fetch. */
+  readonly pass: Pass;
   readonly line: Line;
   /** Rings when there is a reason to call the frontend now: it said so, or there is something to
    * tell it. */
@@ -89,7 +91,8 @@ export class Engine {
       asked: (id: string) => this.runs.show(id, "asked"),
       glanced: (ids: string[]) => ids.forEach((id) => this.runs.show(id, "glanced")),
     };
-    this.line = new Line(config, heard, signal, dial);
+    this.pass = new Pass(config, http, signal);
+    this.line = new Line(config, this.pass, heard, signal, dial);
     listen(this);
   }
 
@@ -120,16 +123,17 @@ export class Engine {
     const body: SyncBody = { after: this.store.lastPackage(), uploads };
     let answer: SyncAnswer;
     try {
+      const session = await this.pass.held();
+      if (session === null) throw new NoAnswer("the frontend gave no session");
       const r = await this.#http(`${this.config.url}/engine/sync`, {
         method: "POST",
         body: JSON.stringify(body),
-        headers: {
-          authorization: `Bearer ${this.config.token}`,
-          "content-type": "application/json",
-        },
+        headers: { authorization: `Bearer ${session}`, "content-type": "application/json" },
         redirect: "manual",
         signal: AbortSignal.any([this.#tasks.signal, AbortSignal.timeout(20_000)]),
       });
+      // Its session is over: the next call shows the credential again.
+      if (r.status === 401) this.pass.refused(session);
       if (r.status !== 200) throw new NoAnswer(`the frontend answered ${r.status}`);
       answer = (await r.json()) as SyncAnswer;
       if (!Array.isArray(answer.packages) || !Array.isArray(answer.requests))

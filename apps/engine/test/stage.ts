@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { hashOf, hex, type Bytes } from "@sunshine/shared/bytes";
 import { LINE } from "@sunshine/shared/link";
+import { SESSION_PATH } from "../src/pass.ts";
 import { signerOf, SIGNERS, type ExchangeKey } from "@sunshine/capabilities/sign";
 import { CAPABILITIES } from "@sunshine/capabilities/tools";
 import { keysOf, manifestIn } from "@sunshine/strategy/package";
@@ -185,11 +186,17 @@ interface Upload {
   data: Json;
 }
 
+/** The session the frontend of the scenes gives the engine. */
+export const SESSION = "engine-session-0000000000000000";
 /** What the engine talks to: it hands over what waits and keeps what it is told. */
 class Frontend {
   down = false;
   /** How often the engine called. */
   calls = 0;
+  /** How often it showed its credential for a session. */
+  sessions = 0;
+  /** The next call is turned away as one whose session is over. */
+  over = false;
   /** The next answers are lost after the frontend stored what came. */
   lose = 0;
   requests: Json[] = [];
@@ -203,6 +210,13 @@ class Frontend {
   readonly #server: Server = createServer((q, r) => {
     // It has no line to give: the engine asks by itself, as these scenes expect.
     if (q.url === LINE.path) return void r.writeHead(426).end();
+    // For its credential the engine is given a session, which its calls come with.
+    if (q.url === SESSION_PATH) {
+      this.sessions += 1;
+      const known = q.headers.authorization === "Bearer engine-token";
+      if (!known || this.down) return void r.writeHead(known ? 503 : 403).end();
+      return void r.end(JSON.stringify({ token: SESSION }));
+    }
     void (async () => {
       const raw = await text(q);
       if (this.#hold.on) {
@@ -211,7 +225,12 @@ class Frontend {
         return;
       }
       this.calls += 1;
-      this.authorized &&= q.headers.authorization === "Bearer engine-token";
+      this.authorized &&= q.headers.authorization === `Bearer ${SESSION}`;
+      if (this.over) {
+        // Its session is over: it has to show its credential again.
+        this.over = false;
+        return void r.writeHead(401).end();
+      }
       if (this.down) return void r.writeHead(503).end();
       const answer = this.#sync(JSON.parse(raw) as SyncBody);
       if (this.lose > 0) {
