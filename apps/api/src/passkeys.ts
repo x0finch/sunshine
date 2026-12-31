@@ -7,16 +7,18 @@ import {
 import { cose, decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { fromBase64Url, newSecret, secretHash, toBase64Url } from "@sunshine/shared/bytes";
 import type { Assertion } from "@sunshine/shared/requests";
+import { and, eq, gt, sql } from "drizzle-orm";
+import { dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
+import { challenges, passkeys, sessions, users } from "./schema.ts";
 
 const CHALLENGE_MS = 5 * 60_000;
 const SESSION_MS = 30 * DAY;
 
 export async function newChallenge(env: Env, purpose: string): Promise<string> {
   const challenge = newSecret();
-  await env.DB.prepare("INSERT INTO challenges VALUES (?, ?, ?)")
-    .bind(challenge, purpose, iso(Date.now() + CHALLENGE_MS))
-    .run();
+  const expiresAt = iso(Date.now() + CHALLENGE_MS);
+  await dbOf(env).insert(challenges).values({ challenge, purpose, expiresAt });
   return challenge;
 }
 
@@ -30,12 +32,17 @@ async function answered(env: Env, clientDataJson: string, purpose: string): Prom
   } catch {
     throw new Refusal(400, "看不懂这个通行密钥的回应");
   }
-  const found = await env.DB.prepare(
-    "DELETE FROM challenges WHERE challenge = ? AND purpose = ? AND expiresAt > ? RETURNING challenge",
-  )
-    .bind(String(challenge), purpose, iso())
-    .first();
-  if (found === null) throw new Refusal(400, "这次验证已经过期，请再试一次");
+  const found = await dbOf(env)
+    .delete(challenges)
+    .where(
+      and(
+        eq(challenges.challenge, String(challenge)),
+        eq(challenges.purpose, purpose),
+        gt(challenges.expiresAt, iso()),
+      ),
+    )
+    .returning({ challenge: challenges.challenge });
+  if (found.length === 0) throw new Refusal(400, "这次验证已经过期，请再试一次");
   return String(challenge);
 }
 
@@ -92,12 +99,18 @@ export async function signer(
   challenge: string,
   origin: string,
 ): Promise<{ user: string; role: string; name: string } | null> {
-  const key = await env.DB.prepare(
-    "SELECT p.publicKey, u.id AS user, u.role, u.name FROM passkeys p JOIN users u ON u.id = p.userId WHERE p.id = ? AND u.state = 'active'",
-  )
-    .bind(a.credentialId)
-    .first<{ publicKey: string; user: string; role: string; name: string }>();
-  if (key === null) return null;
+  const found = await dbOf(env)
+    .select({
+      publicKey: passkeys.publicKey,
+      user: sql<string>`${users.id}`.as("user"),
+      role: users.role,
+      name: users.name,
+    })
+    .from(passkeys)
+    .innerJoin(users, eq(users.id, passkeys.userId))
+    .where(and(eq(passkeys.id, a.credentialId), eq(users.state, "active")));
+  const key = found[0];
+  if (key === undefined) return null;
   const r = await verifyAuthenticationResponse({
     response: {
       id: a.credentialId,
@@ -128,9 +141,9 @@ export async function signIn(env: Env, a: Assertion): Promise<string> {
 
 export async function startSession(env: Env, user: string): Promise<string> {
   const secret = newSecret();
-  await env.DB.prepare("INSERT INTO sessions VALUES (?, ?, ?)")
-    .bind(await secretHash(secret), user, iso(Date.now() + SESSION_MS))
-    .run();
+  const hash = await secretHash(secret);
+  const expiresAt = iso(Date.now() + SESSION_MS);
+  await dbOf(env).insert(sessions).values({ hash, userId: user, expiresAt });
   return secret;
 }
 export const SESSION_SECONDS = SESSION_MS / 1000;

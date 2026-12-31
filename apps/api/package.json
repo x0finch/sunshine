@@ -17,6 +17,7 @@
     "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
     "@sunshine/strategy": "workspace:*",
+    "drizzle-orm": "1.0.0-rc.6",
     "hono": "^5.0.4",
     "zod": "catalog:"
   },
