@@ -21,6 +21,7 @@ import {
   type Locked,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
+import { LOOKS } from "@sunshine/shared/link";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 
 export class ApiError extends Error {
@@ -58,11 +59,10 @@ export interface Me {
   origin: string;
   now: string;
 }
-/** How often an open page has the engine asked how its strategies stand. */
-const ASK_ENGINE_MS = 55_000;
+/** When an open page last had the engine asked how its strategies stand. */
 let engineAsked = 0;
 function engineIsDue(): boolean {
-  if (Date.now() - engineAsked < ASK_ENGINE_MS) return false;
+  if (Date.now() - engineAsked < LOOKS.askAfterMs) return false;
   engineAsked = Date.now();
   return true;
 }

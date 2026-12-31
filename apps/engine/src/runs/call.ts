@@ -149,7 +149,7 @@ export class Calls {
         if (version.data.result !== result) {
           version.data.result = result;
           store.save(version);
-          held.result(id, version.id);
+          held.telling.result(id, version.id);
         }
       }
       // Whatever something happened for is told at once; what the clock alone asked for may wait. A
@@ -189,7 +189,7 @@ export class Calls {
       d.has = value;
       d.began ??= value;
     }
-    this.#held.figure(run.id, name, iso(this.#held.store.now()), value);
+    this.#held.telling.figure(run.id, name, iso(this.#held.store.now()), value);
   }
 
   /** One thing a strategy did. */

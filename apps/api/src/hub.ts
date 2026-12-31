@@ -46,7 +46,9 @@ export class Hub extends DurableObject<Env> {
       await move(db, "engineLink", "engine", "HEARTBEAT");
   }
 
-  /** Moves the machine and does what the move asks for. */
+  /** Moves the machine and does what the move asks for. What it asks to be done once the move is
+   * written down is left for after the turn: sending a message waits for Telegram, and a line that is
+   * asked for meanwhile would wait with it. */
   async #move(event: string): Promise<void> {
     const db = this.env.DB;
     const before = await db.prepare("SELECT state FROM engineLine").first<string>("state");
@@ -60,7 +62,9 @@ export class Hub extends DurableObject<Env> {
     // Whether the engine is gone is settled and the owner told now, not when somebody next looks.
     if (effects.includes("settle")) {
       await sweep(db);
-      await tell(this.env);
+      this.ctx.waitUntil(
+        tell(this.env).catch((e: unknown) => console.error("the owner was not told", e)),
+      );
     }
   }
 
@@ -68,8 +72,10 @@ export class Hub extends DurableObject<Env> {
     await this.look();
   }
 
-  /** What the alarm is for. While a line is open: whether it still gives a sign of life, which asks
-   * the database nothing. After the last one ended: the engine had its time. */
+  /** What the alarm is for, and the frontend's own look. While a line lives: that it does, written
+   * down as it is, which reads two rows. With none: the engine is taken for gone as its machine says,
+   * at once after a silent line and after its time when the last one was closed. A line taken while
+   * this waited its turn is seen: the lines are looked at here, not before. */
   look(): Promise<void> {
     return this.#inTurn(async () => {
       if (this.check(Date.now()) > 0) {
@@ -111,15 +117,6 @@ export class Hub extends DurableObject<Env> {
         }
     }
     return alive;
-  }
-
-  /** The minute's look found no line that lives although one is written down. */
-  silent(): Promise<void> {
-    return this.#inTurn(async () => {
-      // Looked at again: one may have been taken since.
-      if (this.check(Date.now()) === 0) await this.#move("SILENT");
-      else await this.#opened();
-    });
   }
 
   /** A line ended. While another is open nothing has changed. */

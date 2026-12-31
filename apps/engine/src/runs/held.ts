@@ -11,6 +11,7 @@ import type { Store } from "../store/store.ts";
 import type { Thing } from "../store/things.ts";
 import { Bell, iso, Tasks } from "../util.ts";
 import type { Versions } from "../versions/versions.ts";
+import { Telling, type Told } from "./telling.ts";
 
 export type Run = Thing<"strategyRun">;
 export interface Live {
@@ -30,15 +31,6 @@ const shownOf = (v: unknown): string | number | boolean | null =>
       ? v
       : null;
 
-/** How often a strategy that somebody looks at says how it stands, with nothing new to say. */
-const LOOKED_AT_MS = 45_000;
-/** When what is said of a strategy may wait. */
-export type Told = "now" | "moved" | "asked" | "glanced";
-interface Waiting {
-  figures: Map<string, { at: string; value: number }>;
-  version: string | null;
-}
-
 export class Held {
   readonly store: Store;
   readonly config: Config;
@@ -50,10 +42,8 @@ export class Held {
   readonly live = new Map<string, Live>();
   /** Rings when a command came to something. */
   readonly came = new Bell();
-  /** What was last said of each strategy, and when. */
-  readonly #said = new Map<string, { words: string; figures: string; at: number }>();
-  /** What goes with the next thing said of each. */
-  readonly #waiting = new Map<string, Waiting>();
+  /** What is said of each strategy when. */
+  readonly telling: Telling;
 
   constructor(
     ...[store, config, versions, orders, notices, keys]: [
@@ -71,6 +61,7 @@ export class Held {
     this.orders = orders;
     this.notices = notices;
     this.keys = keys;
+    this.telling = new Telling(config.pace.figures * 1000);
   }
 
   get(id: string): Run | null {
@@ -87,26 +78,7 @@ export class Held {
     return this.store.get(machine, id) ?? this.store.create(machine, id, {});
   }
 
-  /** A figure whose course is kept. It goes with what is next said of the strategy. */
-  figure(id: string, name: string, at: string, value: number): void {
-    this.#waits(id).figures.set(name, { at, value });
-  }
-  /** What its version came to is another figure now. */
-  result(id: string, version: string): void {
-    this.#waits(id).version = version;
-  }
-  #waits(id: string): Waiting {
-    const waiting = this.#waiting.get(id) ?? { figures: new Map(), version: null };
-    this.#waiting.set(id, waiting);
-    return waiting;
-  }
-
-  /** Says how a strategy stands. `now`: whatever it says. `moved`, after a call that only the clock
-   * asked for: at once what it says in words, and figures that are others only once the last ones
-   * were said long enough ago, for D1 counts every row and a strategy is called every minute.
-   * `asked`, as somebody looks at it: when anything is another, and else once a minute or so, by which
-   * the page sees that it is still called. `glanced`, as somebody reads a list it is on: when anything
-   * is another. */
+  /** Says how a strategy stands, when it is time to (telling.ts). */
   report(run: Run, told: Told = "now"): void {
     const d = run.data;
     const m = d.manifest;
@@ -128,20 +100,16 @@ export class Held {
       trouble: this.keys.problem(m, d.keys),
     };
     const { report, updatedAt: _, funds, overview, ...rest } = record;
+    // In words: everything but its state as it keeps it, and of what stands on the overview what is
+    // no number.
     const inWords = overview.map((o) => (typeof o.value === "number" ? null : o.value));
-    const words = JSON.stringify([rest, inWords]);
-    const figures = JSON.stringify([report, funds, overview]);
-    const last = this.#said.get(run.id);
+    const standing = {
+      words: JSON.stringify([rest, inWords]),
+      figures: JSON.stringify([report, funds, overview]),
+    };
     const at = this.store.now().getTime();
-    const waited = last !== undefined && at - last.at >= this.config.pace.figures * 1000;
-    const others = last?.figures !== figures;
-    const looked = told === "asked" && (others || at - (last?.at ?? 0) >= LOOKED_AT_MS);
-    const read = told === "glanced" && others;
-    const due = told === "now" || last?.words !== words || looked || read || (others && waited);
-    if (!due) return;
-    const waiting = this.#waits(run.id);
-    this.#waiting.delete(run.id);
-    this.#said.set(run.id, { words, figures, at });
+    if (!this.telling.due(run.id, standing, told, at)) return;
+    const waiting = this.telling.said(run.id, standing, at);
     this.store.tx(() => {
       this.store.report("strategy", record);
       for (const [figure, point] of waiting.figures)

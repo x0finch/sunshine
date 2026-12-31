@@ -1,7 +1,7 @@
 // The engine's line to the frontend: kept open so that the frontend can say at once that there is
 // something to fetch. Nothing depends on it: while it is down the engine asks as often as it did
 // before there was one.
-import { LINE } from "@sunshine/shared/link";
+import { heard, LINE } from "@sunshine/shared/link";
 import { step } from "@sunshine/shared/machine";
 import type { Config } from "./config.ts";
 import { logger, sleep } from "./util.ts";
@@ -118,12 +118,11 @@ export class Line {
       }, ping * 1000);
     });
     ws.addEventListener("message", ({ data }) => {
-      if (data === LINE.nudge) this.#nudged();
-      else if (typeof data === "string" && data.startsWith(LINE.show))
-        this.#asked(data.slice(LINE.show.length));
-      else if (typeof data === "string" && data.startsWith(LINE.glance))
-        this.#glanced(data.slice(LINE.glance.length).split(","));
-      else if (data === LINE.pong) {
+      const said = heard(data);
+      if (said?.word === "nudge") this.#nudged();
+      else if (said?.word === "show") this.#asked(said.strategy);
+      else if (said?.word === "glance") this.#glanced(said.strategies);
+      else if (said?.word === "pong") {
         clearTimeout(answer);
         answer = undefined;
       }

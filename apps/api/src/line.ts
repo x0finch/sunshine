@@ -1,5 +1,5 @@
 // The engine's line, as the rest of the back end knows it.
-import { LINE } from "@sunshine/shared/link";
+import { glance, LINE, LOOKS, show } from "@sunshine/shared/link";
 import type { Env } from "./env.ts";
 import { ON_LINE } from "./state.ts";
 
@@ -12,16 +12,13 @@ export const join = (env: Env, request: Request): Promise<Response> => hub(env).
 /** Every five minutes: a line that says nothing any more is ended, and one that is written down but not
  * there is none. The engine is then taken for gone as soon as it has not called for long enough,
  * which after a silent line is at once. */
-export async function watch(env: Env, at = Date.now()): Promise<void> {
+export async function watch(env: Env): Promise<void> {
   if (!(await onLine(env))) return;
-  let alive: number;
   try {
-    alive = await hub(env).check(at);
+    await hub(env).look();
   } catch (e) {
     console.error("the engine's line could not be looked at", e);
-    return;
   }
-  if (alive === 0) await hub(env).silent();
 }
 
 const onLine = async (env: Env): Promise<boolean> =>
@@ -39,13 +36,11 @@ async function say(env: Env, word: string): Promise<void> {
   }
 }
 
-/** How old what is stored of a strategy may be before the engine is asked how it stands now. */
-const FRESH_MS = 55_000;
 /** Somebody looks at a strategy: the engine, which says figures seldom while nobody does, is asked
  * for them. On its line only; without one it says them as often as it always did. */
 export async function looked(env: Env, id: string, updatedAt: string): Promise<void> {
-  if (Date.now() - Date.parse(updatedAt) < FRESH_MS) return;
-  if (await onLine(env)) await say(env, LINE.show + id);
+  if (Date.now() - Date.parse(updatedAt) < LOOKS.askAfterMs) return;
+  if (await onLine(env)) await say(env, show(id));
 }
 
 /** Somebody reads a list of strategies: of those that run and of which nothing was said lately, the
@@ -56,9 +51,9 @@ export async function glanced(
   strategies: { id: string; state: string; updatedAt: string }[],
 ): Promise<boolean> {
   const old = strategies.filter(
-    (s) => s.state !== "off" && Date.now() - Date.parse(s.updatedAt) >= FRESH_MS,
+    (s) => s.state !== "off" && Date.now() - Date.parse(s.updatedAt) >= LOOKS.askAfterMs,
   );
   if (!old.length || !(await onLine(env))) return false;
-  await say(env, LINE.glance + old.map((s) => s.id).join(","));
+  await say(env, glance(old.map((s) => s.id)));
   return true;
 }

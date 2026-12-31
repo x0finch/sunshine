@@ -1,5 +1,7 @@
 // The engine's line: who may open one, and what is said over it.
-import { LINE } from "@sunshine/shared/link";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { glance, LINE, show } from "@sunshine/shared/link";
 import type { Board } from "@sunshine/shared/views";
 import { afterAll, beforeAll, expect, it } from "vite-plus/test";
 import { looker } from "../../../packages/strategy/test/samples.ts";
@@ -153,7 +155,7 @@ it("who looks at a strategy has the engine asked how it stands, when what is sto
   });
   await sync(w, [says(900_001, OLD)]);
   const open = await line();
-  const word = LINE.show + id;
+  const word = show(id);
   expect((await w.call(`/api/strategies/${id}`, { as: owner })).status).toBe(200);
   await open.hears(word, 1);
   // Said just now: nobody is asked again.
@@ -164,24 +166,24 @@ it("who looks at a strategy has the engine asked how it stands, when what is sto
   // A list it is on: asked when the page says so, which it does once a minute, and by an agent's
   // reading, which then waits a moment for what the engine says.
   await sync(w, [says(900_010, OLD)]);
-  const glance = LINE.glance + id;
+  const read = glance([id]);
   await w.call("/api/board", { as: owner });
   await open.settled();
-  expect(open.heard.filter((h) => h === glance)).toHaveLength(0);
+  expect(open.heard.filter((h) => h === read)).toHaveLength(0);
   await w.call("/api/board?fresh=1", { as: owner });
-  await open.hears(glance, 1);
+  await open.hears(read, 1);
   const began = Date.now();
   expect((await tool(w, agent, "list_strategies")).error).toBe(false);
-  await open.hears(glance, 2);
+  await open.hears(read, 2);
   expect(Date.now() - began).toBeGreaterThan(1000);
   expect((await tool(w, agent, "read_strategy", { strategy: id })).error).toBe(false);
-  await open.hears(glance, 3);
+  await open.hears(read, 3);
   // Said just now: an agent's reading asks nobody and waits for nothing.
   await sync(w, [says(900_011, new Date().toISOString())]);
   const quick = Date.now();
   await tool(w, agent, "list_strategies");
   expect(Date.now() - quick).toBeLessThan(1000);
-  expect(open.heard.filter((h) => h === glance)).toHaveLength(3);
+  expect(open.heard.filter((h) => h === read)).toHaveLength(3);
   // Without a line the engine says it as often as it always did, and nobody has to ask.
   open.ws!.close(1000, "done");
   await until(async () => (await link())!.linked === 0);
@@ -193,7 +195,6 @@ it("a line taken while the look was on its way is written down as it is", async 
   const hubs = await w.mf.getDurableObjectNamespace("HUB");
   const hub = hubs.get(hubs.idFromName("engine")) as unknown as {
     check(at: number): Promise<number>;
-    silent(): Promise<void>;
     look(): Promise<void>;
   };
   await until(async () => (await hub.check(Date.now())) === 0);
@@ -201,7 +202,7 @@ it("a line taken while the look was on its way is written down as it is", async 
   await w.db.prepare("UPDATE engineLine SET state = 'open'").run();
   expect(await hub.check(Date.now())).toBe(0);
   const taken = await line();
-  await hub.silent();
+  await hub.look();
   expect(await link()).toMatchObject({ state: "online", line: "open" });
   // And should it ever stand as none and gone with a line that lives, the next look sets it right.
   await w.db.prepare("UPDATE engineLine SET state = 'none'").run();
@@ -211,3 +212,38 @@ it("a line taken while the look was on its way is written down as it is", async 
   taken.ws!.close(1000, "done");
   await until(async () => (await link())!.linked === 0);
 });
+
+it("a Telegram that does not answer keeps no line waiting", async () => {
+  let asked = 0;
+  const telegram = createServer(() => void (asked += 1));
+  await new Promise<void>((done) => telegram.listen(0, "127.0.0.1", done));
+  const slow = await start(`http://127.0.0.1:${(telegram.address() as AddressInfo).port}`);
+  try {
+    // A message is due, and the engine's time to come back is over: the look settles that and has
+    // the owner told, which here never ends.
+    await slow.db
+      .prepare(
+        "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES ('due', 'alert', 0, 'due', 'pending', ?1, ?1)",
+      )
+      .bind(OLD)
+      .run();
+    await slow.db.prepare("UPDATE engineLine SET state = 'ended'").run();
+    const hubs = await slow.mf.getDurableObjectNamespace("HUB");
+    const hub = hubs.get(hubs.idFromName("engine")) as unknown as { look(): Promise<void> };
+    const looking = hub.look();
+    // Telegram is being asked and does not answer: a line asked for now is given all the same.
+    await until(() => Promise.resolve(asked > 0));
+    const began = Date.now();
+    const given = await slow.call(LINE.path, { as: ENGINE, headers: { upgrade: "websocket" } });
+    expect(given.status).toBe(101);
+    expect(Date.now() - began).toBeLessThan(3000);
+    await looking;
+    const ws = (given as unknown as { webSocket: WebSocket }).webSocket;
+    ws.accept();
+    ws.close(1000, "done");
+  } finally {
+    await slow.mf.dispose();
+    telegram.closeAllConnections();
+    telegram.close();
+  }
+}, 60_000);
