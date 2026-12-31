@@ -230,6 +230,15 @@ export async function fill(w: h.Worker) {
     )
     .bind(JSON.stringify(minutes), JSON.stringify(Array.from({ length: 60 }, (_, i) => i)))
     .run();
+  // A day of a list of news said once a minute, each value as large as a value may be.
+  const day = Array.from({ length: 24 * 60 }, (_, i) => ago(i * 60_000));
+  await w.db
+    .prepare(
+      `INSERT OR IGNORE INTO pointMinutes SELECT 'strategy-0', 'news', substr(d.value, 1, 16),
+         json_array(json_array(d.value, printf('%.8000c', 'x'))) FROM json_each(?1) d`,
+    )
+    .bind(JSON.stringify(day))
+    .run();
   for (const [machine, id] of [
     ["order", "1995"],
     ["strategyRun", "strategy-0"],
@@ -488,6 +497,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/strategies/strategy-0/metrics?days=30"),
     get("/api/strategies/strategy-0/metrics?days=90", ", 90 days"),
     get("/api/strategies/strategy-0/points?field=m1&days=7"),
+    get("/api/strategies/strategy-0/points?field=news&days=1", ", values of 8 KB"),
     get("/api/versions"),
     get("/api/versions/strategy-0@100"),
     get("/api/versions/strategy-1@100", ", 2 × 384 KB"),
@@ -529,6 +539,11 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     each(
       "GET /engine/points",
       `/engine/points?strategy=strategy-0&name=m1&since=${encodeURIComponent(ago(30 * 24 * HOUR))}&most=500`,
+      () => asEngine(),
+    ),
+    each(
+      "GET /engine/points, values of 8 KB",
+      `/engine/points?strategy=strategy-0&name=news&since=${encodeURIComponent(ago(30 * 24 * HOUR))}&most=500`,
       () => asEngine(),
     ),
     bring("100 things", 100, 400),

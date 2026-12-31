@@ -24,6 +24,9 @@ const PAGE_CHARACTERS = 500_000;
 const MOST = 500;
 /** Minutes of points read first for a page of a course; twice as many each time after. */
 const FIRST_MINUTES = 16;
+/** About the most characters of points opened for a page: a value may be 8 KB, and the free plan
+ * gives a call 10 ms. */
+const PAGE_CHARACTERS_OF_POINTS = 400_000;
 
 /** An engine starts: from now on only its calls are taken, and it is told what it needs before it
  * reads back what it kept. */
@@ -142,28 +145,55 @@ export async function points(
   // The newest minutes first, a few rows at a time and more each time, until they hold as many
   // points as are asked for: D1 counts every row read, and a minute may hold one point or sixty. The
   // minutes of `since` and `until` are read whole, and their points sorted out by time.
-  const found: [string, unknown][] = [];
+  // First how many points each minute holds and how large it is, a few minutes at a time and more
+  // each time, no more than the points still wanted; then only the minutes that fill the page are read
+  // whole and opened, as far as the Worker can open in its time.
+  let held = 0;
+  let size = 0;
+  let oldest: string | null = null;
   let before: string | null = null;
-  for (let take = FIRST_MINUTES; found.length < answered; take = Math.min(take * 2, MOST)) {
+  for (let take = FIRST_MINUTES; held < answered && size < PAGE_CHARACTERS_OF_POINTS;) {
     const newer: SQL = before === null ? sql`minute <= ${toMinute}` : sql`minute < ${before}`;
-    const minutes: { minute: string; points: string }[] = await db.all(
-      sql`SELECT minute, points FROM ${pointMinutes}
+    const sizes: { minute: string; n: number; size: number }[] = await db.all(
+      sql`SELECT minute, json_array_length(points) n, length(points) size FROM ${pointMinutes}
           WHERE strategy = ${strategy} AND name = ${name} AND minute >= ${fromMinute} AND ${newer}
           ORDER BY minute DESC LIMIT ${take}`,
+    );
+    for (const m of sizes) {
+      if (held >= answered || size >= PAGE_CHARACTERS_OF_POINTS) break;
+      held += m.n;
+      size += m.size;
+      oldest = m.minute;
+    }
+    if (sizes.length < take) break;
+    before = sizes.at(-1)!.minute;
+    const wanted = answered - held + 1;
+    take = Math.min(take * 2, wanted, MOST);
+  }
+  const found: [string, unknown][] = [];
+  if (oldest !== null) {
+    const minutes: { points: string }[] = await db.all(
+      sql`SELECT points FROM ${pointMinutes}
+          WHERE strategy = ${strategy} AND name = ${name} AND minute >= ${oldest}
+            AND minute <= ${toMinute}
+          ORDER BY minute DESC`,
     );
     for (const m of minutes) {
       const said = JSON.parse(m.points) as [string, unknown][];
       const inWindow = said.filter(([at]) => at >= since && at < until);
       found.push(...inWindow.reverse());
     }
-    if (minutes.length < take) break;
-    before = minutes.at(-1)!.minute;
   }
-  const hourly = await db.all<{ at: string; value: number }>(
-    sql`SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
-        AND at >= ${since} AND at < ${until} AND at < ${week}
-        ORDER BY at DESC LIMIT ${answered}`,
-  );
+  // Of what is older than a week, one an hour, only where the page is not full of minutes.
+  const full = found.length >= answered || size >= PAGE_CHARACTERS_OF_POINTS;
+  const hourly: { at: string; value: number }[] =
+    full || since >= week
+      ? []
+      : await db.all(
+          sql`SELECT at, value FROM ${metrics} WHERE strategy = ${strategy} AND name = ${name}
+              AND at >= ${since} AND at < ${until} AND at < ${week}
+              ORDER BY at DESC LIMIT ${answered}`,
+        );
   const older = hourly.map((r): [string, unknown] => [r.at, r.value]);
   const newestFirst = [...found, ...older].sort(([a], [b]) => (a < b ? 1 : a > b ? -1 : 0));
   return newestFirst.slice(0, answered);

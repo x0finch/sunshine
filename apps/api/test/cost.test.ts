@@ -41,6 +41,10 @@ const OFTEN = [
   "POST /engine/sync empty",
   // A page of a figure's course: an engine that starts asks twenty of each figure a strategy reads.
   "GET /engine/points",
+  "GET /engine/points, values of 8 KB",
+  // What a strategy's page asks for of a field that holds anything but a number.
+  "GET /api/strategies/strategy-0/points",
+  "GET /api/strategies/strategy-0/points, values of 8 KB",
 ];
 
 it("every call keeps to what the free plan allows, and what is asked often reads little", async () => {

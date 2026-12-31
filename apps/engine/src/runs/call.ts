@@ -36,6 +36,8 @@ export class Calls {
   readonly #store: Store;
   /** When each strategy read something, within the last minute. */
   readonly #read = new Map<string, number[]>();
+  /** The figures, of each strategy, whose value is too large to keep now: it was told so. */
+  readonly #tooLarge = new Set<string>();
 
   constructor(
     ...[held, todos, health, capabilities, store]: [Held, Todos, Health, Capabilities, Store]
@@ -182,11 +184,15 @@ export class Calls {
       const value = d.memory[name];
       if (!history || value === undefined || value === null) continue;
       const size = bytes(value);
+      const figure = `${run.id}/${name}`;
+      // Told once when it grows too large, not at every call: each line is written to D1.
       if (size > MOST_POINT_BYTES) {
         const told = `${name} 的值有 ${size} 字节，超过 ${MOST_POINT_BYTES} 字节，没有记进历史`;
-        this.#held.write(run.id, "error", told);
+        if (!this.#tooLarge.has(figure)) this.#held.write(run.id, "error", told);
+        this.#tooLarge.add(figure);
         continue;
       }
+      this.#tooLarge.delete(figure);
       const at = this.#held.store.addPoint(run.id, name, value);
       if (typeof value !== "number") continue;
       if (at !== null) this.#figure(run, name, value, at);

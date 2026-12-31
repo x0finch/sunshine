@@ -144,3 +144,18 @@ test("a minute too large for one call goes in parts, every point of it, and noth
   expect(engine).toBe(true);
   store.close();
 });
+
+test("a course of large values is given as far as two million characters go, the newest", async () => {
+  let ms = 0;
+  const store = new Store(() => new Date(START + ms));
+  for (let i = 0; i < 1000; i++) {
+    ms = i * 60_000;
+    store.addPoint("s", "f", `${i}:${"x".repeat(8000)}`);
+  }
+  const answer = await store.points("s", "f", new Date(0).toISOString(), 10_000);
+  const size = JSON.stringify(answer).length;
+  expect(size).toBeLessThanOrEqual(2_000_000);
+  expect(answer.length).toBeGreaterThan(200);
+  expect(String(answer.at(-1)![1]).startsWith("999:")).toBe(true);
+  store.close();
+});

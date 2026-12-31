@@ -6,7 +6,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, asc, count, desc, eq, gte, inArray, lt, notInArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { initial, step, type MachineName } from "@sunshine/shared/machine";
 import type { PointMinute, StoredThing, SyncAnswer, Upload } from "@sunshine/shared/records";
@@ -36,6 +36,9 @@ const REPLACED: ReadonlySet<string> = new Set(["order", "strategy", "version", "
 const KEPT_ONLY = ["thing", "points", "dropPoints"];
 /** The reports of one engine are numbered on from here, above those of every engine before it. */
 const REVS_OF_ONE = 2 ** 32;
+/** The most of a figure's course given at once, in characters of JSON: a value may be 8 KB, and the
+ * engine has a few hundred megabytes for everything. */
+export const HISTORY_CHARACTERS = 2_000_000;
 /** The most of a figure's minute in one report, in characters of JSON: a call carries a million. */
 const MINUTE_PART_BYTES = 100_000;
 /** Rows written in one statement when what was kept is read back. */
@@ -437,14 +440,14 @@ export class Store {
     const answered = this.#answered(strategy, field, since, most);
     if (!answered) await this.#readCourse(strategy, field, since, most);
     this.#live();
-    const figure = and(eq(points.strategy, strategy), eq(points.field, field));
-    const rows = this.#db
-      .select()
-      .from(points)
-      .where(and(figure, gte(points.at, since)))
-      .orderBy(desc(points.at))
-      .limit(most)
-      .all();
+    // The newest first, as many as fit in what a strategy is given at once: a value may be 8 KB.
+    const rows = this.#db.all<{ at: string; value: string }>(
+      sql`SELECT at, value FROM (
+            SELECT at, value, sum(length(at) + length(value) + 6) OVER (ORDER BY at DESC) given
+            FROM ${points} WHERE strategy = ${strategy} AND field = ${field} AND at >= ${since}
+            ORDER BY at DESC LIMIT ${most})
+          WHERE given <= ${HISTORY_CHARACTERS} ORDER BY at DESC`,
+    );
     return rows.reverse().map((r): [string, unknown] => [r.at, JSON.parse(r.value)]);
   }
 
@@ -472,8 +475,12 @@ export class Store {
       const value = JSON.stringify(said);
       return { strategy, field, at, value, minute, sent: true };
     });
-    // Cut at `most`, it is whole only from its oldest point on.
-    const cut = kept.length >= most;
+    // Cut at `most`, or at what is given at once, it is whole only from its oldest point on.
+    const keptCharacters = kept.reduce(
+      (n, [at, said]) => n + at.length + JSON.stringify(said).length + 6,
+      0,
+    );
+    const cut = kept.length >= most || keptCharacters >= HISTORY_CHARACTERS;
     const from = cut ? kept[0]![0] : since;
     this.tx(() => {
       for (const part of inParts(rows))

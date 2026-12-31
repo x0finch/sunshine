@@ -285,4 +285,9 @@ play("it keeps the history of a field whatever it holds, the strategy's own choi
   // One too large is not kept, and the strategy is told so.
   await s.press("buy", { size: 5 });
   await s.logged("news 的值有 9002 字节，超过 8192 字节，没有记进历史");
+  // Said once while it stays too large, not at every call: each line is written to D1.
+  const ticks = report(s).ticks;
+  await s.until(() => report(s).ticks >= ticks + 3);
+  const told = s.front.of("log").filter((l: Json) => String(l.text).includes("没有记进历史"));
+  expect(told).toHaveLength(1);
 });

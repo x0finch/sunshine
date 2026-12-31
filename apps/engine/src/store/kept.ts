@@ -6,7 +6,7 @@ import type { Http } from "../door.ts";
 import type { Pass } from "../pass.ts";
 import { NoAnswer } from "../util.ts";
 import type { FromDisk } from "./older.ts";
-import type { Loaded, Package } from "./store.ts";
+import { HISTORY_CHARACTERS, type Loaded, type Package } from "./store.ts";
 
 /** Another engine started after this one: what this one says is refused from now on. */
 export class Superseded extends Error {}
@@ -16,8 +16,6 @@ const HISTORY_OF = ["packageVersion"];
 /** About this many characters of things, or this many lines or points, go over in one call. */
 const PART_CHARACTERS = 300_000;
 const PART_ROWS = 500;
-/** The most points the frontend gives in one answer. */
-const POINTS_PAGE = 500;
 
 /** The list in parts of no more than so many rows and so many characters. */
 function parts<T>(list: T[]): T[][] {
@@ -110,7 +108,10 @@ export class Kept {
   ): Promise<[string, unknown][]> {
     const out: [string, unknown][] = [];
     let until = "";
-    while (out.length < most) {
+    let characters = 0;
+    // Until the frontend has no more, or as many or as much as a strategy is given at once: a page
+    // may hold fewer than asked for where its values are large.
+    while (out.length < most && characters < HISTORY_CHARACTERS) {
       const q = new URLSearchParams({
         strategy,
         name: field,
@@ -119,9 +120,9 @@ export class Kept {
         most: String(most - out.length),
       });
       const page = await this.call<[string, unknown][]>(`/engine/points?${q}`);
+      if (page.length === 0) break;
       out.push(...page);
-      // A page holds no more than the frontend gives at a time; one that holds less is the last.
-      if (page.length < Math.min(POINTS_PAGE, most - out.length + page.length)) break;
+      for (const [at, said] of page) characters += at.length + JSON.stringify(said).length + 6;
       until = page.at(-1)![0];
     }
     return out.reverse();
