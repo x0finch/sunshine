@@ -214,16 +214,29 @@ export class Stack {
     await this.beat();
     this.beats = setInterval(() => void this.beat().catch(() => {}), 5000);
   }
+  /** The number this stand-in was given as the one engine, once it started. */
+  private generation: number | null = null;
   private async beat(): Promise<void> {
-    // As the engine does: a session for the credential, and the call with the session.
+    // As the engine does: a session for the credential, the number it starts under, and the call
+    // with the session and the number.
     const asEngine = { authorization: `Bearer ${this.engineToken}` };
     const given = await fetch(`${WORKER}/engine/session`, { method: "POST", headers: asEngine });
     if (!given.ok) throw new Error(`the engine's session: ${given.status} ${await given.text()}`);
     const { token } = (await given.json()) as { token: string };
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    if (this.generation === null) {
+      const begun = await fetch(`${WORKER}/engine/begin`, { method: "POST", headers });
+      if (!begun.ok) throw new Error(`the engine's start: ${begun.status} ${await begun.text()}`);
+      this.generation = ((await begun.json()) as { generation: number }).generation;
+    }
     const said = await fetch(`${WORKER}/engine/sync`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ after: Number.MAX_SAFE_INTEGER, uploads: [] }),
+      headers,
+      body: JSON.stringify({
+        after: Number.MAX_SAFE_INTEGER,
+        uploads: [],
+        generation: this.generation,
+      }),
     });
     if (!said.ok) throw new Error(`the engine's call: ${said.status} ${await said.text()}`);
   }
