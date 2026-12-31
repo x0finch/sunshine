@@ -4,7 +4,8 @@
 //   begin  the owner wrote: remembers the code as it stands, unless this session already has it
 //   check  the agent is about to stop: what changed since is checked, and it goes on where that fails
 //
-// The engine's tests and the drills take too long for this and are CI's.
+// Whoever talks to the agent waits for this each time it stops. So it is format, lint and types, which
+// take seconds, and only after code changed; every test is CI's.
 
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -18,13 +19,6 @@ type State = { settled: string; failures: number };
 const root = join(import.meta.dirname, "..");
 const triesBeforeLettingGo = 3;
 const isCode = /\.(ts|tsx|css|html|sql|json|jsonc)$/;
-const testsOf: [RegExp, string][] = [
-  [/^(packages\/shared|contracts|scripts)\//, "shared"],
-  [/^packages\/signing\//, "signing"],
-  [/^packages\/strategy\//, "strategy"],
-  [/^apps\/console\//, "console"],
-  [/^apps\/api\//, "api"],
-];
 
 const event: HookEvent = JSON.parse(readFileSync(0, "utf8"));
 const stateFile = join(tmpdir(), `sunshine-finish-${event.session_id}.json`);
@@ -62,17 +56,12 @@ function failureOf(command: string, args: string[]): Promise<string | undefined>
   });
 }
 
-async function failuresOf(changed: string[]): Promise<string[]> {
+async function check(): Promise<string | undefined> {
   if (!existsSync(join(root, "node_modules"))) {
     const failure = await failureOf("bun", ["install", "--frozen-lockfile"]);
-    if (failure) return [failure];
+    if (failure) return failure;
   }
-  const tested = testsOf.filter(([path]) => changed.some((file) => path.test(file)));
-  const results = await Promise.all([
-    failureOf("bunx", ["vp", "check"]),
-    ...tested.map(([, name]) => failureOf("bun", ["run", "--filter", `@sunshine/${name}`, "test"])),
-  ]);
-  return results.filter((failure) => failure !== undefined);
+  return failureOf("bunx", ["vp", "check"]);
 }
 
 function goOn(reason: string) {
@@ -93,10 +82,9 @@ const moments: Record<string, () => void | Promise<void>> = {
 
     const changed = git(["diff", "--name-only", state.settled, now]).split("\n");
     const code = changed.filter((file) => isCode.test(file));
-    const failures = code.length ? await failuresOf(code) : [];
-    if (!failures.length) return write({ settled: now, failures: 0 });
+    const said = code.length ? await check() : undefined;
+    if (!said) return write({ settled: now, failures: 0 });
 
-    const said = failures.join("\n\n");
     if (state.failures + 1 < triesBeforeLettingGo) {
       write({ ...state, failures: state.failures + 1 });
       return goOn(`What you changed does not pass yet. Put it right before you stop.\n\n${said}`);

@@ -79,11 +79,11 @@ it("nothing is run when no code changed", () => {
   expect(ran()).toEqual([]);
 });
 
-it("a change is checked with the tests of what it touches, once", () => {
+it("a change is checked once, and no test is run: the owner is waiting", () => {
   at("begin");
   change("apps/api/src/a.ts", "better");
   expect(at("check")).toBe("");
-  expect(ran()).toEqual(["bun run --filter @sunshine/api test", "bunx vp check"]);
+  expect(ran()).toEqual(["bunx vp check"]);
   expect(at("check")).toBe("");
   expect(ran()).toEqual([]);
 });
