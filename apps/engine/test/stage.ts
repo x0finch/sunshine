@@ -376,7 +376,6 @@ class Frontend {
         ),
       },
       history,
-      steps: [...stepsOf(this.of("transition"))].map(([id, seq]) => ({ id, seq })),
       handed: this.requests
         .filter((r) => r.request.kind === "signOrder" && !answered.has(r.request.id))
         .filter((r) => (this.#handed.get(r.request.id) ?? this.generation) < this.generation)
@@ -395,6 +394,7 @@ class Frontend {
         machine: u.data.id.slice(0, at),
         id: u.data.id.slice(at + 1),
         state: u.data.state,
+        steps: u.data.steps ?? 0,
         data: u.data.data,
       };
       if (u.data.gone) this.kept.delete(u.data.id);
@@ -449,14 +449,6 @@ class Frontend {
     if (!found) throw new Error(`no ${kind} ${id}`);
     return found;
   }
-}
-
-/** Of each thing, how many lines of its history the frontend has. */
-function stepsOf(lines: Json[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const t of lines)
-    out.set(`${t.machine}/${t.id}`, Math.max(out.get(`${t.machine}/${t.id}`) ?? 0, t.seq));
-  return out;
 }
 
 const OLD_SCHEMA = `
@@ -520,7 +512,7 @@ export class Stage {
       origin: ORIGIN,
       trading: true,
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
-      pace: { ...PACE, sync: 0.1, poll: 0.5, figures: 0, ...pace },
+      pace: { ...PACE, sync: 0.1, poll: 0.5, figures: 0, retry: 0.2, ...pace },
       ...config,
     });
     return this;

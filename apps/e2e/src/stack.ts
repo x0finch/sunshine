@@ -227,8 +227,10 @@ export class Stack {
     const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
     if (this.generation === null) {
       const begun = await fetch(`${WORKER}/engine/begin`, { method: "POST", headers });
-      if (!begun.ok) throw new Error(`the engine's start: ${begun.status} ${await begun.text()}`);
-      this.generation = ((await begun.json()) as { generation: number }).generation;
+      const said = await begun.text();
+      if (!begun.ok) throw new Error(`the engine's start: ${begun.status} ${said}`);
+      const started = JSON.parse(said) as { generation: number };
+      this.generation = started.generation;
     }
     const said = await fetch(`${WORKER}/engine/sync`, {
       method: "POST",

@@ -206,10 +206,12 @@ export async function add(
 /** A call as the engine makes it, under the number the last engine that started was given. */
 export async function sync(w: Worker, uploads: object[] = [], after = 0) {
   const turn = w.db.prepare("SELECT generation FROM engineGeneration WHERE id = 'engine'");
-  const generation = (await turn.first<number>("generation")) ?? 0;
+  const kept = await turn.first<number>("generation");
+  const generation = kept ?? 0;
   const body = post({ after, uploads, generation });
   const answered = await w.call("/engine/sync", { ...body, as: ENGINE });
-  return (await answered.json()) as import("@sunshine/shared/records").SyncAnswer;
+  const said: unknown = await answered.json();
+  return said as import("@sunshine/shared/records").SyncAnswer;
 }
 
 export async function tool(

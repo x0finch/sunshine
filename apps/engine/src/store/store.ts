@@ -37,8 +37,6 @@ export interface Loaded {
     machines: string[];
     rows: { machine: string; id: string; event: string; to: string }[];
   };
-  /** Of each thing, by `machine/id`, how many lines of its history there are. */
-  steps: Record<string, number>;
   /** The highest number given out of each. */
   counters: Record<string, number>;
   packages: Package[];
@@ -99,12 +97,13 @@ export class Store {
     this.#live();
     this.#generation = loaded.generation;
     this.#rev = loaded.generation * REVS_OF_ONE;
-    for (const t of loaded.things)
+    for (const t of loaded.things) {
       this.#of(t.machine).set(t.id, { state: t.state, data: JSON.stringify(t.data) });
+      this.#steps.set(`${t.machine}/${t.id}`, t.steps ?? 0);
+    }
     this.#historyOf = new Set(loaded.history.machines);
     for (const { machine, id, event, to } of loaded.history.rows)
       this.#lineOf(machine, id).push([event, to]);
-    for (const [key, n] of Object.entries(loaded.steps)) this.#steps.set(key, n);
     for (const [name, value] of Object.entries(loaded.counters)) this.#counters.set(name, value);
     for (const p of loaded.packages) this.#packages.set(p.id, p);
     this.#lastPackage = loaded.lastPackage;
@@ -238,11 +237,10 @@ export class Store {
       () => of.set(id, { state, data }),
       () => (before ? of.set(id, before) : of.delete(id)),
     );
-    this.#keep(
-      machine,
-      id,
-      `{"id":${JSON.stringify(`${machine}/${id}`)},"state":${JSON.stringify(state)},"data":${data}}`,
-    );
+    const key = JSON.stringify(`${machine}/${id}`);
+    const steps = this.#steps.get(`${machine}/${id}`) ?? 0;
+    const kept = `{"id":${key},"state":${JSON.stringify(state)},"steps":${steps},"data":${data}}`;
+    this.#keep(machine, id, kept);
   }
 
   create<K extends Kind>(machine: K, id: string, data: Kinds[K]): Thing<K> {
@@ -280,27 +278,43 @@ export class Store {
       return null;
     }
     const before = thing.state;
+    const { machine, id } = thing;
     this.tx(() => {
       thing.state = next.state;
       Object.assign(thing.data, changes);
-      this.#put(thing.machine, thing.id, thing.state, JSON.stringify(thing.data));
-      if (before !== thing.state) this.record(thing.machine, thing.id, event, before, thing.state);
+      // How many lines of history it has is kept with it, the new one counted.
+      const moves = before !== thing.state;
+      const seq = moves ? this.#nextStep(machine, id) : 0;
+      this.#put(machine, id, thing.state, JSON.stringify(thing.data));
+      if (moves) this.#line(machine, id, seq, event, before, thing.state);
       this.#say({ thing: copy(thing), event, from: before, effects: next.effects });
     });
     return next.effects;
   }
 
-  record(machine: string, id: string, event: string, before: string, after: string): void {
+  /** The number of a thing's next line of history. The frontend keeps the history of every thing,
+   * each line once by its number. */
+  #nextStep(machine: string, id: string): number {
+    const key = `${machine}/${id}`;
+    const had = this.#steps.get(key);
+    const seq = (had ?? 0) + 1;
+    this.#change(
+      () => this.#steps.set(key, seq),
+      () => (had === undefined ? this.#steps.delete(key) : this.#steps.set(key, had)),
+    );
+    return seq;
+  }
+
+  #line(
+    machine: string,
+    id: string,
+    seq: number,
+    event: string,
+    before: string,
+    after: string,
+  ): void {
     const at = iso(this.now());
     this.tx(() => {
-      // The frontend keeps the history of every thing, each line once by its number.
-      const key = `${machine}/${id}`;
-      const had = this.#steps.get(key);
-      const seq = (had ?? 0) + 1;
-      this.#change(
-        () => this.#steps.set(key, seq),
-        () => (had === undefined ? this.#steps.delete(key) : this.#steps.set(key, had)),
-      );
       if (this.#historyOf.has(machine)) {
         const line = this.#lineOf(machine, id);
         this.#change(

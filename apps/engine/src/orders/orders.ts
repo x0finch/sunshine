@@ -274,7 +274,8 @@ export class Orders {
     if (!read.success || read.data.kind !== "signOrder") return;
     const request = read.data;
     const asked = given as Parameters<typeof signedByOwner>[0];
-    if (!(await signedByOwner(asked, assertion as Assertion | null, this.#config))) return;
+    const owners = await signedByOwner(asked, assertion as Assertion | null, this.#config);
+    if (!owners) return;
     const o = this.#store.get("order", request.target);
     if (o === null || o.data.signedBy === request.id || !UNSIGNED.includes(o.state)) return;
     if (request.hash !== o.data.hash) return;

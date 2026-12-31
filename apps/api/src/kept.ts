@@ -27,7 +27,7 @@ const MOST = 500;
  * reads back what it kept. */
 export async function begin(env: Env): Promise<BeginAnswer> {
   const db = dbOf(env);
-  const [turned, order, notice, version, history, steps, handed] = await db.batch([
+  const [turned, order, notice, version, history, handed] = await db.batch([
     db.all<{ generation: number; importedAt: string | null }>(
       sql`UPDATE ${engineGeneration} SET generation = generation + 1 WHERE id = 'engine'
           RETURNING generation, importedAt`,
@@ -48,9 +48,6 @@ export async function begin(env: Env): Promise<BeginAnswer> {
       sql`SELECT id, event, toState "to" FROM ${transitions} WHERE machine = 'packageVersion'
           ORDER BY id, seq`,
     ),
-    db.all<{ id: string; seq: number }>(
-      sql`SELECT machine || '/' || id id, MAX(seq) seq FROM ${transitions} GROUP BY machine, id`,
-    ),
     // A signature an engine before was handed and did not answer, its deadline passed or not: it
     // may have been sent. The new number is the one just given.
     db.all<{ request: string; assertion: string | null; sealed: string | null }>(
@@ -66,7 +63,6 @@ export async function begin(env: Env): Promise<BeginAnswer> {
     imported: one.importedAt !== null,
     counters: { order: order[0]!.n, notice: notice[0]!.n, package: version[0]!.n },
     history,
-    steps,
     handed: handed.map((r) => ({
       request: JSON.parse(r.request) as unknown,
       assertion: r.assertion === null ? null : (JSON.parse(r.assertion) as unknown),
@@ -79,8 +75,14 @@ export async function begin(env: Env): Promise<BeginAnswer> {
  * is stored, unread. */
 export async function things(env: Env, after: string): Promise<string> {
   const [machine = "", id = ""] = split(after);
-  const rows = await dbOf(env).all<{ machine: string; id: string; state: string; data: string }>(
-    sql`SELECT machine, id, state, data FROM ${engineThings}
+  const rows = await dbOf(env).all<{
+    machine: string;
+    id: string;
+    state: string;
+    steps: number;
+    data: string;
+  }>(
+    sql`SELECT machine, id, state, steps, data FROM ${engineThings}
         WHERE (machine, id) > (${machine}, ${id}) ORDER BY machine, id LIMIT ${MOST}`,
   );
   const out: string[] = [];
@@ -91,7 +93,7 @@ export async function things(env: Env, after: string): Promise<string> {
     // One at least, however large.
     full = out.length > 0 && size + r.data.length > PAGE_CHARACTERS;
     if (full) break;
-    const head = { machine: r.machine, id: r.id, state: r.state };
+    const head = { machine: r.machine, id: r.id, state: r.state, steps: r.steps };
     out.push(`${JSON.stringify(head).slice(0, -1)},"data":${r.data}}`);
     size += r.data.length;
     next = `${r.machine}/${r.id}`;
@@ -167,9 +169,12 @@ export async function bring(env: Env, text: string): Promise<void> {
   await db.batch([
     db.run(
       sql`INSERT INTO ${engineThings}
-          SELECT ${f("machine")}, ${f("id")}, ${f("state")}, j.value -> '$.data', 0
+          SELECT ${f("machine")}, ${f("id")}, ${f("state")}, j.value -> '$.data', 0,
+            COALESCE(${f("steps")}, 0)
           FROM json_each(${list(given.things)}) j WHERE true
-          ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = 0`,
+          ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = 0,
+            steps = excluded.steps
+          WHERE excluded.state != state OR excluded.data != data OR excluded.steps != steps`,
     ),
     db.run(
       sql`INSERT OR IGNORE INTO ${transitions}

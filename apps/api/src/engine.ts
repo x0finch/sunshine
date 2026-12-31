@@ -189,11 +189,14 @@ export async function sync(
         // it was is written.
         db.run(
           sql`INSERT INTO ${engineThings}
-            SELECT substr(id, 1, instr(id, '/') - 1), substr(id, instr(id, '/') + 1), state, data, rev
+            SELECT substr(id, 1, instr(id, '/') - 1), substr(id, instr(id, '/') + 1), state, data, rev,
+              steps
             FROM (${latestThings(each)}) WHERE gone IS NOT 1
-            ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = excluded.rev
+            ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = excluded.rev,
+              steps = excluded.steps
             WHERE excluded.rev > engineThings.rev
-              AND (excluded.state != engineThings.state OR excluded.data != engineThings.data)`,
+              AND (excluded.state != engineThings.state OR excluded.data != engineThings.data
+                OR excluded.steps != engineThings.steps)`,
         ),
       );
     // Only where one is gone: by its key, so that nothing else is read.
@@ -297,7 +300,8 @@ const read = (v: string | null | undefined): unknown => (v == null ? null : JSON
 /** The latest of each thing a call says, by its `machine/id`, and whether it is gone. */
 const latestThings = (each: (kinds: SQL) => SQL): SQL =>
   sql`SELECT j.value ->> '$.data.id' id, j.value ->> '$.data.state' state,
-        j.value -> '$.data.data' data, j.value ->> '$.data.gone' gone, MAX(j.value ->> '$.rev') rev
+        j.value -> '$.data.data' data, j.value ->> '$.data.gone' gone,
+        COALESCE(j.value ->> '$.data.steps', 0) steps, MAX(j.value ->> '$.rev') rev
       ${each(sql`= 'thing'`)} GROUP BY 1`;
 
 /** Package versions from where the engine is, a few at a time, and not more than so many characters

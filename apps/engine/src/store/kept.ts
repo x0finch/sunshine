@@ -65,7 +65,8 @@ export class Kept {
     if (r.status === 401) this.#pass.refused(session);
     if (r.status === 409) throw new Superseded("another engine took over");
     if (r.status !== 200) throw new NoAnswer(`the frontend answered ${r.status} to ${path}`);
-    return (await r.json()) as T;
+    const answered: unknown = await r.json();
+    return answered as T;
   }
 
   /** Starts as the one engine, and is told whether what an engine kept on its disk came over. */
@@ -73,11 +74,12 @@ export class Kept {
     return this.call<BeginAnswer>("/engine/begin", { method: "POST" });
   }
 
-  /** Every thing that was kept. */
-  async things(): Promise<StoredThing[]> {
+  /** Every thing that was kept. `alive` is called after each page. */
+  async things(alive: () => void = () => {}): Promise<StoredThing[]> {
     const things: StoredThing[] = [];
     let after = "";
     do {
+      alive();
       const page = await this.call<ThingsPage>(`/engine/things?after=${encodeURIComponent(after)}`);
       things.push(...page.things);
       after = page.next;
@@ -112,8 +114,8 @@ export class Kept {
   }
 
   /** Everything that was kept, for the engine that just began. */
-  async read(begun: BeginAnswer): Promise<Loaded> {
-    const things = await this.things();
+  async read(begun: BeginAnswer, alive: () => void = () => {}): Promise<Loaded> {
+    const things = await this.things(alive);
     const packages: Package[] = [];
     for (;;) {
       const seq = packages.at(-1)?.seq ?? 0;
@@ -121,7 +123,7 @@ export class Kept {
       if (!page.length) break;
       packages.push(...page);
     }
-    const { generation, counters, history, steps } = begun;
+    const { generation, counters, history } = begun;
     return {
       generation,
       things,
@@ -129,7 +131,6 @@ export class Kept {
         machines: HISTORY_OF,
         rows: history.map((h) => ({ machine: "packageVersion", ...h })),
       },
-      steps: Object.fromEntries(steps.map((s) => [s.id, s.seq])),
       counters: { order: counters.order, notice: counters.notice },
       packages,
       lastPackage: counters.package,
@@ -138,13 +139,23 @@ export class Kept {
 
   /** Brings over what an engine before kept on its disk, a part at a time, and reads it back: each
    * thing has to be there as it was on the disk, or nothing counts as brought over. */
-  async bring(generation: number, from: FromDisk): Promise<void> {
+  async bring(generation: number, from: FromDisk, alive: () => void = () => {}): Promise<void> {
     const post = (body: object) =>
       this.call("/engine/bring", { method: "POST", body: { generation, ...body } });
-    for (const things of parts(from.things)) await post({ things });
-    for (const transitions of parts(from.transitions)) await post({ transitions });
-    for (const points of parts(from.points)) await post({ points });
-    const there = new Map((await this.things()).map((t) => [`${t.machine}/${t.id}`, t]));
+    for (const things of parts(from.things)) {
+      alive();
+      await post({ things });
+    }
+    for (const transitions of parts(from.transitions)) {
+      alive();
+      await post({ transitions });
+    }
+    for (const points of parts(from.points)) {
+      alive();
+      await post({ points });
+    }
+    const read = await this.things(alive);
+    const there = new Map(read.map((t) => [`${t.machine}/${t.id}`, t]));
     const wrong = from.things.filter((t) => !Bun.deepEquals(there.get(`${t.machine}/${t.id}`), t));
     if (wrong.length) {
       const named = wrong

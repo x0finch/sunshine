@@ -27,7 +27,8 @@ if (process.getuid!() === 0)
     expect(await said(s, net)).toMatch(/ENETUNREACH|ECONNREFUSED/);
     expect(await said(s, `fetch("http://127.0.0.1:${s.front.port}")`)).toContain("Error");
     const data = JSON.stringify(s.config.data);
-    expect(await said(s, `${fs}.readdirSync(${data})`)).toContain("ENOENT");
+    const listed = await said(s, `${fs}.readdirSync(${data})`);
+    expect(listed).toContain("ENOENT");
     const own = join(import.meta.dirname, "../src/app.ts");
     expect(await said(s, `${fs}.readFileSync(${JSON.stringify(own)})`)).toContain("ENOENT");
     expect(await said(s, `${fs}.writeFileSync("/sandbox/strategy.ts", "")`)).toContain("EACCES");

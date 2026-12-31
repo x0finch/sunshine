@@ -318,19 +318,30 @@ export const ROUTES: Route[] = (
       method: "post",
       path: "/engine/begin",
       roles: ["engine"],
-      run: async (c) => c.json(await keeping.begin(c.env)),
+      run: async (c) => {
+        const begun = await keeping.begin(c.env);
+        return c.json(begun);
+      },
     },
     {
       method: "get",
       path: "/engine/things",
       roles: ["engine"],
-      run: async (c) => asJson(c, await keeping.things(c.env, c.req.query("after") ?? "")),
+      run: async (c) => {
+        const after = c.req.query("after") ?? "";
+        const page = await keeping.things(c.env, after);
+        return asJson(c, page);
+      },
     },
     {
       method: "get",
       path: "/engine/packages",
       roles: ["engine"],
-      run: async (c) => asJson(c, await keeping.packages(c.env, wholeOf(c.req.query("after")))),
+      run: async (c) => {
+        const after = wholeOf(c.req.query("after"));
+        const page = await keeping.packages(c.env, after);
+        return asJson(c, page);
+      },
     },
     {
       method: "get",

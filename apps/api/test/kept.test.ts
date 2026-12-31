@@ -30,19 +30,32 @@ afterAll(() => w.mf.dispose());
 const begin = async (): Promise<BeginAnswer> => {
   const r = await w.call("/engine/begin", { method: "POST", as: ENGINE });
   expect(r.status).toBe(200);
-  return (await r.json()) as BeginAnswer;
+  const begun: unknown = await r.json();
+  return begun as BeginAnswer;
 };
 const call = (body: object) =>
   w.call("/engine/sync", { ...post({ after: 0, uploads: [], ...body }), as: ENGINE });
 const synced = async (body: object): Promise<SyncAnswer> => {
   const r = await call(body);
   expect(r.status).toBe(200);
-  return (await r.json()) as SyncAnswer;
+  const answered: unknown = await r.json();
+  return answered as SyncAnswer;
 };
 const get = async <T>(path: string): Promise<T> => {
   const r = await w.call(path, { as: ENGINE });
   expect(r.status).toBe(200);
-  return (await r.json()) as T;
+  const answered: unknown = await r.json();
+  return answered as T;
+};
+/** What a call was answered with. */
+const statusOf = async (call: Promise<Response>): Promise<number> => {
+  const answered = await call;
+  return answered.status;
+};
+/** One value of the first row a statement reads. */
+const valueOf = async (sql: string, column: string, ...given: unknown[]): Promise<unknown> => {
+  const statement = w.db.prepare(sql).bind(...given);
+  return statement.first(column);
 };
 const thing = (rev: number, id: string, state: string, data: unknown, gone?: boolean) => ({
   rev,
@@ -53,23 +66,32 @@ const stored = () =>
   w.db.prepare("SELECT machine, id, state, data, rev FROM engineThings ORDER BY machine, id").all();
 
 it("is only the engine's", async () => {
-  for (const path of ["/engine/things", "/engine/packages", "/engine/points"])
-    expect((await w.call(path, { as: owner })).status).toBe(403);
-  expect((await w.call("/engine/begin", { method: "POST", as: agent })).status).toBe(403);
+  for (const path of ["/engine/things", "/engine/packages", "/engine/points"]) {
+    const read = await statusOf(w.call(path, { as: owner }));
+    expect(read).toBe(403);
+  }
+  const begun = await statusOf(w.call("/engine/begin", { method: "POST", as: agent }));
+  expect(begun).toBe(403);
 });
 
 it("an engine of before numbers is heard until one that has a number starts, and not after", async () => {
-  expect((await call({})).status).toBe(200);
+  const unnumbered = await statusOf(call({}));
+  expect(unnumbered).toBe(200);
   const first = await begin();
   expect(first).toMatchObject({ generation: 1, imported: false });
-  expect((await call({})).status).toBe(409);
-  expect((await call({ generation: 1 })).status).toBe(200);
+  const unnumberedAfter = await statusOf(call({}));
+  expect(unnumberedAfter).toBe(409);
+  const firstHeard = await statusOf(call({ generation: 1 }));
+  expect(firstHeard).toBe(200);
   // Another starts: the one before is heard no more.
   const second = await begin();
   expect(second.generation).toBe(2);
-  expect((await call({ generation: 1 })).status).toBe(409);
-  expect((await call({ generation: 2 })).status).toBe(200);
-  expect((await call({ generation: "2" })).status).toBe(400);
+  const firstAfter = await statusOf(call({ generation: 1 }));
+  expect(firstAfter).toBe(409);
+  const secondHeard = await statusOf(call({ generation: 2 }));
+  expect(secondHeard).toBe(200);
+  const notANumber = await statusOf(call({ generation: "2" }));
+  expect(notANumber).toBe(400);
 });
 
 it("keeps the latest of each thing, writes nothing that is as it was, and forgets what is gone", async () => {
@@ -84,7 +106,8 @@ it("keeps the latest of each thing, writes nothing that is as it was, and forget
       thing(base + 4, "packageVersion/x@1", "submitted", {}),
     ],
   });
-  expect((await stored()).results).toEqual([
+  const kept = await stored();
+  expect(kept.results).toEqual([
     { machine: "order", id: "1001", state: "signed", data: '{"a":2}', rev: base + 2 },
     { machine: "packageVersion", id: "x@1", state: "submitted", data: "{}", rev: base + 4 },
     {
@@ -100,7 +123,8 @@ it("keeps the latest of each thing, writes nothing that is as it was, and forget
   // An older one gives way to what is stored.
   await synced({ generation, uploads: [thing(base, "strategyRun/s", "running", { memory: {} })] });
   await synced({ generation, uploads: [thing(base + 6, "packageVersion/x@1", "", null, true)] });
-  expect((await stored()).results).toEqual([
+  const left = await stored();
+  expect(left.results).toEqual([
     { machine: "order", id: "1001", state: "signed", data: '{"a":2}', rev: base + 2 },
     {
       machine: "strategyRun",
@@ -142,23 +166,28 @@ it("reads back what was kept a page at a time, unread", async () => {
     machine: "keyUse",
     id: "k2",
     state: "fresh",
+    steps: 0,
     data: { big },
   });
 });
 
 it("tells a request handed to an engine before from one that was not", async () => {
   const stop = request("stop", "engine");
-  expect((await ask(w, owner, stop)).status).toBe(200);
+  const asked = await statusOf(ask(w, owner, stop));
+  expect(asked).toBe(200);
   const { generation } = await begin();
   const one = (a: SyncAnswer) =>
     a.requests.find((r) => (r.request as { id: string }).id === stop.id);
-  expect(one(await synced({ generation }))?.before).toBe(false);
+  const handed = await synced({ generation });
+  expect(one(handed)?.before).toBe(false);
   // The same engine is handed it again as one that is its own.
-  expect(one(await synced({ generation }))?.before).toBe(false);
+  const again = await synced({ generation });
+  expect(one(again)?.before).toBe(false);
   const next = await begin();
-  expect(one(await synced({ generation: next.generation }))?.before).toBe(true);
-  const handed = w.db.prepare("SELECT handedTo FROM requests WHERE id = ?").bind(stop.id);
-  expect(await handed.first("handedTo")).toBe(next.generation);
+  const toNext = await synced({ generation: next.generation });
+  expect(one(toNext)?.before).toBe(true);
+  const handedTo = await valueOf("SELECT handedTo FROM requests WHERE id = ?", "handedTo", stop.id);
+  expect(handedTo).toBe(next.generation);
 });
 
 it("counts on from what was given out, and hands back the versions it took in", async () => {
@@ -170,7 +199,8 @@ it("counts on from what was given out, and hands back the versions it took in", 
   const { generation, counters } = await begin();
   expect(counters).toEqual({ order: 1001, notice: 0, package: 0 });
   const base = generation * 2 ** 32 + 100;
-  const [version] = (await synced({ generation })).packages;
+  const given = await synced({ generation });
+  const [version] = given.packages;
   await synced({
     generation,
     uploads: [
@@ -194,7 +224,8 @@ it("counts on from what was given out, and hands back the versions it took in", 
   const packages = await get<{ id: string; files: object }[]>("/engine/packages?after=0");
   expect(packages.map((p) => p.id)).toEqual([version!.id]);
   expect(packages[0]!.files).toEqual(version!.files);
-  expect(await get(`/engine/packages?after=${version!.seq}`)).toEqual([]);
+  const after = await get(`/engine/packages?after=${version!.seq}`);
+  expect(after).toEqual([]);
 });
 
 it("keeps every point of a figure, gives the latest of them, and forgets them apart from the chart", async () => {
@@ -212,7 +243,8 @@ it("keeps every point of a figure, gives the latest of them, and forgets them ap
   });
   const q = `strategy=s&name=funds&since=${encodeURIComponent(at(2))}&most=5`;
   // The newest first: the engine asks for the page before with `until`.
-  expect(await get(`/engine/points?${q}`)).toEqual([
+  const latest = await get(`/engine/points?${q}`);
+  expect(latest).toEqual([
     [at(3), 3],
     [at(2), 2],
   ]);
@@ -221,11 +253,11 @@ it("keeps every point of a figure, gives the latest of them, and forgets them ap
     generation,
     uploads: [{ rev: base + 9, kind: "dropPoints", data: { strategy: "s" } }],
   });
-  expect(await get(`/engine/points?${q}`)).toEqual([]);
+  const dropped = await get(`/engine/points?${q}`);
+  expect(dropped).toEqual([]);
   // What the chart shows stays.
-  expect(await w.db.prepare("SELECT count(*) n FROM metrics WHERE strategy = 's'").first("n")).toBe(
-    1,
-  );
+  const chart = await valueOf("SELECT count(*) n FROM metrics WHERE strategy = 's'", "n");
+  expect(chart).toBe(1);
 });
 
 it("brings over what an engine kept on its disk once, and only from the engine that may call", async () => {
@@ -233,15 +265,19 @@ it("brings over what an engine kept on its disk once, and only from the engine t
   expect(imported).toBe(false);
   const bring = (body: object) => w.call("/engine/bring", { ...post(body), as: ENGINE });
   const things = [{ machine: "exchangeKey", id: "k", state: "usable", data: { name: "日常" } }];
-  expect((await bring({ generation: generation - 1, things })).status).toBe(409);
-  expect((await bring({ generation, things })).status).toBe(200);
+  const fromAnother = await statusOf(bring({ generation: generation - 1, things }));
+  expect(fromAnother).toBe(409);
+  const brought = await statusOf(bring({ generation, things }));
+  expect(brought).toBe(200);
   const kept = w.db.prepare("SELECT data FROM engineThings WHERE machine = 'exchangeKey'");
-  expect(await kept.first("data")).toBe('{"name":"日常"}');
-  expect((await w.call("/engine/brought", { ...post({ generation }), as: ENGINE })).status).toBe(
-    200,
-  );
-  expect((await bring({ generation, things })).status).toBe(409);
-  expect((await begin()).imported).toBe(true);
+  const data = await kept.first("data");
+  expect(data).toBe('{"name":"日常"}');
+  const done = await statusOf(w.call("/engine/brought", { ...post({ generation }), as: ENGINE }));
+  expect(done).toBe(200);
+  const twice = await statusOf(bring({ generation, things }));
+  expect(twice).toBe(409);
+  const later = await begin();
+  expect(later.imported).toBe(true);
 });
 
 it("keeps every point of a week apart from the chart, and gives a figure's course a page at a time", async () => {
@@ -287,12 +323,12 @@ it("forgets points older than a week by their time, and only those", async () =>
   await w.db.prepare("INSERT INTO metrics VALUES ('p', 'funds', ?, 1)").bind(hour).run();
   const three = new Date(now);
   three.setUTCHours(3, 1, 0, 0);
-  await (await w.mf.getWorker()).scheduled({ cron: "* * * * *", scheduledTime: three });
+  const worker = await w.mf.getWorker();
+  await worker.scheduled({ cron: "* * * * *", scheduledTime: three });
   const left = await w.db.prepare("SELECT at FROM points WHERE strategy = 'p' ORDER BY at").all();
   expect(left.results.map((r) => r.at)).toEqual([at(6), at(1)]);
-  expect(await w.db.prepare("SELECT count(*) n FROM metrics WHERE strategy = 'p'").first("n")).toBe(
-    1,
-  );
+  const chart = await valueOf("SELECT count(*) n FROM metrics WHERE strategy = 'p'", "n");
+  expect(chart).toBe(1);
   // By the time alone, through its index: what it reads does not grow with what is kept.
   const plan = await w.db
     .prepare("EXPLAIN QUERY PLAN DELETE FROM points WHERE at < ?")
@@ -306,7 +342,8 @@ it("hands an engine that starts every signature one before it was handed and did
     hash: "f".repeat(64),
     signedAt: new Date().toISOString(),
   });
-  expect((await ask(w, owner, order)).status).toBe(200);
+  const asked = await statusOf(ask(w, owner, order));
+  expect(asked).toBe(200);
   const { generation } = await begin();
   await synced({ generation });
   // Its deadline passes before another engine starts.
@@ -316,9 +353,9 @@ it("hands an engine that starts every signature one before it was handed and did
   expect(next.handed.every((h) => h.sealed === null)).toBe(true);
   // One answered is not.
   await w.db.prepare("UPDATE requests SET state = 'applied' WHERE id = ?").bind(order.id).run();
-  expect((await begin()).handed.map((h) => (h.request as { id: string }).id)).not.toContain(
-    order.id,
-  );
+  const afterAnswer = await begin();
+  const stillHanded = afterAnswer.handed.map((h) => (h.request as { id: string }).id);
+  expect(stillHanded).not.toContain(order.id);
 });
 
 it("writes nothing an engine that was taken over from says", async () => {
@@ -328,12 +365,50 @@ it("writes nothing an engine that was taken over from says", async () => {
   const r = await call({ generation, uploads: [thing(base, "order/7777", "proposed", {})] });
   expect(r.status).toBe(409);
   const kept = w.db.prepare("SELECT count(*) n FROM engineThings WHERE id = '7777'");
-  expect(await kept.first("n")).toBe(0);
+  const written = await kept.first("n");
+  expect(written).toBe(0);
 });
 
 it("is never shown ENGINE_TOKEN itself, only what the engine works out of it", async () => {
   const shown = await w.call("/engine/session", { method: "POST", as: ENGINE_TOKEN });
   expect(shown.status).toBe(403);
   expect(ENGINE).not.toBe(ENGINE_TOKEN);
-  expect((await w.call("/engine/session", { method: "POST", as: ENGINE })).status).toBe(200);
+  const given = await statusOf(w.call("/engine/session", { method: "POST", as: ENGINE }));
+  expect(given).toBe(200);
+});
+
+it("keeps with each thing how many lines of its history there are, and reads them back with it", async () => {
+  const { generation } = await begin();
+  const base = generation * 2 ** 32 + 1000;
+  const counted = { ...thing(base, "order/8888", "sent", { a: 1 }), data: {} };
+  counted.data = { id: "order/8888", state: "sent", steps: 3, data: { a: 1 } };
+  await synced({ generation, uploads: [counted] });
+  const page = await get<{ things: StoredThing[] }>("/engine/things?after=order%2F8887");
+  expect(page.things[0]).toEqual({
+    machine: "order",
+    id: "8888",
+    state: "sent",
+    steps: 3,
+    data: { a: 1 },
+  });
+  // Another line, and nothing else: written all the same.
+  const more = { ...counted, rev: base + 1, data: { ...counted.data, steps: 4 } };
+  await synced({ generation, uploads: [more] });
+  const steps = await valueOf("SELECT steps FROM engineThings WHERE id = '8888'", "steps");
+  expect(steps).toBe(4);
+});
+
+it("writes nothing of what is brought over a second time as it was", async () => {
+  await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
+  const { generation } = await begin();
+  const things = [{ machine: "order", id: "9999", state: "filled", steps: 2, data: { b: 1 } }];
+  const bring = () => w.call("/engine/bring", { ...post({ generation, things }), as: ENGINE });
+  await bring();
+  const first = await valueOf("SELECT rev FROM engineThings WHERE id = '9999'", "rev");
+  expect(first).toBe(0);
+  // Written again only if it is another: an update that changes nothing is no write for D1.
+  await w.db.prepare("UPDATE engineThings SET rev = -1 WHERE id = '9999'").run();
+  await bring();
+  const second = await valueOf("SELECT rev FROM engineThings WHERE id = '9999'", "rev");
+  expect(second).toBe(-1);
 });

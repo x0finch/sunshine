@@ -205,6 +205,8 @@ export const engineThings = sqliteTable(
     /** JSON. */
     data: text().notNull(),
     rev: integer().notNull(),
+    /** How many lines of its history there are. */
+    steps: integer().notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.machine, t.id] })],
 );

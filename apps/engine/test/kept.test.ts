@@ -41,7 +41,8 @@ play("a signature handed to an engine before this one is looked up, never sent",
   s.shift += 36;
   const again = await s.order("resign");
   expect(s.okx.sent).toHaveLength(0);
-  expect(await s.sign(again)).toMatchObject(DONE);
+  const signed = await s.sign(again);
+  expect(signed).toMatchObject(DONE);
   await s.order("filled");
   expect(s.okx.sent).toHaveLength(1);
 });
@@ -55,11 +56,14 @@ test("the key is the credential's own: the same for it, another for another", as
   expect(other.public).not.toBe(one.public);
   const bound = new Uint8Array([1, 2, 3]);
   const sealed = await seal(one.public, { secret: "x" }, bound);
-  expect(await one.open(sealed, bound)).toEqual({ secret: "x" });
+  const opened = await one.open(sealed, bound);
+  expect(opened).toEqual({ secret: "x" });
   await expect(other.open(sealed, bound)).rejects.toThrow();
   // What was sealed to an engine before is sealed anew to this one's key, for the same.
-  const moved = await other.moveTo(one, await seal(other.public, { secret: "y" }, bound), bound);
-  expect(await one.open(moved, bound)).toEqual({ secret: "y" });
+  const toOther = await seal(other.public, { secret: "y" }, bound);
+  const moved = await other.moveTo(one, toOther, bound);
+  const movedOpened = await one.open(moved, bound);
+  expect(movedOpened).toEqual({ secret: "y" });
   await expect(one.open(moved, new Uint8Array([9]))).rejects.toThrow();
 });
 
@@ -73,9 +77,11 @@ play(
     await s.up();
     expect(s.front.imported).toBe(true);
     // The keys it sealed open with this engine's key: the order is signed and sent.
-    expect(await s.sign(await s.order("waiting"))).toMatchObject(DONE);
-    await s.order("filled");
-    expect((await s.order("filled")).id).toBe(o.id);
+    const waiting = await s.order("waiting");
+    const signed = await s.sign(waiting);
+    expect(signed).toMatchObject(DONE);
+    const filled = await s.order("filled");
+    expect(filled.id).toBe(o.id);
     // Not brought over again.
     await s.restart();
     expect(s.front.imported).toBe(true);
@@ -155,3 +161,20 @@ play(
     expect(s.okx.sent).toHaveLength(1);
   },
 );
+
+play("what never comes over as it was is tried ten times and no more", async (s) => {
+  await s.trading();
+  await s.crash();
+  s.toOldDisk();
+  s.front.spoil = true;
+  const before = s.front.generation;
+  void s.up().catch(() => {});
+  await s.until(() => s.front.generation >= before + 10);
+  await Bun.sleep(1500);
+  const tried = s.front.generation;
+  await Bun.sleep(1500);
+  // It stopped trying after ten, and asks D1 nothing more.
+  expect(s.front.generation).toBe(tried);
+  expect(tried - before).toBe(10);
+  expect(s.front.imported).toBe(false);
+});

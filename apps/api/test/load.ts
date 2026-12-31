@@ -259,7 +259,7 @@ export async function fill(w: h.Worker) {
   );
   // What an engine keeps after a year: a thousand orders, ten strategies as large as they say they
   // are, a key each, and every version it took in.
-  const T = "INSERT INTO engineThings VALUES (?,?,?,?,0)";
+  const T = "INSERT INTO engineThings VALUES (?,?,?,?,0,0)";
   await put(T, [
     ...Array.from({ length: 1000 }, (_, i) => [
       "order",
@@ -286,17 +286,18 @@ export async function fill(w: h.Worker) {
   ]);
   await w.db
     .prepare(
-      "INSERT INTO engineThings SELECT 'packageVersion', id, state, '{\"result\":null}', 0 FROM versions",
+      "INSERT INTO engineThings SELECT 'packageVersion', id, state, '{\"result\":null}', 0, 0 FROM versions",
     )
     .run();
   return { owner, agent, key: keyIds[0]! };
 }
 
 /** The number of the engine that started last, which its calls come with. */
-const generationOf = async (w: h.Worker): Promise<number> =>
-  (await w.db
-    .prepare("SELECT generation FROM engineGeneration WHERE id = 'engine'")
-    .first<number>("generation")) ?? 0;
+async function generationOf(w: h.Worker): Promise<number> {
+  const turn = w.db.prepare("SELECT generation FROM engineGeneration WHERE id = 'engine'");
+  const generation = await turn.first<number>("generation");
+  return generation ?? 0;
+}
 
 export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] {
   const same = (name: string, url: string, init: Call["init"]): Case => ({
@@ -361,11 +362,17 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
             },
           },
     );
+  /** A call as the engine makes it: with its session, and with its number where it says something. */
+  const asEngine = async (body?: object): Promise<Call["init"]> => {
+    const as = await w.engine();
+    if (body === undefined) return { as };
+    const generation = await generationOf(w);
+    return { ...h.post({ ...body, generation }), as };
+  };
   const engine = (name: string, after: number, n: number, bytes = 0) =>
-    each(`POST /engine/sync ${name}`, "/engine/sync", async () => ({
-      ...h.post({ after, uploads: uploads(n, bytes), generation: await generationOf(w) }),
-      as: await w.engine(),
-    }));
+    each(`POST /engine/sync ${name}`, "/engine/sync", () =>
+      asEngine({ after, uploads: uploads(n, bytes) }),
+    );
   /** What the engine keeps of so many things, each this large, as it says them. */
   const kept = (name: string, n: number, bytes: number) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
@@ -378,10 +385,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
           data: { m: "k".repeat(bytes), rev },
         },
       }));
-      return {
-        ...h.post({ after: 1e6, uploads: things, generation: await generationOf(w) }),
-        as: await w.engine(),
-      };
+      return asEngine({ after: 1e6, uploads: things });
     });
   /** What an engine before brings over: so many things of this size, and the points of a week. */
   const bring = (name: string, n: number, bytes: number) =>
@@ -399,10 +403,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
         at: ago(i * 60_000),
         value: i,
       }));
-      return {
-        ...h.post({ generation: await generationOf(w), things, points }),
-        as: await w.engine(),
-      };
+      return asEngine({ things, points });
     });
   const news = (name: string, n: number) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
@@ -421,8 +422,7 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
           at: ago(0),
         },
       }));
-      const generation = await generationOf(w);
-      return { ...h.post({ after: 1e6, uploads, generation }), as: await w.engine() };
+      return asEngine({ after: 1e6, uploads });
     });
   const key = o.owner.key;
   /** Asks what a passkey is to answer; what the browser keeps of it goes with the answer. */
@@ -503,30 +503,24 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     engine("5 packages, 3 of 384 KB", 199, 0),
     kept("10 things", 10, 2000),
     kept("30 things of 20 KB", 30, 20_000),
-    each("POST /engine/begin", "/engine/begin", async () => ({
-      method: "POST",
-      as: await w.engine(),
-    })),
-    each("GET /engine/things", "/engine/things", async () => ({ as: await w.engine() })),
-    each("GET /engine/things, strategies", "/engine/things?after=strategyRun%2F", async () => ({
-      as: await w.engine(),
-    })),
-    each("GET /engine/packages", "/engine/packages?after=0", async () => ({
-      as: await w.engine(),
-    })),
-    each("GET /engine/packages, 384 KB", "/engine/packages?after=197", async () => ({
-      as: await w.engine(),
-    })),
+    each("POST /engine/begin", "/engine/begin", async () => {
+      const init = await asEngine();
+      return { ...init, method: "POST" };
+    }),
+    each("GET /engine/things", "/engine/things", () => asEngine()),
+    each("GET /engine/things, strategies", "/engine/things?after=strategyRun%2F", () => asEngine()),
+    each("GET /engine/packages", "/engine/packages?after=0", () => asEngine()),
+    each("GET /engine/packages, 384 KB", "/engine/packages?after=197", () => asEngine()),
     each(
       "GET /engine/points",
       `/engine/points?strategy=strategy-0&name=m1&since=${encodeURIComponent(ago(30 * 24 * HOUR))}&most=500`,
-      async () => ({ as: await w.engine() }),
+      () => asEngine(),
     ),
     bring("100 things", 100, 400),
     bring("500 things of 1 KB", 500, 1000),
     each("POST /engine/brought", "/engine/brought", async () => {
       await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
-      return { ...h.post({ generation: await generationOf(w) }), as: await w.engine() };
+      return asEngine({});
     }),
     each("MCP tools/list", "/mcp", async () => ({
       ...h.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }),

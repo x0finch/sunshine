@@ -8,6 +8,8 @@ CREATE TABLE engineThings (
   state TEXT NOT NULL,
   data TEXT NOT NULL,
   rev INTEGER NOT NULL,
+  -- How many lines of its history there are: an engine that starts numbers the next from here.
+  steps INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (machine, id)
 ) WITHOUT ROWID;
 

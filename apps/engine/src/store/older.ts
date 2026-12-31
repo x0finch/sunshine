@@ -146,6 +146,11 @@ export async function fromDisk(data: string, now: Date, to: Seal): Promise<FromD
       "SELECT strategy, field, at, value FROM points WHERE at >= ? ORDER BY strategy, field, at",
       new Date(now.getTime() - WEEK).toISOString(),
     ).map(({ field, ...p }) => ({ ...p, name: field }));
+    // Each thing goes on numbering its history from its last line.
+    const last = new Map<string, number>();
+    for (const t of transitions)
+      last.set(`${t.machine}/${t.id}`, Math.max(last.get(`${t.machine}/${t.id}`) ?? 0, t.seq));
+    for (const t of things) Object.assign(t, { steps: last.get(`${t.machine}/${t.id}`) ?? 0 });
     // A line of history it had not told is among the history above.
     const untold = rows<{ kind: string; data: string }>(
       "SELECT kind, data FROM outbox WHERE kind != 'transition' ORDER BY rev",

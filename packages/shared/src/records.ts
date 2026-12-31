@@ -197,6 +197,8 @@ export type Upload =
 export interface KeptThing {
   id: string;
   state: string;
+  /** How many lines of its history there are: the next goes on from there. */
+  steps?: number;
   data: unknown;
   gone?: boolean;
 }
@@ -205,6 +207,8 @@ export interface StoredThing {
   machine: string;
   id: string;
   state: string;
+  /** How many lines of its history there are. */
+  steps?: number;
   data: unknown;
 }
 /** What an engine is told when it starts: its number, which no other engine's calls are taken
@@ -219,9 +223,6 @@ export interface BeginAnswer {
   counters: { order: number; notice: number; package: number };
   /** How each package version went, for whether one of them was ever the one that ran. */
   history: { id: string; event: string; to: string }[];
-  /** Of each thing, by `machine/id`, how many lines of its history there are: the next goes on from
-   * there. */
-  steps: { id: string; seq: number }[];
   /** Signatures an engine before was handed and did not answer, their deadline passed or not: they
    * may have been sent, and are looked up before anything else. What was sealed is not among them. */
   handed: { request: unknown; assertion: unknown; sealed: null }[];

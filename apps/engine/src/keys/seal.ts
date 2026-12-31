@@ -66,6 +66,7 @@ export class Seal {
 
   /** Seals it anew to another key, bound to the same: what was sealed to an engine before. */
   async moveTo(to: Seal, sealed: Sealed, bound: Bytes): Promise<Sealed> {
-    return seal(to.public, await this.open(sealed, bound), bound);
+    const opened = await this.open(sealed, bound);
+    return seal(to.public, opened, bound);
   }
 }

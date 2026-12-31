@@ -21,13 +21,10 @@ for (const name of OURS) {
     const loaded = (generation: number, things: StoredThing[], rows: Loaded["history"]["rows"]) => {
       const store = new Store(() => AT);
       const history = { machines: [name], rows };
-      const steps: Record<string, number> = {};
-      for (const r of rows) steps[`${name}/${r.id}`] = (steps[`${name}/${r.id}`] ?? 0) + 1;
       store.load({
         generation,
         things,
         history,
-        steps,
         counters: {},
         packages: [],
         lastPackage: 0,
@@ -68,12 +65,13 @@ for (const name of OURS) {
       store.close();
 
       // Read again as after a restart, from what reached the frontend.
-      const kept = new Map(first.map((t) => [t.id, t]));
+      const kept = new Map<string, StoredThing>(first.map((t) => [t.id, t]));
       const said = (kind: string) =>
         sent.filter((u) => u.kind === kind).map((u) => u.data as unknown as Record<string, any>);
       for (const t of said("thing"))
         kept.set(t.id.slice(name.length + 1), {
           ...{ machine: name, id: t.id.slice(name.length + 1), state: t.state, data: t.data },
+          steps: t.steps,
         });
       const lines = said("transition").map((t) => ({
         machine: name,
