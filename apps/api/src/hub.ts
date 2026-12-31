@@ -4,7 +4,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { LINE } from "@sunshine/shared/link";
 import { step } from "@sunshine/shared/machine";
+import { eq } from "drizzle-orm";
+import { dbOf } from "./db.ts";
 import { iso, type Env } from "./env.ts";
+import { engineLine, engineLink } from "./schema.ts";
 import { BEAT_MS, move, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
 
@@ -41,21 +44,21 @@ export class Hub extends DurableObject<Env> {
   /** A line is there: written down as open, and the engine as there. */
   async #opened(): Promise<void> {
     await this.#move("OPENED");
-    const db = this.env.DB;
-    if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")
-      await move(db, "engineLink", "engine", "HEARTBEAT");
+    const db = dbOf(this.env);
+    const link = await db.select({ state: engineLink.state }).from(engineLink);
+    if (link[0]?.state === "offline") await move(db, "engineLink", "engine", "HEARTBEAT");
   }
 
   /** Moves the machine and does what the move asks for. What it asks to be done once the move is
    * written down is left for after the turn: sending a message waits for Telegram, and a line that is
    * asked for meanwhile would wait with it. */
   async #move(event: string): Promise<void> {
-    const db = this.env.DB;
-    const before = await db.prepare("SELECT state FROM engineLine").first<string>("state");
-    const effects = before === null ? null : step("engineLine", before, event)?.effects;
+    const db = dbOf(this.env);
+    const before = (await db.select({ state: engineLine.state }).from(engineLine))[0]?.state;
+    const effects = before === undefined ? null : step("engineLine", before, event)?.effects;
     if (effects == null || (await move(db, "engineLine", "engine", event)) === null) return;
     if (effects.includes("noteSeen"))
-      await db.prepare("UPDATE engineLink SET lastSeen = ? WHERE id = 'engine'").bind(iso()).run();
+      await db.update(engineLink).set({ lastSeen: iso() }).where(eq(engineLink.id, "engine"));
     if (effects.includes("watchLine")) await this.ctx.storage.setAlarm(Date.now() + LOOK_MS);
     if (effects.includes("settleLater"))
       await this.ctx.storage.setAlarm(Date.now() + BEAT_MS + 1000);

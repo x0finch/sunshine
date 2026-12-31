@@ -11,15 +11,22 @@ import {
   secondsFor,
   type OwnerRequest,
 } from "@sunshine/shared/requests";
+import { and, eq, inArray } from "drizzle-orm";
+import { CHANGED, dbOf } from "./db.ts";
 import { DAY, iso, Refusal, type Env } from "./env.ts";
 import { nudge } from "./line.ts";
 import { signer } from "./passkeys.ts";
+import { agents, lockedKeys, requests, users } from "./schema.ts";
 import { move } from "./state.ts";
 
-const stored = (env: Env, id: string) =>
-  env.DB.prepare("SELECT id, state, answer FROM requests WHERE id = ?")
-    .bind(id)
-    .first<RequestState>();
+const stored = async (env: Env, id: string): Promise<RequestState | null> => {
+  const { id: key, state, answer } = requests;
+  const found = await dbOf(env)
+    .select({ id: key, state, answer })
+    .from(requests)
+    .where(eq(key, id));
+  return found[0] ?? null;
+};
 
 export async function readRequest(env: Env, id: string): Promise<RequestState> {
   const r = await stored(env, id);
@@ -49,31 +56,30 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
   if (request.kind === "addKey" && kept === null) throw new Refusal(400, "没有这种密钥");
   const keeps = kept?.signing === "manual";
   if (keeps !== (locked !== null)) throw new Refusal(400, "密钥和请求对不上");
-  const insert = env.DB.prepare(
-    "INSERT INTO requests (id, kind, target, request, assertion, sealed, state, deadline, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).bind(
-    request.id,
-    request.kind,
-    request.target,
-    JSON.stringify(request),
-    assertion && JSON.stringify(assertion),
-    sealed && JSON.stringify(sealed),
-    initial("request"),
-    request.expiresAt,
-    iso(),
-  );
+  const db = dbOf(env);
+  const insert = db.insert(requests).values({
+    id: request.id,
+    kind: request.kind,
+    target: request.target,
+    request: JSON.stringify(request),
+    assertion: assertion && JSON.stringify(assertion),
+    sealed: sealed && JSON.stringify(sealed),
+    state: initial("request"),
+    deadline: request.expiresAt,
+    createdAt: iso(),
+  });
   const keep =
     locked === null
       ? []
       : [
-          env.DB.prepare("INSERT INTO locked_keys VALUES (?, ?, ?, ?)").bind(
-            request.target,
-            locked.credential,
-            locked.iv,
-            locked.data,
-          ),
+          db.insert(lockedKeys).values({
+            id: request.target,
+            credential: locked.credential,
+            iv: locked.iv,
+            data: locked.data,
+          }),
         ];
-  await env.DB.batch([insert, ...keep]);
+  await db.batch([insert, ...keep]);
   if (!ANSWERED_HERE.has(request.kind)) {
     await nudge(env);
     return readRequest(env, request.id);
@@ -91,12 +97,16 @@ export async function take(env: Env, body: unknown): Promise<RequestState> {
 }
 
 export async function finish(env: Env, id: string, ok: boolean, text: string): Promise<void> {
-  const and = env.DB.prepare("UPDATE requests SET answer = ? WHERE id = ? AND changes() > 0");
-  await move(env.DB, "request", id, ok ? "APPLIED" : "REFUSED", { and: and.bind(text, id) });
+  const db = dbOf(env);
+  const answered = db
+    .update(requests)
+    .set({ answer: text })
+    .where(and(eq(requests.id, id), CHANGED));
+  await move(db, "request", id, ok ? "APPLIED" : "REFUSED", { and: answered });
 }
 
 async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
-  const db = env.DB;
+  const db = dbOf(env);
   if (r.kind === "removeAgent" || r.kind === "removeViewer") {
     const moved = await move(
       db,
@@ -107,34 +117,32 @@ async function answer(env: Env, r: OwnerRequest): Promise<string | undefined> {
     if (moved === null) throw new Refusal(409, "已经移除了");
     return undefined;
   }
-  const taken = await db
-    .prepare(
-      "SELECT 1 FROM agents WHERE name = ?1 AND state IN ('added', 'active') UNION SELECT 1 FROM users WHERE name = ?1 AND state IN ('invited', 'active')",
-    )
-    .bind(r.target)
-    .first();
-  if (taken !== null) throw new Refusal(409, "这个名字已经用了");
+  const [named, called] = await db.batch([
+    db
+      .select({ id: agents.id })
+      .from(agents)
+      .where(and(eq(agents.name, r.target), inArray(agents.state, ["added", "active"])))
+      .limit(1),
+    db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.name, r.target), inArray(users.state, ["invited", "active"])))
+      .limit(1),
+  ]);
+  if (named.length + called.length > 0) throw new Refusal(409, "这个名字已经用了");
   const secret = newSecret();
-  const row = [
-    crypto.randomUUID(),
-    r.target,
-    await secretHash(secret),
-    iso(Date.now() + 7 * DAY),
-    iso(),
-  ];
+  const row = {
+    id: crypto.randomUUID(),
+    name: r.target,
+    deadline: iso(Date.now() + 7 * DAY),
+    createdAt: iso(),
+  };
+  const hash = await secretHash(secret);
   if (r.kind === "addAgent")
-    await db
-      .prepare(
-        "INSERT INTO agents (id, name, credentialHash, deadline, createdAt, state) VALUES (?, ?, ?, ?, ?, ?)",
-      )
-      .bind(...row, initial("agent"))
-      .run();
+    await db.insert(agents).values({ ...row, credentialHash: hash, state: initial("agent") });
   else
     await db
-      .prepare(
-        "INSERT INTO users (id, name, inviteHash, deadline, createdAt, state, role) VALUES (?, ?, ?, ?, ?, ?, 'viewer')",
-      )
-      .bind(...row, initial("viewer"))
-      .run();
+      .insert(users)
+      .values({ ...row, inviteHash: hash, state: initial("viewer"), role: "viewer" });
   return secret;
 }

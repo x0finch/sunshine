@@ -7,6 +7,7 @@ import type { Board, People } from "@sunshine/shared/views";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import type { Env } from "../src/env.ts";
 import { finish } from "../src/requests.ts";
+import { dbOf } from "../src/db.ts";
 import { move, sweep } from "../src/state.ts";
 import {
   ENGINE,
@@ -28,10 +29,11 @@ beforeAll(async () => {
   owner = await setUp(w);
 });
 afterAll(() => w.mf.dispose());
-const db = () => w.db as unknown as D1Database;
+const d1 = () => w.db as unknown as D1Database;
+const db = () => dbOf({ DB: d1() });
 const all = async <T>(sql: string, ...values: unknown[]) =>
   (
-    await db()
+    await d1()
       .prepare(sql)
       .bind(...values)
       .all<T>()
@@ -40,35 +42,35 @@ const all = async <T>(sql: string, ...values: unknown[]) =>
 const PAST = "2026-01-01T00:00:00.000Z";
 const PUT = {
   viewer: (id: string, state: string) =>
-    db()
+    d1()
       .prepare("INSERT INTO users (id, role, name, state, createdAt) VALUES (?, 'viewer', ?, ?, ?)")
       .bind(id, id, state, PAST),
   agent: (id: string, state: string) =>
-    db()
+    d1()
       .prepare("INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?)")
       .bind(id, id, state, `hash of ${id}`, PAST, PAST),
   request: (id: string, state: string) =>
-    db()
+    d1()
       .prepare(
         "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'stop', 'engine', '{}', ?, ?, ?)",
       )
       .bind(id, state, PAST, PAST),
   engineLine: (id: string, state: string) =>
-    db().prepare("INSERT INTO engineLine VALUES (?, ?)").bind(id, state),
+    d1().prepare("INSERT INTO engineLine VALUES (?, ?)").bind(id, state),
   engineLink: (id: string, state: string) =>
-    db().prepare("INSERT INTO engineLink (id, state, lastSeen) VALUES (?, ?, '')").bind(id, state),
+    d1().prepare("INSERT INTO engineLink (id, state, lastSeen) VALUES (?, ?, '')").bind(id, state),
   notice: (id: string, state: string) =>
-    db()
+    d1()
       .prepare(
         "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES (?1, 'alert', 0, ?1, ?2, ?3, ?3)",
       )
       .bind(id, state, PAST),
   phone: (id: string, state: string) =>
-    db()
+    d1()
       .prepare("INSERT INTO phones VALUES (?1, ?1, '', '', '', '', '', ?2, ?3)")
       .bind(id, state, PAST),
   push: (id: string, state: string) =>
-    db()
+    d1()
       .prepare("INSERT INTO pushes (id, notice, phone, state, due) VALUES (?1, '', '', ?2, ?3)")
       .bind(id, state, PAST),
 };
@@ -112,8 +114,8 @@ describe("every event in every state moves as defined or leaves no trace", () =>
             id,
             rule ? [{ event, fromState: from, toState: rule.to ?? from }] : [],
           ]);
-          await db().prepare(`DELETE FROM ${TABLE[name]} WHERE id = ?`).bind(id).run();
-          await db().prepare("DELETE FROM transitions WHERE id = ?").bind(id).run();
+          await d1().prepare(`DELETE FROM ${TABLE[name]} WHERE id = ?`).bind(id).run();
+          await d1().prepare("DELETE FROM transitions WHERE id = ?").bind(id).run();
         }
     });
   it("moved by two at once, it moves once", async () => {
@@ -124,14 +126,14 @@ describe("every event in every state moves as defined or leaves no trace", () =>
     ]);
     expect(both.filter(Boolean)).toHaveLength(1);
     expect(await all("SELECT 1 FROM transitions WHERE id = 'twice'")).toHaveLength(1);
-    await db().prepare("DELETE FROM requests WHERE id = 'twice'").run();
-    await db().prepare("DELETE FROM transitions WHERE id = 'twice'").run();
+    await d1().prepare("DELETE FROM requests WHERE id = 'twice'").run();
+    await d1().prepare("DELETE FROM transitions WHERE id = 'twice'").run();
   });
 });
 
 it("in use, each of them takes every turn it has", async () => {
   const late = (table: string, name: string) =>
-    db().prepare(`UPDATE ${table} SET deadline = ? WHERE name = ?`).bind(PAST, name).run();
+    d1().prepare(`UPDATE ${table} SET deadline = ? WHERE name = ?`).bind(PAST, name).run();
   const people = async () => (await (await w.call("/api/people", { as: owner })).json()) as People;
   const link = async () =>
     ((await (await w.call("/api/board", { as: owner })).json()) as Board).link.state;
@@ -173,7 +175,7 @@ it("in use, each of them takes every turn it has", async () => {
       const r = request("rejectOrder", "1001");
       await ask(w, owner, r);
       if (waits) {
-        await db().prepare("UPDATE requests SET deadline = ? WHERE id = ?").bind(PAST, r.id).run();
+        await d1().prepare("UPDATE requests SET deadline = ? WHERE id = ?").bind(PAST, r.id).run();
         await sweep(db());
       }
       const read = async () =>
@@ -186,7 +188,7 @@ it("in use, each of them takes every turn it has", async () => {
 
   // The engine's link.
   expect(await link()).toBe("online");
-  await db().prepare("UPDATE engineLink SET lastSeen = ?").bind(PAST).run();
+  await d1().prepare("UPDATE engineLink SET lastSeen = ?").bind(PAST).run();
   expect(await link()).toBe("offline");
 
   // The engine's line: opened, ended and settled, opened anew before that, and found silent.
@@ -215,7 +217,7 @@ it("in use, each of them takes every turn it has", async () => {
   (await open()).close(1000, "done");
   await becomes("ended");
   // Written down as open although no line is there: the frontend's own look sets that right.
-  await db().prepare("UPDATE engineLine SET state = 'open'").run();
+  await d1().prepare("UPDATE engineLine SET state = 'open'").run();
   await (await w.mf.getWorker()).scheduled({ cron: "*/5 * * * *" });
   await becomes("none");
 
@@ -240,7 +242,7 @@ it("a request is never read as refused without the reason", async () => {
   await PUT.request("half", "waiting").run();
   // Whoever reads it next does so before anything more is stored.
   let moved = false;
-  const cut = new Proxy(db(), {
+  const cut = new Proxy(d1(), {
     get(it, name) {
       if (moved) throw new Error("cut off");
       if (name === "batch")
@@ -255,11 +257,11 @@ it("a request is never read as refused without the reason", async () => {
   });
   await finish({ DB: cut } as Env, "half", false, "还在用它").catch(() => {});
   expect(
-    await db().prepare("SELECT state, answer FROM requests WHERE id = 'half'").first(),
+    await d1().prepare("SELECT state, answer FROM requests WHERE id = 'half'").first(),
   ).toEqual({ state: "failed", answer: "还在用它" });
   // One that is over keeps the answer it had.
-  await finish({ DB: db() } as Env, "half", true, "");
-  expect(await db().prepare("SELECT answer FROM requests WHERE id = 'half'").first("answer")).toBe(
+  await finish({ DB: d1() } as Env, "half", true, "");
+  expect(await d1().prepare("SELECT answer FROM requests WHERE id = 'half'").first("answer")).toBe(
     "还在用它",
   );
 });
@@ -270,11 +272,11 @@ it("what was stored with underscores in its names is read under the names of now
     shown: { expires_at: PAST, strategy: "均线_卖期权", venue: "okx" },
     kind: "set_params",
   };
-  await db()
+  await d1()
     .prepare("INSERT INTO records VALUES ('order', 'older', 1, 's', 'waiting', ?, ?)")
     .bind(PAST, JSON.stringify(old))
     .run();
-  await db()
+  await d1()
     .prepare(
       "INSERT INTO transitions VALUES ('exchange_key', 'older', 1, 'CONFIRMED', 'checking', 'usable', ?)",
     )
@@ -285,7 +287,7 @@ it("what was stored with underscores in its names is read under the names of now
     "utf8",
   );
   const updates = sql.split("\n").filter((line) => line.startsWith("UPDATE"));
-  for (const update of updates) await db().prepare(update).run();
+  for (const update of updates) await d1().prepare(update).run();
   const [record] = await all<{ data: string }>("SELECT data FROM records WHERE id = 'older'");
   expect(JSON.parse(record!.data)).toEqual({
     createdAt: PAST,

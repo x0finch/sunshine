@@ -1,8 +1,10 @@
 import { secretHash } from "@sunshine/shared/bytes";
 import { LINE } from "@sunshine/shared/link";
 import { Assertion } from "@sunshine/shared/requests";
+import { and, eq, gt } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { dbOf } from "./db.ts";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
 import { glanced, join, looked, watch } from "./line.ts";
@@ -11,6 +13,7 @@ import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
 import * as reads from "./reads.ts";
 import { readRequest, take } from "./requests.ts";
+import { agents, passkeys as keys, sessions, users } from "./schema.ts";
 import { move, prune, sweep } from "./state.ts";
 import { tell } from "./tell.ts";
 
@@ -39,31 +42,31 @@ const setSession = (c: C, secret: string) =>
     maxAge: passkeys.SESSION_SECONDS,
   });
 
+const hasOwner = async (env: Env): Promise<boolean> => {
+  const owner = await dbOf(env).select({ id: users.id }).from(users).where(eq(users.role, "owner"));
+  return owner.length > 0;
+};
 const setupCode = async (c: C, code: unknown) => {
-  if ((await c.env.DB.prepare("SELECT 1 FROM users WHERE role = 'owner'").first()) !== null)
-    throw new Refusal(409, "已经设置过了");
+  if (await hasOwner(c.env)) throw new Refusal(409, "已经设置过了");
   if (typeof code !== "string" || (await secretHash(code)) !== c.env.SETUP_HASH)
     throw new Refusal(403, "设置码不对");
 };
 const invited = async (c: C, token: unknown) => {
-  await sweep(c.env.DB);
-  const u = await c.env.DB.prepare(
-    "SELECT id, name FROM users WHERE inviteHash = ? AND state = 'invited'",
-  )
-    .bind(await secretHash(String(token)))
-    .first<{ id: string; name: string }>();
-  if (u === null) throw new Refusal(404, "邀请不存在、用过了或者过期了");
+  const db = dbOf(c.env);
+  await sweep(db);
+  const hash = await secretHash(String(token));
+  const [u] = await db
+    .select({ id: users.id, name: users.name })
+    .from(users)
+    .where(and(eq(users.inviteHash, hash), eq(users.state, "invited")));
+  if (u === undefined) throw new Refusal(404, "邀请不存在、用过了或者过期了");
   return u;
 };
 type Registration = Parameters<typeof passkeys.readRegistration>[2];
 const addKey = (env: Env, user: string, k: Awaited<ReturnType<typeof passkeys.readRegistration>>) =>
-  env.DB.prepare("INSERT INTO passkeys VALUES (?, ?, ?, ?, ?)").bind(
-    k.id,
-    user,
-    k.publicKey,
-    k.spki,
-    iso(),
-  );
+  dbOf(env)
+    .insert(keys)
+    .values({ id: k.id, userId: user, publicKey: k.publicKey, spki: k.spki, createdAt: iso() });
 
 /** Every endpoint and who it serves. A route that names no role serves the owner only. */
 export const ROUTES: Route[] = (
@@ -74,11 +77,10 @@ export const ROUTES: Route[] = (
       roles: ANYONE,
       run: async (c) => {
         const { role, name } = c.var.caller;
-        const owner = await c.env.DB.prepare("SELECT 1 FROM users WHERE role = 'owner'").first();
         return c.json({
           role,
           name,
-          setup: owner === null,
+          setup: !(await hasOwner(c.env)),
           rpId: c.env.RP_ID,
           origin: c.env.ORIGIN,
           now: iso(),
@@ -109,9 +111,9 @@ export const ROUTES: Route[] = (
       run: async (c) => {
         const s = getCookie(c, cookieName(c.env));
         if (s)
-          await c.env.DB.prepare("DELETE FROM sessions WHERE hash = ?")
-            .bind(await secretHash(s))
-            .run();
+          await dbOf(c.env)
+            .delete(sessions)
+            .where(eq(sessions.hash, await secretHash(s)));
         deleteCookie(c, cookieName(c.env), {
           path: "/",
           secure: c.env.ORIGIN.startsWith("https:"),
@@ -136,10 +138,11 @@ export const ROUTES: Route[] = (
         const b = await body(c);
         await setupCode(c, b.code);
         const key = await passkeys.readRegistration(c.env, "setup", b.response as Registration);
-        await c.env.DB.batch([
-          c.env.DB.prepare(
-            "INSERT INTO users (id, role, name, state, createdAt) VALUES ('owner', 'owner', '管理员', 'active', ?)",
-          ).bind(iso()),
+        const owner = { id: "owner", role: "owner", name: "管理员", state: "active" } as const;
+        await dbOf(c.env).batch([
+          dbOf(c.env)
+            .insert(users)
+            .values({ ...owner, createdAt: iso() }),
           addKey(c.env, "owner", key),
         ]);
         setSession(c, await passkeys.startSession(c.env, "owner"));
@@ -167,9 +170,9 @@ export const ROUTES: Route[] = (
           `invite:${u.id}`,
           b.response as Registration,
         );
-        if ((await move(c.env.DB, "viewer", u.id, "PASSKEY_ADDED")) === null)
+        if ((await move(dbOf(c.env), "viewer", u.id, "PASSKEY_ADDED")) === null)
           throw new Refusal(409, "邀请用过了");
-        await addKey(c.env, u.id, key).run();
+        await addKey(c.env, u.id, key);
         setSession(c, await passkeys.startSession(c.env, u.id));
         return c.json({ ok: true });
       },
@@ -281,7 +284,7 @@ export const ROUTES: Route[] = (
       method: "get",
       path: "/api/requests/:id",
       run: async (c) => {
-        await sweep(c.env.DB);
+        await sweep(dbOf(c.env));
         return c.json(await readRequest(c.env, c.req.param("id")!));
       },
     },
@@ -334,22 +337,30 @@ async function whoIs(c: C): Promise<Caller> {
   if (bearer !== undefined) {
     const hash = await secretHash(bearer);
     if (hash === c.env.ENGINE_HASH) return { role: "engine", id: "engine", name: "engine" };
-    const a = await c.env.DB.prepare("SELECT id, name, state FROM agents WHERE credentialHash = ?")
-      .bind(hash)
-      .first<{ id: string; name: string; state: string }>();
+    const db = dbOf(c.env);
+    const [a] = await db
+      .select({ id: agents.id, name: agents.name, state: agents.state })
+      .from(agents)
+      .where(eq(agents.credentialHash, hash));
     if (a?.state === "added") {
-      await sweep(c.env.DB);
-      if ((await move(c.env.DB, "agent", a.id, "FIRST_CALL")) !== "active") return nobody;
+      await sweep(db);
+      if ((await move(db, "agent", a.id, "FIRST_CALL")) !== "active") return nobody;
     }
-    return a === null ? nobody : { role: "agent", id: a.id, name: a.name };
+    return a === undefined ? nobody : { role: "agent", id: a.id, name: a.name };
   }
   const session = getCookie(c, cookieName(c.env));
   if (session === undefined) return nobody;
-  const u = await c.env.DB.prepare(
-    "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.userId WHERE s.hash = ? AND s.expiresAt > ? AND u.state = 'active'",
-  )
-    .bind(await secretHash(session), iso())
-    .first<Caller>();
+  const [u] = await dbOf(c.env)
+    .select({ id: users.id, name: users.name, role: users.role })
+    .from(sessions)
+    .innerJoin(users, eq(users.id, sessions.userId))
+    .where(
+      and(
+        eq(sessions.hash, await secretHash(session)),
+        gt(sessions.expiresAt, iso()),
+        eq(users.state, "active"),
+      ),
+    );
   return u ?? nobody;
 }
 
@@ -390,9 +401,9 @@ export default {
   // hundreds of rows.
   async scheduled(event, env) {
     await watch(env);
-    await sweep(env.DB);
+    await sweep(dbOf(env));
     await tell(env);
     const at = new Date(event.scheduledTime);
-    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) await prune(env.DB);
+    if (at.getUTCHours() === 3 && at.getUTCMinutes() < 5) await prune(dbOf(env));
   },
 } satisfies ExportedHandler<Env>;

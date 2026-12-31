@@ -5,9 +5,12 @@ import { initial } from "@sunshine/shared/machine";
 import type { Message } from "@sunshine/shared/records";
 import type { Phones } from "@sunshine/shared/views";
 import { z } from "zod";
+import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { CHANGED, dbOf } from "./db.ts";
 import { iso, Refusal, type Env } from "./env.ts";
 import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
 import { toDo } from "./reads.ts";
+import { notices, phones, pushes } from "./schema.ts";
 import { move } from "./state.ts";
 
 const APPLE = "https://web.push.apple.com";
@@ -29,10 +32,13 @@ const Phone = z.strictObject({
   privateKey: key(43),
 });
 
-export const list = async (env: Env): Promise<Phones> =>
-  (
-    await env.DB.prepare("SELECT hash FROM phones WHERE state = 'on'").all<{ hash: string }>()
-  ).results.map((p) => p.hash);
+export async function list(env: Env): Promise<Phones> {
+  const on = await dbOf(env)
+    .select({ hash: phones.hash })
+    .from(phones)
+    .where(eq(phones.state, "on"));
+  return on.map((p) => p.hash);
+}
 
 export async function turnOn(env: Env, given: unknown): Promise<void> {
   const p = Phone.safeParse(given);
@@ -41,26 +47,27 @@ export async function turnOn(env: Env, given: unknown): Promise<void> {
   // Never to an address the caller chooses: only ever to Apple.
   if (new URL(endpoint).origin !== APPLE) throw new Refusal(400, "只能推送到苹果的设备");
   const hash = await secretHash(endpoint);
-  const { results } = await env.DB.prepare(
-    `SELECT id FROM (SELECT id, hash, ROW_NUMBER() OVER (ORDER BY createdAt DESC) n FROM phones WHERE state = 'on')
-     WHERE hash = ? OR n >= ?`,
-  )
-    .bind(hash, MOST_PHONES)
-    .all<{ id: string }>();
-  for (const { id } of results) await move(env.DB, "phone", id, "TURNED_OFF");
-  await env.DB.prepare("INSERT INTO phones VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-    .bind(
-      ...[crypto.randomUUID(), hash, endpoint, p256dh, auth],
-      ...[publicKey, privateKey, initial("phone"), iso()],
-    )
-    .run();
+  const db = dbOf(env);
+  // This one, if it was on already, and the oldest of too many.
+  const off = await db.all<{ id: string }>(
+    sql`SELECT id FROM (SELECT id, hash, ROW_NUMBER() OVER (ORDER BY createdAt DESC) n
+          FROM ${phones} WHERE state = 'on')
+        WHERE hash = ${hash} OR n >= ${MOST_PHONES}`,
+  );
+  for (const { id } of off) await move(db, "phone", id, "TURNED_OFF");
+  await db.insert(phones).values({
+    ...{ id: crypto.randomUUID(), hash, endpoint, p256dh, auth, publicKey, privateKey },
+    ...{ state: initial("phone"), createdAt: iso() },
+  });
 }
 
 export async function turnOff(env: Env, hash: unknown): Promise<void> {
-  const id = await env.DB.prepare("SELECT id FROM phones WHERE hash = ? AND state = 'on'")
-    .bind(String(hash))
-    .first<string>("id");
-  if (id !== null) await move(env.DB, "phone", id, "TURNED_OFF");
+  const db = dbOf(env);
+  const on = await db
+    .select({ id: phones.id })
+    .from(phones)
+    .where(and(eq(phones.hash, String(hash)), eq(phones.state, "on")));
+  if (on[0]) await move(db, "phone", on[0].id, "TURNED_OFF");
 }
 
 /** A message as a phone shows it, and the number on the app's icon. Pressed, it leads to the page
@@ -97,17 +104,30 @@ interface Due extends Said {
 
 /** Sends the oldest push that is due. */
 export async function push(env: Env): Promise<void> {
-  const db = env.DB;
-  const p = await db
-    .prepare(
-      `SELECT p.seq, p.id, p.state, p.tries, n.text, n.message, n.count, f.id phone, f.state = 'on' takes,
-         f.endpoint, f.p256dh, f.auth, f.publicKey, f.privateKey
-       FROM pushes p JOIN notices n ON n.id = p.notice JOIN phones f ON f.id = p.phone
-       WHERE p.state IN ('waiting', 'sending') AND p.due <= ? ORDER BY p.seq LIMIT 1`,
-    )
-    .bind(iso())
-    .first<Due>();
-  if (p === null) return;
+  const db = dbOf(env);
+  // Named apart: D1 gives a row by the names of its columns, and three tables have an `id`.
+  const found = await db
+    .select({
+      ...{ seq: pushes.seq, id: pushes.id, state: pushes.state, tries: pushes.tries },
+      ...{ text: notices.text, message: notices.message, count: notices.count },
+      ...{ phone: sql<string>`${phones.id}`.as("phone") },
+      ...{ takes: sql<number>`${phones.state} = 'on'`.as("takes") },
+      ...{ endpoint: phones.endpoint, p256dh: phones.p256dh, auth: phones.auth },
+      ...{ publicKey: phones.publicKey, privateKey: phones.privateKey },
+    })
+    .from(pushes)
+    .innerJoin(notices, eq(notices.id, pushes.notice))
+    .innerJoin(phones, eq(phones.id, pushes.phone))
+    .where(and(inArray(pushes.state, ["waiting", "sending"]), lte(pushes.due, iso())))
+    .orderBy(pushes.seq)
+    .limit(1);
+  const p: Due | undefined = found[0];
+  if (p === undefined) return;
+  const also = (set: Partial<typeof pushes.$inferInsert>) =>
+    db
+      .update(pushes)
+      .set(set)
+      .where(and(eq(pushes.seq, p.seq), CHANGED));
   if (!p.takes) {
     await move(db, "push", p.id, "NO_PHONE");
     return;
@@ -116,16 +136,12 @@ export async function push(env: Env): Promise<void> {
     const tries = p.tries + 1;
     await move(db, "push", p.id, "ERROR", {
       guards: { triesLeft: tries < TRIES },
-      and: db
-        .prepare("UPDATE pushes SET tries = ?, due = ? WHERE seq = ? AND changes() > 0")
-        .bind(tries, iso(Date.now() + 5000 * 4 ** p.tries), p.seq),
+      and: also({ tries, due: iso(Date.now() + 5000 * 4 ** p.tries) }),
     });
   };
   if (p.state === "sending") return failed();
   const mine = await move(db, "push", p.id, "TAKEN", {
-    and: db
-      .prepare("UPDATE pushes SET due = ? WHERE seq = ? AND changes() > 0")
-      .bind(iso(Date.now() + LEASE_MS), p.seq),
+    and: also({ due: iso(Date.now() + LEASE_MS) }),
   });
   if (mine === null) return;
   const status = await send(env, p);
@@ -140,7 +156,7 @@ export async function push(env: Env): Promise<void> {
 /** What Apple answered; 0 when it did not. */
 async function send(env: Env, p: Due): Promise<number> {
   try {
-    const waits = await toDo(env.DB);
+    const waits = await toDo(dbOf(env));
     const { headers: made, body } = await buildPushPayload(
       {
         data: JSON.stringify(shown(messageOf(p), p.count, env.ORIGIN, waits)),

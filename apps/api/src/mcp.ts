@@ -10,11 +10,14 @@ import { readPackage } from "@sunshine/strategy/package";
 import { typesOf } from "@sunshine/strategy/permissions";
 import { MAX_TELLING, REQUEST_SECONDS, Telling } from "@sunshine/shared/requests";
 import { z } from "zod";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { dbOf } from "./db.ts";
 import { iso, Refusal, type Caller, type Env, type Role } from "./env.ts";
 import { GUIDE } from "./guide.ts";
 import { glanced, nudge } from "./line.ts";
 import * as reads from "./reads.ts";
 import { readRequest } from "./requests.ts";
+import { requests, versions } from "./schema.ts";
 
 const Files = z
   .record(z.string().max(60), z.string())
@@ -30,37 +33,49 @@ export async function submit(
   const r = readPackage(files);
   if (!r.ok) throw new Refusal(400, r.problems.join("\n"));
   const { id } = r.manifest;
-  if (
-    base !== "" &&
-    (await env.DB.prepare("SELECT 1 FROM versions WHERE id = ? AND package = ?")
-      .bind(base, id)
-      .first()) === null
-  )
+  const db = dbOf(env);
+  const based = () =>
+    db
+      .select({ id: versions.id })
+      .from(versions)
+      .where(and(eq(versions.id, base), eq(versions.package, id)));
+  if (base !== "" && (await based()).length === 0)
     throw new Refusal(400, `no version ${base} of ${id} to base this on`);
   // Two of one name could not be told apart where the owner approves and signs.
-  const taken = await env.DB.prepare(
-    `SELECT package FROM versions WHERE package != ? AND state IN ('submitted', 'current', 'retired')
-       AND trim(json_extract(json_extract(files, '$."manifest.json"'), '$.name')) = ? LIMIT 1`,
-  )
-    .bind(id, r.manifest.name.trim())
-    .first<string>("package");
-  if (taken !== null)
-    throw new Refusal(409, `the name ${r.manifest.name} is taken by ${taken}; choose another`);
+  const named = sql`trim(json_extract(json_extract(${versions.files}, '$."manifest.json"'), '$.name'))`;
+  const [taken] = await db
+    .select({ package: versions.package })
+    .from(versions)
+    .where(
+      and(
+        ne(versions.package, id),
+        inArray(versions.state, ["submitted", "current", "retired"]),
+        eq(named, r.manifest.name.trim()),
+      ),
+    )
+    .limit(1);
+  if (taken !== undefined)
+    throw new Refusal(
+      409,
+      `the name ${r.manifest.name} is taken by ${taken.package}; choose another`,
+    );
   // Written once for both: a package may be 384 KB, and a request has 10 ms.
   const whole = canonical(files);
   const hash = hex(await sha256(utf8(whole)));
-  await env.DB.prepare(
-    `INSERT INTO versions (id, package, type, n, hash, author, base, note, files, createdAt, state)
-     SELECT ?1 || '@' || n, ?1, 'strategy', n, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM versions WHERE package = ?1) WHERE true
-     ON CONFLICT DO NOTHING`,
-  )
-    .bind(id, hash, author, base, note, whole, iso(), initial("packageVersion"))
-    .run();
+  // Numbered where it is stored: two handed in at once are never one number.
+  await db.run(
+    sql`INSERT INTO ${versions} (id, package, type, n, hash, author, base, note, files, createdAt, state)
+        SELECT ${id} || '@' || n, ${id}, 'strategy', n, ${hash}, ${author}, ${base}, ${note}, ${whole},
+          ${iso()}, ${initial("packageVersion")}
+        FROM (SELECT COALESCE(MAX(n), 0) + 1 n FROM ${versions} WHERE package = ${id}) WHERE true
+        ON CONFLICT DO NOTHING`,
+  );
   await nudge(env);
-  const v = await env.DB.prepare("SELECT id, state FROM versions WHERE package = ? AND hash = ?")
-    .bind(id, hash)
-    .first<{ id: string; state: string }>();
-  if (v === null)
+  const [v] = await db
+    .select({ id: versions.id, state: versions.state })
+    .from(versions)
+    .where(and(eq(versions.package, id), eq(versions.hash, hash)));
+  if (v === undefined)
     throw new Refusal(409, "another version was submitted at the same moment; send it again");
   return {
     version: v.id,
@@ -84,11 +99,12 @@ async function tell(
   const telling = Telling.parse({
     ...{ id, kind: "tell", target, from, action, message, expiresAt: deadline },
   });
-  await env.DB.prepare(
-    "INSERT INTO requests (id, kind, target, request, state, deadline, createdAt) VALUES (?, 'tell', ?, ?, ?, ?, ?)",
-  )
-    .bind(id, target, JSON.stringify(telling), initial("request"), deadline, iso())
-    .run();
+  await dbOf(env)
+    .insert(requests)
+    .values({
+      ...{ id, kind: "tell", target, request: JSON.stringify(telling) },
+      ...{ state: initial("request"), deadline, createdAt: iso() },
+    });
   await nudge(env);
   for (let i = 0; i < 12; i++) {
     await new Promise((done) => setTimeout(done, 1000));

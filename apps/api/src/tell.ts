@@ -1,13 +1,15 @@
 import type { Message } from "@sunshine/shared/records";
+import { and, eq, sql, type SQL } from "drizzle-orm";
+import { CHANGED, dbOf, first, type Db } from "./db.ts";
 import { iso, type Env } from "./env.ts";
 import { isQuiet, messageOf, titleOf, type Said } from "./messages.ts";
 import { push } from "./push.ts";
+import { engineLink, notices, pushes } from "./schema.ts";
 import { move } from "./state.ts";
 
 const TRIES = 6;
 /** Longer than a message can take; one still on its way then was lost with the call that sent it. */
 const LEASE_MS = 60_000;
-const DUE = "state IN ('pending', 'retrying', 'sending') AND due <= ?1";
 
 const MARK = { sign: "✍️", review: "📝", good: "✅", bad: "⚠️", says: "💬", note: "ℹ️" };
 /** Telegram folds a longer quotation until it is pressed. */
@@ -36,7 +38,7 @@ export function formatted(m: Message, count: number, origin: string): object {
   };
 }
 
-interface Due extends Said {
+type Due = Said & {
   seq: number;
   id: string;
   state: string;
@@ -44,15 +46,19 @@ interface Due extends Said {
   tries: number;
   later: number | null;
   over: number;
-}
+};
 
+/** The messages that are to be sent by now. */
+const due = (now: string): SQL =>
+  sql`state IN ('pending', 'retrying', 'sending') AND due <= ${now}`;
 /** Asks whether `tell` has anything to do. */
-export const anyDue = (db: D1Database): D1PreparedStatement =>
-  db
-    .prepare(
-      `SELECT 1 FROM notices WHERE ${DUE} UNION ALL SELECT 1 FROM pushes WHERE state IN ('waiting', 'sending') AND due <= ?1 LIMIT 1`,
-    )
-    .bind(iso());
+export function anyDue(db: Db) {
+  const now = iso();
+  return db.all<{ due: number }>(
+    sql`SELECT 1 due FROM ${notices} WHERE ${due(now)}
+        UNION ALL SELECT 1 FROM ${pushes} WHERE state IN ('waiting', 'sending') AND due <= ${now} LIMIT 1`,
+  );
+}
 
 /**
  * Sends the owner the oldest message that is due. One at a time: Telegram takes about one a second
@@ -60,27 +66,29 @@ export const anyDue = (db: D1Database): D1PreparedStatement =>
  * With it goes one push, first: it is what brings the owner here.
  */
 export async function tell(env: Env): Promise<void> {
-  const db = env.DB;
+  const db = dbOf(env);
   for (let i = 0; i < 3; i++) {
-    const n = await db
-      .prepare(
-        `SELECT seq, id, text, message, state, count, tries,
-           (SELECT MIN(seq) FROM notices x WHERE x.state = 'pending' AND x.about = n.about AND x.seq > n.seq) later,
-           about = 'engineLink' AND (SELECT state FROM engineLink WHERE id = 'engine') = 'online'
-             AND id LIKE 'gone-%' over
-         FROM notices n WHERE ${DUE} ORDER BY seq LIMIT 1`,
-      )
-      .bind(iso())
-      .first<Due>();
+    const n = await first<Due>(
+      db,
+      sql`SELECT seq, id, text, message, state, count, tries,
+            (SELECT MIN(seq) FROM ${notices} x
+              WHERE x.state = 'pending' AND x.about = n.about AND x.seq > n.seq) later,
+            about = 'engineLink' AND (SELECT state FROM ${engineLink} WHERE id = 'engine') = 'online'
+              AND id LIKE 'gone-%' over
+          FROM ${notices} n WHERE ${due(iso())} ORDER BY seq LIMIT 1`,
+    );
     if (n === null) return push(env);
+    const also = (set: Partial<typeof notices.$inferInsert> | { count: SQL }, seq: number) =>
+      db
+        .update(notices)
+        .set(set)
+        .where(and(eq(notices.seq, seq), CHANGED));
     const failed = () => {
       const tries = n.tries + 1;
       const wait = Math.min(600, 5 * 4 ** n.tries) * 1000;
       return move(db, "notice", n.id, "ERROR", {
         guards: { triesLeft: tries < TRIES },
-        and: db
-          .prepare("UPDATE notices SET tries = ?, due = ? WHERE seq = ? AND changes() > 0")
-          .bind(tries, iso(Date.now() + wait), n.seq),
+        and: also({ tries, due: iso(Date.now() + wait) }, n.seq),
       });
     };
     if (n.state === "sending") {
@@ -89,15 +97,11 @@ export async function tell(env: Env): Promise<void> {
       await move(db, "notice", n.id, "OVER");
     } else if (n.state === "pending" && n.later !== null) {
       await move(db, "notice", n.id, "REPEATED", {
-        and: db
-          .prepare("UPDATE notices SET count = count + ? WHERE seq = ? AND changes() > 0")
-          .bind(n.count, n.later),
+        and: also({ count: sql`count + ${n.count}` }, n.later),
       });
     } else {
       const mine = await move(db, "notice", n.id, "TAKEN", {
-        and: db
-          .prepare("UPDATE notices SET due = ? WHERE seq = ? AND changes() > 0")
-          .bind(iso(Date.now() + LEASE_MS), n.seq),
+        and: also({ due: iso(Date.now() + LEASE_MS) }, n.seq),
       });
       if (mine === null) return;
       // After repeats this call has asked enough, and the engine makes the next within seconds.

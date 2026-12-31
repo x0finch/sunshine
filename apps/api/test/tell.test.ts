@@ -5,6 +5,7 @@ import { MACHINES } from "@sunshine/shared/machine";
 import type { NoticeRecord } from "@sunshine/shared/records";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vite-plus/test";
 import type { Env } from "../src/env.ts";
+import { dbOf } from "../src/db.ts";
 import { sweep } from "../src/state.ts";
 import { tell } from "../src/tell.ts";
 import { ORIGIN, setUp, start, sync, TELEGRAM, type Session, type Worker } from "./worker.ts";
@@ -25,12 +26,13 @@ const telegram = createServer((request, response) => {
   });
 });
 let env: Env;
-const db = () => w.db as unknown as D1Database;
+const d1 = () => w.db as unknown as D1Database;
+const db = () => dbOf({ DB: d1() });
 beforeAll(async () => {
   await new Promise<void>((up) => telegram.listen(0, "127.0.0.1", up));
   const url = `http://127.0.0.1:${(telegram.address() as AddressInfo).port}`;
   w = await start(url);
-  env = { ...TELEGRAM, ORIGIN, TELEGRAM_URL: url, DB: db() } as Env;
+  env = { ...TELEGRAM, ORIGIN, TELEGRAM_URL: url, DB: d1() } as Env;
   owner = await setUp(w);
 });
 afterAll(async () => {
@@ -38,8 +40,8 @@ afterAll(async () => {
   telegram.close();
 });
 beforeEach(async () => {
-  await db().prepare("DELETE FROM notices").run();
-  await db().prepare("UPDATE engineLink SET state = 'online'").run();
+  await d1().prepare("DELETE FROM notices").run();
+  await d1().prepare("UPDATE engineLink SET state = 'online'").run();
   said = [];
   down = false;
 });
@@ -59,9 +61,9 @@ const at = (ms: number) => new Date(Date.now() + ms).toISOString();
 const shown = async () =>
   (await (await w.call("/api/notices", { as: owner })).json()) as NoticeRecord[];
 const state = (id: string) =>
-  db().prepare("SELECT state FROM notices WHERE id = ?").bind(id).first<string>("state");
+  d1().prepare("SELECT state FROM notices WHERE id = ?").bind(id).first<string>("state");
 const waited = (ms: number) =>
-  db()
+  d1()
     .prepare("UPDATE notices SET due = strftime('%Y-%m-%dT%H:%M:%fZ', due, ?)")
     .bind(`-${ms / 1000} seconds`)
     .run();
@@ -71,7 +73,7 @@ const minute = async () => {
   await tell(env);
 };
 const silent = async () => {
-  await db().prepare("UPDATE engineLink SET lastSeen = ?").bind(at(-60_000)).run();
+  await d1().prepare("UPDATE engineLink SET lastSeen = ?").bind(at(-60_000)).run();
   await minute();
 };
 
@@ -197,7 +199,7 @@ it("a message Telegram never takes is given up and shown so", async () => {
 
 it("two calls at once send a message once", async () => {
   await sync(w);
-  await db()
+  await d1()
     .prepare(
       "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES ('x', 'alert', 0, '一次', 'pending', ?1, ?1)",
     )
@@ -208,7 +210,7 @@ it("two calls at once send a message once", async () => {
 });
 
 it("one whose sending was cut off is sent again", async () => {
-  await db()
+  await d1()
     .prepare(
       "INSERT INTO notices (id, topic, asks, text, state, at, due) VALUES ('cut', 'alert', 0, '断了', 'sending', ?1, ?1)",
     )
@@ -261,7 +263,7 @@ it("an engine back within a moment is no news at all", async () => {
 });
 
 it("above, a message took every turn it has", async () => {
-  const { results } = await db()
+  const { results } = await d1()
     .prepare(
       "SELECT DISTINCT fromState || ' ' || event || ' ' || toState turn FROM transitions WHERE machine = 'notice'",
     )
