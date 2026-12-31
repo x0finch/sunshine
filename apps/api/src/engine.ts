@@ -133,9 +133,12 @@ export async function sync(
     for (const u of uploads)
       if (u.kind === "answer") await finish(env, u.data.id, u.data.ok, u.data.text);
   }
-  // D1 counts every row written, and the engine calls every second or two.
+  // D1 counts every row written, and the engine calls every second or two. On its line it shows that
+  // it is there without this.
   await db
-    .prepare("UPDATE engineLink SET lastSeen = ?1 WHERE id = 'engine' AND lastSeen < ?2")
+    .prepare(
+      "UPDATE engineLink SET lastSeen = ?1 WHERE id = 'engine' AND linked = 0 AND lastSeen < ?2",
+    )
     .bind(iso(), iso(Date.now() - BEAT_MS / 3))
     .run();
   if ((await db.prepare("SELECT state FROM engineLink").first<string>("state")) === "offline")

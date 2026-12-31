@@ -53,6 +53,7 @@ type Vars = Omit<Env, "DB" | "HUB">;
 const HUB = {
   getByName: () => ({
     nudge: () => Promise.resolve(0),
+    check: () => Promise.resolve(0),
     fetch: () => Promise.resolve(new Response(null, { status: 426 })),
   }),
 } as unknown as Env["HUB"];

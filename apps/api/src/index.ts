@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { sync } from "./engine.ts";
 import { iso, Refusal, type App, type Caller, type Env, type Role } from "./env.ts";
-import { join } from "./line.ts";
+import { join, watch } from "./line.ts";
 import { mcp } from "./mcp.ts";
 import * as passkeys from "./passkeys.ts";
 import * as phones from "./push.ts";
@@ -376,6 +376,7 @@ for (const r of ROUTES) {
 export default {
   fetch: app.fetch,
   async scheduled(_event, env) {
+    await watch(env);
     await sweep(env.DB);
     await tell(env);
     await prune(env.DB);

@@ -13,9 +13,9 @@ export interface OwnerKey {
 /** How fast it goes, in seconds; what the engine does does not depend on it. */
 export const PACE = {
   sync: 1.5,
-  /** How often it asks while the frontend can tell it by itself that there is something. Often
-   * enough still for the frontend to see that it is there. */
-  linked: 10,
+  /** How often it asks while the frontend can tell it by itself that there is something: only to find
+   * what it was not told of. That it is there the line shows. */
+  linked: 60,
   /** How often it asks over its line whether the frontend is there, and how long it waits for the
    * answer. */
   ping: 25,

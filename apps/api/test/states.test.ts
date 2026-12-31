@@ -52,7 +52,7 @@ const PUT = {
       )
       .bind(id, state, PAST, PAST),
   engineLink: (id: string, state: string) =>
-    db().prepare("INSERT INTO engineLink VALUES (?, ?, '')").bind(id, state),
+    db().prepare("INSERT INTO engineLink (id, state, lastSeen) VALUES (?, ?, '')").bind(id, state),
   notice: (id: string, state: string) =>
     db()
       .prepare(

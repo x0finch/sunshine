@@ -109,7 +109,7 @@ export async function sweep(db: D1Database, at = Date.now()): Promise<void> {
       .prepare("SELECT id FROM agents WHERE state = 'added' AND deadline < ? LIMIT 1")
       .bind(iso(at)),
     db
-      .prepare("SELECT id FROM engineLink WHERE state = 'online' AND lastSeen < ?")
+      .prepare("SELECT id FROM engineLink WHERE state = 'online' AND linked = 0 AND lastSeen < ?")
       .bind(iso(at - BEAT_MS)),
   ]);
   for (const r of requests!.results) await move(db, "request", r.id, "DEADLINE");

@@ -65,7 +65,10 @@ export async function board(env: Env): Promise<Board> {
   await sweep(env.DB);
   const db = env.DB;
   const [link, engine, strategies, orders, signed, versions, stop, known] = await db.batch([
-    db.prepare("SELECT state, lastSeen FROM engineLink"),
+    // On its line the engine is there now, whenever it last called.
+    db
+      .prepare("SELECT state, CASE WHEN linked THEN ? ELSE lastSeen END lastSeen FROM engineLink")
+      .bind(iso()),
     db.prepare("SELECT data FROM records WHERE kind = 'engine'"),
     // What each has is for its own page: together they would be megabytes every few seconds.
     db.prepare(

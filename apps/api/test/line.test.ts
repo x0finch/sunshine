@@ -1,5 +1,6 @@
 // The engine's line: who may open one, and what is said over it.
 import { LINE } from "@sunshine/shared/link";
+import type { Board } from "@sunshine/shared/views";
 import { afterAll, beforeAll, expect, it } from "vite-plus/test";
 import { looker } from "../../../packages/strategy/test/samples.ts";
 import {
@@ -9,6 +10,7 @@ import {
   request,
   setUp,
   start,
+  sync,
   tool,
   type Session,
   type Worker,
@@ -73,4 +75,65 @@ it("the engine is told at once of what waits for it, and of nothing that does no
   await first.hears(LINE.nudge, 3);
   expect(second.heard.filter((h) => h === LINE.nudge)).toHaveLength(2);
   first.ws!.close();
+});
+
+const OLD = "2026-01-01T00:00:00.000Z";
+const link = () =>
+  w.db
+    .prepare("SELECT state, linked, lastSeen FROM engineLink")
+    .first<{ state: string; linked: number; lastSeen: string }>();
+const shown = async () =>
+  ((await (await w.call("/api/board", { as: owner })).json()) as Board).link;
+const until = async (what: () => Promise<boolean>): Promise<void> => {
+  for (let i = 0; i < 100 && !(await what()); i++)
+    await new Promise((done) => setTimeout(done, 20));
+  expect(await what()).toBe(true);
+};
+
+it("on its line the engine is there without calling, and after it has as long as it always had", async () => {
+  await w.db
+    .prepare("UPDATE engineLink SET state = 'offline', linked = 0, lastSeen = ?")
+    .bind(OLD)
+    .run();
+  const open = await line();
+  expect(await link()).toMatchObject({ state: "online", linked: 1 });
+  // However long ago it called: nothing is written down of its calls, and it is not taken for gone.
+  await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(OLD).run();
+  await sync(w);
+  expect((await link())!.lastSeen).toBe(OLD);
+  const now = await shown();
+  expect(now.state).toBe("online");
+  expect(Date.now() - Date.parse(now.lastSeen)).toBeLessThan(5000);
+  // The line ends: there since just now, and gone when it does not call in time.
+  open.ws!.close(1000, "done");
+  await until(async () => (await link())!.linked === 0);
+  expect(Date.now() - Date.parse((await link())!.lastSeen)).toBeLessThan(5000);
+  expect((await shown()).state).toBe("online");
+  await w.db.prepare("UPDATE engineLink SET lastSeen = ?").bind(OLD).run();
+  expect((await shown()).state).toBe("offline");
+  // A line taken anew brings it back at once.
+  const again = await line();
+  expect((await shown()).state).toBe("online");
+  again.ws!.close();
+  await until(async () => (await link())!.linked === 0);
+});
+
+it("a line that gives no sign of life is ended, and one that is not there counts for none", async () => {
+  const hubs = await w.mf.getDurableObjectNamespace("HUB");
+  const hub = hubs.get(hubs.idFromName("engine")) as unknown as {
+    check(at: number): Promise<number>;
+  };
+  // The lines of before have ended.
+  await until(async () => (await hub.check(Date.now())) === 0);
+  const silent = await line();
+  expect(await hub.check(Date.now())).toBe(1);
+  // One that answers is kept, however long it has been there.
+  silent.ws!.send(LINE.ping);
+  await silent.hears(LINE.pong, 1);
+  expect(await hub.check(Date.now() + LINE.silentMs - 5000)).toBe(1);
+  expect(await hub.check(Date.now() + LINE.silentMs + 5000)).toBe(0);
+  // Written down as a line although there is none: the minute's look sets that right.
+  await w.db.prepare("UPDATE engineLink SET linked = 1").run();
+  await (await w.mf.getWorker()).scheduled({ cron: "* * * * *" });
+  expect((await link())!.linked).toBe(0);
 });

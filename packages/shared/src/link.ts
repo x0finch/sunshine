@@ -7,4 +7,7 @@ export const LINE = {
   /** The engine: are you there; and the answer. */
   ping: "ping",
   pong: "pong",
+  /** A line that answered no sign of life for this long has nobody at its other end, in
+   * milliseconds. The engine gives one every 25 seconds. */
+  silentMs: 60_000,
 } as const;
