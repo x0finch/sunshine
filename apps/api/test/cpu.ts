@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cases, fill, type Call } from "./load.ts";
-import { record, replay, requestOf, type Tape } from "./replay.ts";
+import { record, replay, requestOf, started, type Tape } from "./replay.ts";
 import { BETTER_AUTH_SECRET, ORIGIN, PUSH_URL, SETUP_HASH, start, TELEGRAM } from "./worker.ts";
 
 const vars = {
@@ -25,6 +25,8 @@ const used = (since: NodeJS.CpuUsage) => {
 if (process.argv[2] === "--first") {
   const { call, tape } = JSON.parse(readFileSync(FILE, "utf8")) as { call: Call; tape: Tape };
   const request = requestOf(call);
+  // As where it is deployed: what the Worker builds at its start is not its first call's to pay.
+  await started(tape, vars);
   const before = process.cpuUsage();
   await replay(tape, vars, request);
   console.log(used(before));

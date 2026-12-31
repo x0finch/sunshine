@@ -121,9 +121,17 @@ jobs:
           jq -n --arg s "$(hash "$SETUP_CODE")" \
             '{SETUP_HASH: $s, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET, TELEGRAM_TOKEN: env.TELEGRAM_TOKEN}' \
             > "$RUNNER_TEMP/secrets.json"
+          # Before the database is touched: Cloudflare is given this Worker and takes it or not, by its
+          # size and by what it does where it starts. It is uploaded and serves nobody yet; the
+          # deploy below is what puts it in the place of the one that runs. A migration may drop what
+          # that one reads, so one that could not follow it is found out here.
+          bunx wrangler versions upload --secrets-file "$RUNNER_TEMP/secrets.json" \
+            --var "RP_ID:$CONSOLE_HOST" --var "ORIGIN:https://$CONSOLE_HOST" \
+            --var "TELEGRAM_CHAT:$TELEGRAM_CHAT" --message "checked before the migrations of $GITHUB_SHA"
           # Where the database stands before this release changes it. To go back: restore it to this
           # point (`wrangler d1 time-travel restore sunshine --bookmark=…`) and release the commit
-          # before. A migration may drop what the Worker before it reads.
+          # before. Of a release run again after one that failed, the point to go back to is the one
+          # the failed run printed: by this one the migrations may be applied already.
           bunx wrangler d1 time-travel info sunshine
           bunx wrangler d1 migrations apply sunshine --remote
           # Statements are sent as a command, not as a file: wrangler imports a file, and the database
