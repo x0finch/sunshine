@@ -328,8 +328,7 @@ export const ROUTES: Route[] = (
       run: async (c) =>
         c.json(await sync(c.env, await c.req.text(), (work) => c.executionCtx.waitUntil(work))),
     },
-    // What the engine keeps here: it reads it back when it starts, and brings over once what an engine
-    // before it kept on its own disk (kept.ts).
+    // What the engine keeps here: it reads it back when it starts (kept.ts).
     {
       method: "post",
       path: "/engine/begin",
@@ -376,26 +375,6 @@ export const ROUTES: Route[] = (
           most,
         );
         return c.json(page);
-      },
-    },
-    {
-      method: "post",
-      path: "/engine/bring",
-      roles: ["engine"],
-      run: async (c) => {
-        const text = await c.req.text();
-        await keeping.bring(c.env, text);
-        return c.json({});
-      },
-    },
-    {
-      method: "post",
-      path: "/engine/brought",
-      roles: ["engine"],
-      run: async (c) => {
-        const text = await c.req.text();
-        await keeping.brought(c.env, text);
-        return c.json({});
       },
     },
     {

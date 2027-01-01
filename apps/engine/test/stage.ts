@@ -1,16 +1,8 @@
 // The engine as it runs, between a stand-in for OKX and one for the frontend. The owner's phone is
 // played by its keys: a passkey, the trade key and the seal.
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
-import {
-  createHash,
-  createPrivateKey,
-  generateKeyPairSync,
-  randomBytes,
-  sign,
-  type KeyObject,
-} from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from "node:crypto";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -26,7 +18,6 @@ import type { StoredThing, SyncBody } from "@sunshine/shared/records";
 import { keyBinding, type Assertion, type Sealed } from "@sunshine/shared/requests";
 import { seal } from "@sunshine/shared/seal";
 import { Engine } from "../src/app.ts";
-import { jwkOf } from "../src/keys/seal.ts";
 import { Config, PACE } from "../src/config.ts";
 import type { Package } from "../src/store/store.ts";
 import { iso } from "../src/util.ts";
@@ -217,8 +208,6 @@ class Frontend {
   readonly #records = new Map<string, Upload>();
   /** The number of the engine that started last; only its calls are taken. */
   generation = 0;
-  /** Whether what an engine kept on its own disk came over. */
-  imported = false;
   /** What the engine keeps here, by `machine/id`, the latest of each. */
   readonly kept = new Map<string, { thing: StoredThing; rev: number }>();
   /** To which engine each request was handed, by its number. */
@@ -260,8 +249,7 @@ class Frontend {
       const given = (raw ? JSON.parse(raw) : {}) as Json;
       // Of an engine another started after, nothing is taken.
       const own = (given.generation ?? 0) === this.generation;
-      if ((syncs || url.pathname.startsWith("/engine/bring")) && !own)
-        return void r.writeHead(409).end();
+      if (syncs && !own) return void r.writeHead(409).end();
       const answer = this.#answer(url, given);
       if (answer === undefined) return void r.writeHead(404).end();
       if (syncs && this.lose > 0) {
@@ -320,23 +308,11 @@ class Frontend {
           const more = page.length < newestFirst.length;
           return { points: page, next: more ? `at:${page.at(-1)![0]}` : null };
         }
-      case "/engine/bring":
-        for (const t of (given.things ?? []) as StoredThing[]) {
-          const spoilt = this.spoil && t.machine === "exchangeKey";
-          const thing = spoilt ? { ...t, state: "dead" } : t;
-          this.kept.set(`${t.machine}/${t.id}`, { thing, rev: 0 });
-        }
-        return {};
-      case "/engine/brought":
-        this.imported = true;
-        return {};
       default:
         return undefined;
     }
   }
 
-  /** What it is brought over from a disk is spoilt on the way: one thing is not as it was. */
-  spoil = false;
   /** Has this request be one that was handed to an engine before the one that runs. */
   handBefore(id: string): void {
     this.#handed.set(id, this.generation - 1);
@@ -378,7 +354,6 @@ class Frontend {
       .map((t) => ({ id: t.id, event: t.event, to: t.to }));
     return {
       generation: this.generation,
-      imported: this.imported,
       counters: {
         order: numbers(things.filter((t) => t.machine === "order").map((t) => t.id)),
         notice: numbers(this.of("notice").map((n) => String(n.id).slice(1))),
@@ -462,32 +437,6 @@ class Frontend {
     return found;
   }
 }
-
-const OLD_SCHEMA = `
-CREATE TABLE IF NOT EXISTS things (
-  machine TEXT NOT NULL, id TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL,
-  PRIMARY KEY (machine, id)
-) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS things_state ON things (machine, state);
-CREATE TABLE IF NOT EXISTS history (
-  machine TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL,
-  fromState TEXT NOT NULL, toState TEXT NOT NULL, at TEXT NOT NULL,
-  PRIMARY KEY (machine, id, seq)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS packages (
-  seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, package TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS outbox (
-  rev INTEGER PRIMARY KEY AUTOINCREMENT, state TEXT NOT NULL, kind TEXT NOT NULL,
-  id TEXT NOT NULL, data TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS outbox_id ON outbox (kind, id);
-CREATE TABLE IF NOT EXISTS points (
-  strategy TEXT NOT NULL, field TEXT NOT NULL, at TEXT NOT NULL, value REAL NOT NULL,
-  PRIMARY KEY (strategy, field, at)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
-`;
 
 /** Those that need no passkey: they only stop something. */
 const PLAIN = ["rejectOrder", "rejectVersion", "ban", "stop", "rename", "removeKey"];
@@ -597,43 +546,6 @@ export class Stage {
         throw new Error(`did not happen in ${seconds}s: ${String(what)}`);
       await Bun.sleep(30);
     }
-  }
-
-  /** Has it all be as an engine of before this one kept it: on its own disk, with a key of its own in
-   * `seal.key`, and nothing at the frontend but what it told. The engine started next brings it over. */
-  toOldDisk(): void {
-    const db = new Database(join(this.config.data, "engine.db"));
-    db.exec(OLD_SCHEMA);
-    for (const { thing: t } of this.front.kept.values())
-      db.query("INSERT INTO things VALUES (?, ?, ?, ?)").run(
-        t.machine,
-        t.id,
-        t.state,
-        JSON.stringify(t.data),
-      );
-    for (const t of this.front.of("transition"))
-      db.query("INSERT OR IGNORE INTO history VALUES (?, ?, ?, ?, ?, ?, ?)").run(
-        ...[t.machine, t.id, t.seq, t.event, t.from, t.to, t.at],
-      );
-    for (const p of this.front.packages)
-      db.query("INSERT INTO packages VALUES (?, ?, ?, ?)").run(
-        p.seq,
-        p.id,
-        p.package,
-        JSON.stringify(p),
-      );
-    for (const p of this.front.points)
-      db.query("INSERT OR IGNORE INTO points VALUES (?, ?, ?, ?)").run(
-        p.strategy,
-        p.name,
-        p.at,
-        p.value,
-      );
-    db.close();
-    const pem = createPrivateKey({ key: jwkOf(this.config.token), format: "jwk" });
-    writeFileSync(join(this.config.data, "seal.key"), pem.export({ type: "pkcs8", format: "pem" }));
-    this.front.kept.clear();
-    this.front.imported = false;
   }
 
   /** Ends the engine and starts it again, until the trader is there anew. */

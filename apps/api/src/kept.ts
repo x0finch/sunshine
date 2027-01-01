@@ -1,10 +1,9 @@
-// What the engine keeps here, and only here: the methods by which it reads it back when it starts and
-// brings over, once, what an engine before it kept on its own disk. Only the engine calls them.
-import type { BeginAnswer, CoursePage, PointMinute, StoredThing } from "@sunshine/shared/records";
+// What the engine keeps here, and only here: the methods by which it reads it back when it starts.
+// Only the engine calls them, but for the course of a figure, which a strategy's page reads too.
+import type { BeginAnswer, CoursePage } from "@sunshine/shared/records";
 import { sql, type SQL } from "drizzle-orm";
-import { dbOf, first, type Db } from "./db.ts";
-import { iso, Refusal, type Env } from "./env.ts";
-import { keepMinutes, soundMinute } from "./minutes.ts";
+import { dbOf, type Db } from "./db.ts";
+import type { Env } from "./env.ts";
 import {
   engineGeneration,
   engineThings,
@@ -237,87 +236,6 @@ async function minutesPage(
     found.push(...inWindow.reverse());
   }
   return { points: found, oldest, ended };
-}
-
-/** What an engine before brings over from its own disk, a part at a time: what it kept, how its
- * things went and the last week of its figures. Only while nothing was brought over yet, and only
- * from the engine that may call. */
-export interface Brought {
-  generation: number;
-  things?: StoredThing[];
-  transitions?: {
-    machine: string;
-    id: string;
-    seq: number;
-    event: string;
-    from: string;
-    to: string;
-    at: string;
-  }[];
-  minutes?: PointMinute[];
-}
-export async function bring(env: Env, text: string): Promise<void> {
-  const given = parse(text);
-  const db = dbOf(env);
-  await open(db, given.generation);
-  const list = (of: unknown[] | undefined) => JSON.stringify(of ?? []);
-  const minutes = (given.minutes ?? []).filter((m) => soundMinute(m));
-  const f = (path: string) => sql.raw(`j.value ->> '$.${path}'`);
-  await db.batch([
-    db.run(
-      sql`INSERT INTO ${engineThings}
-          SELECT ${f("machine")}, ${f("id")}, ${f("state")}, j.value -> '$.data', 0,
-            COALESCE(${f("steps")}, 0)
-          FROM json_each(${list(given.things)}) j WHERE true
-          ON CONFLICT DO UPDATE SET state = excluded.state, data = excluded.data, rev = 0,
-            steps = excluded.steps
-          WHERE excluded.state != state OR excluded.data != data OR excluded.steps != steps`,
-    ),
-    db.run(
-      sql`INSERT OR IGNORE INTO ${transitions}
-          SELECT ${f("machine")}, ${f("id")}, ${f("seq")}, ${f("event")}, ${f("from")}, ${f("to")}, ${f("at")}
-          FROM json_each(${list(given.transitions)}) j`,
-    ),
-    db.run(
-      // As the engine's own minutes are kept; a minute that is not sound is left out.
-      keepMinutes(
-        sql`SELECT ${f("strategy")}, ${f("name")}, ${f("minute")}, j.value -> '$.points'
-          FROM json_each(${list(minutes)}) j WHERE true`,
-      ),
-    ),
-  ]);
-}
-
-/** What was brought over is all there: from now on it is not brought again. */
-export async function brought(env: Env, text: string): Promise<void> {
-  const given = parse(text);
-  const db = dbOf(env);
-  await open(db, given.generation);
-  await db.run(
-    sql`UPDATE ${engineGeneration} SET importedAt = ${iso()} WHERE id = 'engine' AND importedAt IS NULL`,
-  );
-}
-
-function parse(text: string): Brought {
-  let given: unknown;
-  try {
-    given = JSON.parse(text);
-  } catch {
-    throw new Refusal(400, "not JSON");
-  }
-  const { generation } = Object(given) as { generation?: unknown };
-  if (!Number.isSafeInteger(generation)) throw new Refusal(400, "no generation");
-  return given as Brought;
-}
-
-/** Raises unless the caller is the engine that may call and nothing was brought over yet. */
-async function open(db: Db, generation: number): Promise<void> {
-  const row = await first<{ generation: number; importedAt: string | null }>(
-    db,
-    sql`SELECT generation, importedAt FROM ${engineGeneration} WHERE id = 'engine'`,
-  );
-  if (row?.generation !== generation) throw new Refusal(409, "another engine took over");
-  if (row.importedAt !== null) throw new Refusal(409, "it was brought over already");
 }
 
 const split = (key: string): [string, string] | [] => {

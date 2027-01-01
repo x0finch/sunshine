@@ -59,48 +59,6 @@ test("the key is the credential's own: the same for it, another for another", as
   const opened = await one.open(sealed, bound);
   expect(opened).toEqual({ secret: "x" });
   await expect(other.open(sealed, bound)).rejects.toThrow();
-  // What was sealed to an engine before is sealed anew to this one's key, for the same.
-  const toOther = await seal(other.public, { secret: "y" }, bound);
-  const moved = await other.moveTo(one, toOther, bound);
-  const movedOpened = await one.open(moved, bound);
-  expect(movedOpened).toEqual({ secret: "y" });
-  await expect(one.open(moved, new Uint8Array([9]))).rejects.toThrow();
-});
-
-play(
-  "what an engine before kept on its disk comes over once, keys and all, and is used",
-  async (s) => {
-    await s.trading();
-    const o = await s.buy();
-    await s.crash();
-    s.toOldDisk();
-    await s.up();
-    expect(s.front.imported).toBe(true);
-    // The keys it sealed open with this engine's key: the order is signed and sent.
-    const waiting = await s.order("waiting");
-    const signed = await s.sign(waiting);
-    expect(signed).toMatchObject(DONE);
-    const filled = await s.order("filled");
-    expect(filled.id).toBe(o.id);
-    // Not brought over again.
-    await s.restart();
-    expect(s.front.imported).toBe(true);
-  },
-);
-
-play("what does not come over as it was on the disk counts as not brought over", async (s) => {
-  await s.trading();
-  await s.crash();
-  s.toOldDisk();
-  s.front.spoil = true;
-  const starting = s.up();
-  await s.until(() => s.front.generation >= 3);
-  expect(s.front.imported).toBe(false);
-  // Once it comes over as it was, the engine starts with it.
-  s.front.spoil = false;
-  await starting;
-  expect(s.front.imported).toBe(true);
-  await s.until(() => s.trader.state === "running");
 });
 
 /** An order signed and sent, and the power gone before the frontend heard that it was: what the
@@ -161,23 +119,6 @@ play(
     expect(s.okx.sent).toHaveLength(1);
   },
 );
-
-play("what never comes over as it was is tried ten times and no more", async (s) => {
-  await s.trading();
-  await s.crash();
-  s.toOldDisk();
-  s.front.spoil = true;
-  const before = s.front.generation;
-  void s.up().catch(() => {});
-  await s.until(() => s.front.generation >= before + 10);
-  await Bun.sleep(1500);
-  const tried = s.front.generation;
-  await Bun.sleep(1500);
-  // It stopped trying after ten, and asks D1 nothing more.
-  expect(s.front.generation).toBe(tried);
-  expect(tried - before).toBe(10);
-  expect(s.front.imported).toBe(false);
-});
 
 play(
   "a figure's course is read from the frontend once, and what comes after is added to it",
