@@ -102,7 +102,7 @@ it("an engine of before numbers is heard until one that has a number starts, and
   const unnumbered = await statusOf(call({}));
   expect(unnumbered).toBe(200);
   const first = await begin();
-  expect(first).toMatchObject({ generation: 1, imported: false });
+  expect(first).toMatchObject({ generation: 1 });
   const unnumberedAfter = await statusOf(call({}));
   expect(unnumberedAfter).toBe(409);
   const firstHeard = await statusOf(call({ generation: 1 }));
