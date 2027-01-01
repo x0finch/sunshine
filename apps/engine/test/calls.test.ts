@@ -101,7 +101,7 @@ play("V5 a call the engine stopped in is kept as cut short, not as running", asy
   s.shift += 60;
   // Counted as begun where it is kept, and never ended.
   const kept = () => s.front.kept.get("strategyRun/trader")?.thing as Json | undefined;
-  await s.until(() => kept()?.data.calling !== undefined);
+  await s.until(() => kept()?.data.calling?.title === "tick");
   await s.crash();
   await s.up();
   await s.until(() => runs(s).some((r) => r.end === "cut"));
@@ -177,7 +177,7 @@ play(
   async (s) => {
     await s.trading(doer({ on: HANGS }));
     s.shift += 60;
-    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    await s.until(() => keptOf(s)?.data.calling?.title === "tick");
     const v2 = await s.put(doer({ on: `{ tick(state, action, ctx) { ctx.log("第二版"); } }` }));
     await s.until(() => runs(s).some((r) => r.version === v2 && r.title === "启动"));
     expect(keptOf(s)!.data.version).toBe(v2);
@@ -196,7 +196,7 @@ play(
   async (s) => {
     await s.trading(doer({ on: HANGS }));
     s.shift += 60;
-    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    await s.until(() => keptOf(s)?.data.calling?.title === "tick");
     expect(await s.command("takeOff")).toMatchObject(DONE);
     await s.until(() => s.trader.state === "off" && keptOf(s)?.data.calling === undefined);
     expect(keptOf(s)!.data.timetable).toBeUndefined();
@@ -209,7 +209,7 @@ play(
   async (s) => {
     await s.trading(doer({ on: HANGS }));
     s.shift += 60;
-    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    await s.until(() => keptOf(s)?.data.calling?.title === "tick");
     const asked = s.press("look");
     await s.until(() => runs(s).some((r) => r.title === "tick" && r.end === "failed"), 30);
     expect(await asked).toMatchObject(DONE);
