@@ -2,21 +2,11 @@
 // What its manifest says it starts with; what the strategy sets while it runs changes it.
 import { cronProblem } from "@sunshine/strategy/cron";
 import { settable, timedOf, type Manifest } from "@sunshine/strategy/package";
+import type { Timetable } from "../store/things.ts";
 import { iso, plus, Refused } from "../util.ts";
 
-/** How an entry comes again: by a cron in UTC, every so many seconds as a version of before cron had
- * it, or once. */
-export type Comes = { cron: string } | { every: number } | { once: true };
-export interface Entry {
-  comes: Comes;
-  /** When it is due. */
-  next: string;
-  /** The strategy set it while it ran; its manifest did not. */
-  own: boolean;
-  /** Calls begun for the time that is due, none of which ended: it is given up at the third. */
-  tries: number;
-}
-export type Timetable = Record<string, Entry>;
+export type { Timetable };
+
 /** What a strategy asks for with ctx.cron: a cron, one moment, or nothing. */
 export type Wanted = { cron: string } | { at: string } | null;
 

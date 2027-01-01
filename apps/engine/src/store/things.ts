@@ -1,5 +1,4 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
-import type { Timetable } from "../runs/timetable.ts";
 import type { Ended } from "@sunshine/capabilities/tools";
 import type { MachineName } from "@sunshine/shared/machine";
 import type { Manifest } from "@sunshine/strategy/package";
@@ -45,6 +44,21 @@ export interface OrderData {
   /** Whether the owner was told that it takes long. */
   signedBy?: string;
 }
+
+/** How an entry comes again: by a cron in UTC, every so many seconds as a version of before cron had
+ * it, or once. */
+export type Comes = { cron: string } | { every: number } | { once: true };
+export interface Entry {
+  comes: Comes;
+  /** When it is due. */
+  next: string;
+  /** The strategy set it while it ran; its manifest did not. */
+  own: boolean;
+  /** Calls begun for the time that is due, none of which ended: it is given up at the third. */
+  tries: number;
+}
+/** When each of a strategy's timed actions comes next (runs/timetable.ts). */
+export type Timetable = Record<string, Entry>;
 
 /** What the engine sends a strategy: what happened, by its name, and what belongs to it. */
 export type Action = { type: string } & Record<string, unknown>;
