@@ -113,7 +113,7 @@ play("an order that was not filled is asked again, one rejected not on that day"
   await s.done(s.ask("rejectOrder", again.id));
   await s.ticking(() => decision(s).includes("你拒绝了开仓"));
   s.shift += 300;
-  await Bun.sleep(2500);
+  await s.reads(1);
   expect(orders(s)).toBe(2);
   expect(now(s).status).toBe("watching");
 });
@@ -129,7 +129,7 @@ play("a loss past the limit asks to close at once and opens nothing until let go
   await s.ticking(() => now(s).status === "kept");
   // A no stands until the day's check, and does not stand in its way.
   s.shift += 300;
-  await Bun.sleep(2500);
+  await s.reads(1);
   expect(orders(s)).toBe(1);
   s.okx.nine = 97_000;
   s.okx.gained = "0";
