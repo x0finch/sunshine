@@ -24,8 +24,6 @@ name: Release
 #                               would stand beside the page a trade key is opened on
 #     TELEGRAM_CHAT
 #     OWNER_KEYS                empty the first time; then what the console shows at 连接引擎
-#     DROP_VOLUME               empty; for one run, the id of an old volume of the engine to destroy,
-#                               as the run's summary names it
 on:
   push:
     branches: [release]
@@ -52,8 +50,6 @@ jobs:
       PAGE_HOST: ${{ vars.PAGE_HOST }}
       OWNER_KEYS: ${{ vars.OWNER_KEYS || '[]' }}
       TELEGRAM_CHAT: ${{ vars.TELEGRAM_CHAT }}
-      # The id of an old volume the owner wants destroyed; empty but for that one run.
-      DROP_VOLUME: ${{ vars.DROP_VOLUME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -193,7 +189,7 @@ jobs:
           HEARTBEAT_URL=$HEARTBEAT_URL
           END
           # --yes: a machine that still has the volume of an engine before is replaced by one
-          # without it; the volume is left, unattached, for the owner to destroy.
+          # without it; the volume is left, unattached, and destroyed below.
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
             --dockerfile apps/engine/Dockerfile --yes
           # Fly calls a deployment good that leaves a stopped machine stopped, or one that falls
@@ -210,36 +206,28 @@ jobs:
             echo "::error::引擎启动后没有留在运行状态，看上面的日志"
             exit 1
           fi
-          # The volume of an engine before, once the owner names it in DROP_VOLUME: destroyed only
-          # while no machine has it, after the engine started without it, and once what it held is in
-          # D1. It cannot be undone.
+          # What the engine keeps is in D1 and it has no volume: a volume no machine has is the old
+          # engine's, and is destroyed once the engine started without it and D1 says what it held
+          # came over. It cannot be undone.
           volumes=$(flyctl volumes list --app "$APP" --json)
-          if [ -n "$DROP_VOLUME" ]; then
-            unattached='any(.[]; .id == $id and has("attached_machine_id") and .attached_machine_id == null)'
-            if ! jq -e --arg id "$DROP_VOLUME" "$unattached" <<< "$volumes" > /dev/null; then
-              echo "::error::DROP_VOLUME 写的 $DROP_VOLUME 不是这个应用里没挂在机器上的硬盘，没有删"
-              exit 1
-            fi
+          unattached='.[] | select(has("attached_machine_id") and .attached_machine_id == null) | .id'
+          jq -r "$unattached" <<< "$volumes" > "$RUNNER_TEMP/unattached"
+          if [ -s "$RUNNER_TEMP/unattached" ]; then
             if [ -z "$(imported)" ]; then
-              echo "::error::旧硬盘上的数据还没搬进 D1，没有删 $DROP_VOLUME"
+              echo "::error::旧硬盘上的数据还没搬进 D1，旧硬盘没有删"
               exit 1
             fi
-            flyctl volumes destroy "$DROP_VOLUME" --app "$APP" --yes
-            volumes=$(flyctl volumes list --app "$APP" --json)
+            while read -r id; do
+              flyctl volumes destroy "$id" --app "$APP" --yes < /dev/null
+            done < "$RUNNER_TEMP/unattached"
           fi
-          jq -r '.[] | select(has("attached_machine_id") and .attached_machine_id == null) | .id' \
-            <<< "$volumes" \
-            > "$RUNNER_TEMP/unattached"
       - name: What is left for the owner
         run: |
           {
             echo "## 接下来"
-            if [ -n "$DROP_VOLUME" ]; then
-              echo "- 旧硬盘 $DROP_VOLUME 已经删掉：把环境变量 DROP_VOLUME 清空。"
-            fi
             while read -r id; do
               [ -n "$id" ] || continue
-              echo "- 旧硬盘 $id 没挂在机器上。确认订单、密钥、策略和紧急停止都在之后，把环境变量 DROP_VOLUME 设成 $id，再运行一次 Release 就会删掉它；删了不能恢复。"
+              echo "- 删掉了旧引擎的硬盘 $id。"
             done < "$RUNNER_TEMP/unattached" || true
             if [ "$OWNER_KEYS" = "[]" ]; then
               echo "1. 用手机打开 https://$CONSOLE_HOST/setup ，输入 SETUP_CODE，创建通行密钥。"
