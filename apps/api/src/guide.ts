@@ -37,7 +37,9 @@ actions {name: {...}}: what the engine sends the reducer
   cron: "7 9 * * *"      when it comes, again and again: minute hour day month weekday, in UTC, at most
                          once a minute. null: not until your code sets it. One that was missed while the
                          engine was away comes once, late. It does not come when the version goes live:
-                         start does, so do there what cannot wait for the first time
+                         start does, so do there what cannot wait for the first time. A day and a weekday
+                         both given mean either: "0 0 13 * 5" is every Friday and every 13th. @daily,
+                         @hourly, L, W and # are taken as croner reads them
   title                  what the owner reads for it where its times stand
   refresh: true          刷新 sends it too, at once and besides its times
   label                  a button. The owner confirms it with a passkey. danger: true paints it red; input holds

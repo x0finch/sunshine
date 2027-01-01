@@ -17,7 +17,11 @@ export function cronProblem(expression: string): string | null {
   // Stored with the strategy and read at every time it comes: a cron is short.
   if (expression.length > MOST_CHARACTERS) return `最多 ${MOST_CHARACTERS} 个字符`;
   const validated = Cron.validate(expression, OPTIONS);
-  if (!validated.valid) return `要写 5 段：分钟 小时 日 月 星期，按 UTC。${validated.message}`;
+  // croner names the field that is wrong; only a count of fields is ours to say in words.
+  if (!validated.valid)
+    return validated.field
+      ? `写得不对：${validated.message}`
+      : `要写 5 段：分钟 小时 日 月 星期，按 UTC。${validated.message}`;
   if (nextRun(expression, new Date(0)) === null) return "这个日子永远不会到";
   return null;
 }
