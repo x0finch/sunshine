@@ -137,7 +137,7 @@ describe("a package", () => {
     ],
     ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
     ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
-    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "写得不对"],
+    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
     [
       "a cron too long",
       (v: any) => (v.actions.look = { cron: `0 9 * * ${"1,".repeat(50)}1` }),
