@@ -25,7 +25,8 @@ import { OrderRow } from "@/parts/rows";
 import { Sheets } from "@/parts/sheet";
 import { OwnPage } from "@/parts/own-page";
 import { type Value } from "@/parts/value";
-import { ago, isLate, isStopped, STANDING, standing } from "@/words";
+import { isLate } from "@/timetable";
+import { ago, isStopped, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({

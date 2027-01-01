@@ -25,7 +25,7 @@ jobs:
           # Those that only look at pages, which begin from what one system left for them all.
           - { name: pages, files: looks app moves opening people strategyPage waiting }
           - { name: keys, files: rekeyed keys pushed versions signing questions unanswered }
-          - { name: orders, files: strategies orders ownPage stops agents restarts undelivered }
+          - { name: orders, files: strategies orders ownPage stops agents restarts undelivered runs }
     name: drills (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
