@@ -163,7 +163,7 @@ function StepLine({
 /** One run, step by step, the newest first; a read opens the reads of it, and one of them what it
  * asked and was answered. */
 function RunSheet({ id, close }: { id: number; close: () => void }) {
-  const { data } = useQuery(queries.run(id));
+  const { data, error } = useQuery(queries.run(id));
   const [at, go] = useState<{ step?: Extract<RunStep, { kind: "read" }>; one?: RunRead }>({});
   if (at.step && at.one) {
     const { one } = at;
@@ -226,7 +226,9 @@ function RunSheet({ id, close }: { id: number; close: () => void }) {
   const steps = data ? [...data.steps].reverse() : [];
   return (
     <Sheet open onClose={close} title={title} page={{ name: "steps", depth: 0 }}>
-      {!data ? (
+      {error ? (
+        <p className="pb-4 text-sm text-loss">{error.message}</p>
+      ) : !data ? (
         <GrayRows />
       ) : (
         <>

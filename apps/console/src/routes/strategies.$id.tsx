@@ -137,7 +137,9 @@ function Strategy() {
             {/* Always there, so that it stands in one place; it warns once it is a day old. */}
             {s.updatedAt && (
               <Chip dim={!late} warn={late}>
-                <Tick f={() => `${ago(s.updatedAt)}更新`} />
+                <Tick
+                  f={() => `${ago(lastRun && lastRun > s.updatedAt ? lastRun : s.updatedAt)}更新`}
+                />
               </Chip>
             )}
           </Chips>

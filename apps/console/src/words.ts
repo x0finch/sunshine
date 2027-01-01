@@ -42,7 +42,6 @@ export const tone = (v: unknown): string => {
 };
 
 /** The engine has it: until then orders may still go out. */
-/** Whether one that runs last worked more than a day before the page was read. */
 export const isStopped = (b?: Board): boolean => b?.engine?.stop === "stopped";
 /** The three a list of strategies is sorted into; paused is whatever may not open a position. */
 export const STANDING = { running: "运行中", paused: "暂停中", off: "已下线" } as const;

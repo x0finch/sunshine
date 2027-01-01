@@ -21,9 +21,10 @@ it("V3 V4 V6 the runs are a page of their own, the newest first, and one opened 
   await page.waitForURL("**/runs/call-buyer");
   const rows = page.locator("main li button");
   await rows.first().waitFor();
-  // The newest first: the last thing it did stands at the top.
-  const oldest = await rows.last().textContent();
-  expect(oldest).toContain("启动");
+  // Its first run is there; the order, the newest first, is held where the pages are read
+  // (apps/api/test/kept.test.ts V3).
+  const first = await rows.last().textContent();
+  expect(first).toContain("启动");
   await still(d.owner, "phone-runs");
   await rows.filter({ hasText: "启动" }).last().click();
   await sheet.getByText("策略启动").waitFor();
