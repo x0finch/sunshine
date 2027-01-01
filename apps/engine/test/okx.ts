@@ -99,7 +99,11 @@ export class Okx {
     this.keys[key.key!] = { ...like };
   }
 
+  /** How many requests it was sent: by it a scene knows a strategy read something since. */
+  served = 0;
+
   async #serve(q: IncomingMessage, r: ServerResponse): Promise<void> {
+    this.served += 1;
     const answer = (value: unknown, status = 200): void => {
       r.writeHead(status, { "content-type": "application/json" });
       r.end(JSON.stringify(value));

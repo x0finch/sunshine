@@ -129,6 +129,27 @@ play("T1 one whose code raises comes at its next time, not again at once", async
   expect(fell()).toBe(3);
 });
 
+play(
+  "T7 an every of a version of before that no cron can say no longer comes, and the log says so",
+  async (s) => {
+    await start(s, timed());
+    // A version of before, as the engine kept it: handed in now, such an every is refused.
+    await s.crash();
+    s.front.edit("strategyRun", "trader", (d) => {
+      d.manifest.actions.tick = { every: "30s" };
+      delete d.timetable;
+      d.timers = {};
+    });
+    await s.up();
+    await s.logged('tick 的 every "30s" 换算不成 cron，它不再定时运行');
+    // Minutes go by and the watch it set comes: the tick does not.
+    const ticks = count(s, "ticks");
+    await s.press("open");
+    await s.ticking(() => count(s, "watched") >= 2 || null);
+    expect(count(s, "ticks")).toBe(ticks);
+  },
+);
+
 play("T8 刷新 sends what is marked for it, and not what comes at its hour", async (s) => {
   const marked = { check: { cron: "0 9 * * *", refresh: true }, daily: { cron: "0 0 * * *" } };
   await start(s, timed(marked));

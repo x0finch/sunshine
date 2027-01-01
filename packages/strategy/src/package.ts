@@ -139,7 +139,8 @@ export const settable = (m: Manifest): string[] =>
 export const refreshes = (m: Manifest): string[] =>
   Object.keys(m.actions).filter((name) => {
     const a = m.actions[name]!;
-    return a.refresh || a.every !== undefined;
+    // An every of before refreshes as it always did, if it still comes.
+    return a.refresh || (a.every !== undefined && cronOfEvery(a.every) !== null);
   });
 
 /** What a package declares, as it stands in the file. */

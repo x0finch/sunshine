@@ -527,16 +527,27 @@ export class Stage {
     }
   }
   /** Puts the clock forward a minute at a time until what is waited for came: for a package whose
-   * timed actions come by the minute and say nothing the scene can count. */
+   * timed actions come by the minute and say nothing the scene can count. A minute is put forward
+   * in three steps: a request to the exchange signed just before a step still lands within the 30 s
+   * the exchange takes one for. */
   async ticking<T>(what: () => T, minutes = 30): Promise<NonNullable<T>> {
-    for (let i = 0; i < minutes; i++) {
+    for (let i = 0; i < minutes * 3; i++) {
       const value = what();
       if (value) return value;
-      this.shift += 60;
+      this.shift += 20;
       // The process looks at its clock every tenth of a second here (pace.sleep).
-      await this.until(() => what(), 1).catch(() => undefined);
+      await this.until(() => what(), 0.4).catch(() => undefined);
     }
     return this.until(what);
+  }
+  /** Puts the clock forward a minute at a time until the strategy read the exchange again, so many
+   * times, each within so many minutes: what did not happen by then did not happen at a call. */
+  async reads(times: number, within = 1): Promise<void> {
+    for (let i = 0; i < times; i++) {
+      const before = this.okx.served;
+      await this.ticking(() => this.okx.served > before || null, within);
+      await this.until(() => this.okx.served > before);
+    }
   }
   later(seconds: number): string {
     return iso(new Date(this.now().getTime() + seconds * 1000));

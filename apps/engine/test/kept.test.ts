@@ -16,6 +16,8 @@ play("an engine that another started after does nothing more, and keeps quiet", 
   s.engine.runs.write("trader", "info", "接手之后的一行");
   await s.until(() => s.engine.store.generation < s.front.generation && stopped(s));
   const calls = s.front.calls;
+  // Its tick is due meanwhile, as a tick came every second before: it does not come.
+  s.shift += 120;
   await Bun.sleep(2000);
   expect(s.front.calls).toBe(calls);
   expect(s.front.log).not.toContain("接手之后的一行");

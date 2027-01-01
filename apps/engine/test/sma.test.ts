@@ -87,7 +87,7 @@ play("a strike that is crossed is bought back, then the other side is sold", asy
   await s.ticking(() => decision(s).includes("已卖出"));
   s.shift += 30;
   await s.ticking(() => now(s).status === "holding");
-  await Bun.sleep(2000);
+  await s.reads(2);
   expect([s.okx.sent.length, orders(s)]).toEqual([2, 2]);
   expect(s.front.said.filter((t) => t.includes("接管"))).toHaveLength(1);
   expect(s.front.of("log").filter((l: Json) => l.level === "error")).toEqual([]);
@@ -221,6 +221,7 @@ play("an account that cannot be read is not an empty one, and an odd one is left
   s.okx.positions.set(`BTC-USD-${inDays(6)}-90000-P`, -1);
   s.okx.accountCode = "0";
   await told(s, "均线卖期权 先不动，等你看一下账户");
-  await Bun.sleep(2000);
+  // It reads the account again at its refresh, which comes every five minutes.
+  await s.reads(2, 5);
   expect([now(s).status, orders(s)]).toEqual(["unclear", 0]);
 });

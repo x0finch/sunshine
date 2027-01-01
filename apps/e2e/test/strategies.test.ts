@@ -41,6 +41,8 @@ it("what the reader opened on a strategy's page stays open while its figures mov
   const choice = d.owner.page.getByRole("option", { name: "75%" });
   await choice.waitFor();
   await d.s.okx({ spot: 101_000 });
+  // It looks every two minutes here (fast): the clocks are put forward, not waited for.
+  await d.s.later(120);
   await d.owner.own().getByText("$101,000").waitFor({ timeout: 30_000 });
   expect(await choice.isVisible()).toBe(true);
   await d.owner.page.keyboard.press("Escape");
@@ -48,6 +50,7 @@ it("what the reader opened on a strategy's page stays open while its figures mov
   await d.owner.page.keyboard.press("Escape");
   await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
   await d.s.okx({ spot: 100_000 });
+  await d.s.later(120);
   await d.owner.own().getByText("$100,000").waitFor({ timeout: 30_000 });
 });
 
@@ -121,9 +124,11 @@ it("with the wrong finger nothing changes", async () => {
 
 it("the log says what the strategy did, and stays through a reload", async () => {
   await d.s.okx({ vol: 0.95 });
+  await d.s.later(120);
   await d.owner.go("/strategies/vol-watch");
   await d.owner.sees("偏高");
   await d.s.okx({ vol: 0.5 });
+  await d.s.later(120);
   await d.owner.menu("日志");
   await d.owner.sees("波动率回落到");
   await d.owner.page.reload();

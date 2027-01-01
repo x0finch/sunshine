@@ -431,7 +431,10 @@ play("a strategy that only fails is shown so until a good version comes", async 
   await s.ticking(() => s.trader.health === "failing");
   expect(s.trader.state).toBe("running");
   const worked = s.trader.updatedAt;
-  await Bun.sleep(1500);
+  // Its tick comes again, and fails again: still shown as it was when it last worked.
+  const fell = s.front.log.filter((t) => t.includes("Error: x")).length;
+  s.shift += 60;
+  await s.until(() => s.front.log.filter((t) => t.includes("Error: x")).length > fell);
   expect(s.trader.updatedAt).toBe(worked);
   await s.done(s.approve(await s.submit(trader({ code: "\n// good\n" }))));
   await s.ticking(() => s.trader.health === "well" && s.trader.updatedAt > worked);
