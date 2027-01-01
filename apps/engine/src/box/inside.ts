@@ -1,7 +1,7 @@
 // Runs inside a package's process, with the package and nothing else of the platform. The engine sends
 // an action and the state; what the reducer made of them, and all it did on the way, is handed over
 // with the answer, so the engine stores all of it or none.
-import { ask, figures, serve, type Json } from "./wire.ts";
+import { ask, figures, note, serve, type Json } from "./wire.ts";
 
 const object = (v: unknown): v is Json => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -22,13 +22,19 @@ function contextOf(given: Json, did: unknown[][]): Json {
   return {
     now: new Date(given.now),
     ...permitted,
-    notify: (what: unknown, more: unknown = ""): void => does("notify", String(what), String(more)),
+    notify: (what: unknown, more: unknown = ""): void => {
+      does("notify", String(what), String(more));
+      note("notify", String(what));
+    },
     // oxlint-disable-next-line typescript/require-await
     history: async (field: string, since: Date): Promise<{ at: Date; value: unknown }[]> =>
       (ask("history", String(field), since.toISOString()) as [string, unknown][]).map(
         ([at, value]) => ({ at: new Date(at), value }),
       ),
-    log: (text: unknown): void => does("log", String(text)),
+    log: (text: unknown): void => {
+      does("log", String(text));
+      note("log", String(text));
+    },
     // What is asked for is checked, and stored with the rest of the call, by the engine.
     cron: (action: unknown, when: unknown): void => {
       if (when === null) return does("cron", String(action), null);

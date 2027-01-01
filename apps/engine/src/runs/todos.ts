@@ -9,7 +9,8 @@ import type { Held, Run } from "./held.ts";
 const START = "start";
 const ENDED = "orderEnded";
 /** What is sent again until the strategy took it: its orders hang on it. */
-const INSISTS = [START, ENDED];
+/** What is told until it was taken in: a try of it that fell is no call that was cut short. */
+export const INSISTS = [START, ENDED];
 
 export class Todos {
   readonly #held: Held;

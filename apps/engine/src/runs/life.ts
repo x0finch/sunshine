@@ -6,6 +6,7 @@ import {
   Bell,
   Failed,
   Gone,
+  iso,
   logger,
   messageOf,
   nameOf,
@@ -17,7 +18,8 @@ import {
 import { FAULTY, type Calls } from "./call.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
-import type { Todos } from "./todos.ts";
+import { cutRecord, whyOf } from "./record.ts";
+import { INSISTS, type Todos } from "./todos.ts";
 
 const log = logger("engine.runs");
 
@@ -49,11 +51,30 @@ export class Life {
         this.#unreadable(run);
         continue;
       }
+      this.#cut(run);
       // What stands in its way may be another thing for the engine that starts now.
       held.report(run);
       // Still a draft: the version became current just before the engine went down.
       this.#act(run.id, held.move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"));
     }
+  }
+
+  /** The calls it was in when the engine before it stopped: each was counted as begun before it was
+   * made, and never ended. Only why it came is known of it. */
+  #cut(run: Run): void {
+    const d = run.data;
+    const m = d.manifest;
+    const store = this.#held.store;
+    console.log("CUT", run.id, JSON.stringify(d.timetable), JSON.stringify(d.todo));
+    for (const [name, entry] of Object.entries(d.timetable ?? {})) {
+      if (entry.tries === 0) continue;
+      const [title, why] = whyOf(m, { type: name }, true);
+      store.report("run", cutRecord(run.id, d.version, title, why, entry.next));
+    }
+    const [first] = d.todo;
+    if (first === undefined || first[1] === 0 || INSISTS.includes(first[0].type)) return;
+    const [title, why] = whyOf(m, first[0], false);
+    store.report("run", cutRecord(run.id, d.version, title, why, iso(store.now())));
   }
 
   /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it
