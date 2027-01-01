@@ -136,11 +136,18 @@ export const queries = {
         ),
       initialPageParam: 0,
       getNextPageParam: (page) => page.next ?? undefined,
-      // A run is written at every call: often enough to see the latest, seldom for the pages read.
+      // A run is written at every call: often enough to see the latest, seldom for the pages read,
+      // of which at most ten are kept and read again.
       refetchInterval: 15_000,
+      maxPages: 10,
     }),
   /** One run with its steps, which never change. */
-  run: (id: number) => queryOptions({ ...get<RunRecord>("runs", String(id)), staleTime: Infinity }),
+  run: (id: number) =>
+    queryOptions({
+      ...get<RunRecord>("runs", String(id)),
+      refetchInterval: false,
+      staleTime: Infinity,
+    }),
   people: get<People>("people"),
   keys: get<KeysPage>("keys"),
   phones: get<Phones>("phones"),

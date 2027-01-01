@@ -178,6 +178,7 @@ function RunSheet({ id, close }: { id: number; close: () => void }) {
         <div className="-mx-5 -mt-5 pb-4">
           <Facts
             list={[
+              ["去哪查", at.step.tool],
               ["查什么", <Code key="asked">{one.asked}</Code>],
               ["用时", seconds(one.ms)],
               [
@@ -234,7 +235,7 @@ function RunSheet({ id, close }: { id: number; close: () => void }) {
         <>
           <p className="-mt-2 pb-4 text-[0.8125rem] text-dim tabular-nums">
             {data.end === "cut"
-              ? "中断：引擎在运行中停了"
+              ? `中断：${data.last}`
               : `用了 ${seconds(data.took)} ${ENDED[data.end]}`}
           </p>
           {data.left > 0 && (
