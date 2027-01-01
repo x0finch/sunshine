@@ -138,6 +138,7 @@ play(
     const ticks = (): number =>
       Number(s.engine.store.get("strategyRun", "trader")?.data.memory.ticks ?? 0);
     const before = ticks();
+    const from = s.now().getTime();
     s.front.down = true;
     for (let i = 0; i < 12; i++) {
       const was = ticks();
@@ -145,12 +146,17 @@ play(
       await s.until(() => ticks() > was);
     }
     expect(ticks()).toBe(before + 12);
+    const to = s.now().getTime();
     expect(s.front.of("run").filter((r) => r.title === "tick")).toHaveLength(0);
     s.front.down = false;
-    await s.until(() => s.front.of("run").filter((r) => r.title === "tick").length >= 12, 40);
+    // The twelve it ran while the frontend was away; after, the real clock may bring another.
+    const away = () =>
+      s.front
+        .of("run")
+        .filter((r) => r.title === "tick" && Date.parse(r.at) > from && Date.parse(r.at) <= to);
+    await s.until(() => away().length >= 12, 40);
     await s.until(() => s.engine.store.waitingUploads() < 5);
-    const sent = s.front.of("run").filter((r) => r.title === "tick");
-    expect(sent).toHaveLength(12);
-    expect(new Set(sent.map((r) => r.at)).size).toBe(12);
+    expect(away()).toHaveLength(12);
+    expect(new Set(away().map((r) => r.at)).size).toBe(12);
   },
 );
