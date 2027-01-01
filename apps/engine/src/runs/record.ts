@@ -86,9 +86,24 @@ export class Recording {
 
   /** One thing read for the strategy. Reads of the same tool one after another are one step. */
   read(tool: string, asked: unknown, answer: unknown, ok: boolean, ms: number): void {
+    const last = this.#steps.at(-1);
+    const same = last?.kind === "read" && last.tool === tool;
+    const room =
+      this.#reads < MOST_READS_IN_ALL &&
+      (same ? last.reads.length < MOST_READS : this.#steps.length < MOST_STEPS);
+    if (!room) {
+      // Counted where it would have stood, or among the steps not kept.
+      if (same) last.left += 1;
+      else if (this.#steps.length < MOST_STEPS)
+        this.#step({ kind: "read", tool, reads: [], left: 1 });
+      else this.#left += 1;
+      return;
+    }
+    // Only what is kept is charged to the answers' budget.
     const said = json(answer);
     const kept = Math.min(said.length, ANSWER, this.#answers);
     this.#answers -= kept;
+    this.#reads += 1;
     const read: RunRead = {
       asked: cut(json(asked), ASKED),
       answer: said.slice(0, kept),
@@ -96,17 +111,8 @@ export class Recording {
       ok,
       cut: said.length - kept,
     };
-    const last = this.#steps.at(-1);
-    const room = this.#reads < MOST_READS_IN_ALL;
-    if (last?.kind === "read" && last.tool === tool) {
-      if (room && last.reads.length < MOST_READS) {
-        last.reads.push(read);
-        this.#reads += 1;
-      } else last.left += 1;
-      return;
-    }
-    if (room) this.#reads += 1;
-    this.#step({ kind: "read", tool, reads: room ? [read] : [], left: room ? 0 : 1 });
+    if (same) last.reads.push(read);
+    else this.#step({ kind: "read", tool, reads: [read], left: 0 });
   }
 
   /** What the process told as it happened (wire.ts `note`): a line of log, or a message. */

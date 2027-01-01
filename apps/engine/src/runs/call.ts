@@ -1,6 +1,6 @@
 // One call into a strategy: it sees a snapshot, and what it did is stored whole or not at all.
 import { paramsOf, type Manifest } from "@sunshine/strategy/package";
-import { MOST_POINT_BYTES } from "@sunshine/shared/records";
+import { MOST_POINT_BYTES, type RunRecord } from "@sunshine/shared/records";
 import { granted } from "@sunshine/strategy/use";
 import type { Said } from "../box/box.ts";
 import type { Capabilities } from "../capabilities/capabilities.ts";
@@ -104,11 +104,13 @@ export class Calls {
       );
     } catch (e) {
       // It raised, or did not answer in time: what it read and said until then is kept. One that
-      // was stopped for something else, another version or being taken off, ends cut short.
-      this.#ended(run);
-      const stopped = live.end.signal.aborted;
-      const why = e instanceof Failed ? (e.said ?? firstLine(e)) : messageOf(e);
-      held.store.report("run", record.ended(stopped ? "cut" : "failed", stopped ? STOPPED : why));
+      // was stopped for something else, another version or being taken off, ends cut short. One
+      // stopped with the engine is found cut short by the next (life.ts #cut).
+      if (!held.tasks.signal.aborted) {
+        const stopped = live.end.signal.aborted;
+        const why = e instanceof Failed ? (e.said ?? firstLine(e)) : messageOf(e);
+        this.#ended(id, record.ended(stopped ? "cut" : "failed", stopped ? STOPPED : why));
+      }
       throw e;
     }
     try {
@@ -121,8 +123,7 @@ export class Calls {
       held.store.report("run", record.ended("done"));
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
-      this.#ended(run);
-      held.store.report("run", record.ended("failed", e.message));
+      this.#ended(id, record.ended("failed", e.message));
       held.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
       this.#health.faulty(id);
       if (first) this.#todos.failFirst(id, FAULTY);
@@ -130,10 +131,18 @@ export class Calls {
     }
   }
 
-  /** The call is over, with nothing of it stored: it is no longer one begun (RunData `calling`). */
-  #ended(run: Run): void {
-    delete run.data.calling;
-    this.#held.store.save(run);
+  /** The call is over with nothing of it stored: its record is kept, and it is no longer one begun
+   * (RunData `calling`). The run is read as it is now: the owner may have changed it meanwhile, such
+   * as by putting on another version or taking it off. */
+  #ended(id: string, record: RunRecord): void {
+    const { store } = this.#held;
+    const run = this.#held.get(id);
+    store.tx(() => {
+      store.report("run", record);
+      if (run?.data.calling === undefined) return;
+      delete run.data.calling;
+      store.save(run);
+    });
   }
 
   /** One thing a strategy asks for in a call: a tool it may use, or the history of a field. */

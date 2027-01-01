@@ -165,3 +165,52 @@ play("V6 what was read is kept within bounds, and never a key", async (s) => {
 });
 
 type Json = Record<string, any>;
+
+const HANGS = `{ tick(state, action, ctx) { ctx.log("做到一半"); for (;;); } }`;
+const keptOf = (s: Stage) => s.front.kept.get("strategyRun/trader")?.thing as Json | undefined;
+
+play(
+  "a version approved while a call runs stays approved: the call ends cut short and nothing of before comes back",
+  async (s) => {
+    await s.trading(doer({ on: HANGS }));
+    s.shift += 60;
+    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    const v2 = await s.put(doer({ on: `{ tick(state, action, ctx) { ctx.log("第二版"); } }` }));
+    await s.until(() => runs(s).some((r) => r.version === v2 && r.title === "启动"));
+    expect(keptOf(s)!.data.version).toBe(v2);
+    expect(runs(s).find((r) => r.title === "tick")).toMatchObject({
+      end: "cut",
+      version: "trader@1",
+    });
+    s.shift += 60;
+    await s.logged("第二版");
+  },
+  { pace: { call: 60 } },
+);
+
+play(
+  "taken off while a call runs, it keeps no timetable",
+  async (s) => {
+    await s.trading(doer({ on: HANGS }));
+    s.shift += 60;
+    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    expect(await s.command("takeOff")).toMatchObject(DONE);
+    await s.until(() => s.trader.state === "off" && keptOf(s)?.data.calling === undefined);
+    expect(keptOf(s)!.data.timetable).toBeUndefined();
+  },
+  { pace: { call: 60 } },
+);
+
+play(
+  "a button pressed while a call fails is not lost",
+  async (s) => {
+    await s.trading(doer({ on: HANGS }));
+    s.shift += 60;
+    await s.until(() => keptOf(s)?.data.calling !== undefined);
+    const asked = s.press("look");
+    await s.until(() => runs(s).some((r) => r.title === "tick" && r.end === "failed"), 30);
+    expect(await asked).toMatchObject(DONE);
+    expect(runs(s).some((r) => r.title === "看")).toBe(true);
+  },
+  { pace: { call: 2 } },
+);
