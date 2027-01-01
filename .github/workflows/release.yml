@@ -147,6 +147,8 @@ jobs:
           d1 "$sql"
       - name: Engine
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
           ENGINE_TOKEN: ${{ secrets.ENGINE_TOKEN }}
           HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
@@ -163,9 +165,17 @@ jobs:
               flyctl secrets unset "$name" --stage --app "$APP"
             fi
           done
-          # A second volume would be an engine with no memory of what it sent.
-          if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = 0 ]; then
-            flyctl volumes create data --app "$APP" --region "$REGION" --size 1 --yes
+          # An engine before kept what it knew on a volume, and the first engine of #197's release
+          # brought it to D1. Until that is done, the volume is not left behind: the engine would
+          # start with nothing of it, and an emergency stop that was on would be off.
+          if [ "$(flyctl volumes list --app "$APP" --json | jq length)" != 0 ]; then
+            asked="SELECT importedAt FROM engineGeneration WHERE id = 'engine'"
+            answer=$(cd apps/api && bunx wrangler d1 execute sunshine --remote --json --command "$asked")
+            imported=$(jq -r '.[0].results[0].importedAt // empty' <<< "$answer")
+            if [ -z "$imported" ]; then
+              echo "::error::旧引擎硬盘上的数据还没搬进 D1：先发布带 #197 但不带 #200 的版本，等引擎启动搬完再发布这一版"
+              exit 1
+            fi
           fi
           grep -v "=$" <<END | flyctl secrets import --stage --app "$APP"
           CONSOLE_URL=https://$CONSOLE_HOST
@@ -175,8 +185,10 @@ jobs:
           ENGINE_TOKEN=$ENGINE_TOKEN
           HEARTBEAT_URL=$HEARTBEAT_URL
           END
+          # --yes: a machine that still has the volume of an engine before is replaced by one
+          # without it; the volume is left, unattached, for the owner to destroy.
           flyctl deploy . --remote-only --ha=false --config apps/engine/fly.toml \
-            --dockerfile apps/engine/Dockerfile
+            --dockerfile apps/engine/Dockerfile --yes
           # Fly calls a deployment good that leaves a stopped machine stopped, or one that falls
           # over right after its start.
           machines() { flyctl machine list --app "$APP" --json; }

@@ -407,27 +407,6 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       }));
       return asEngine({ after: 1e6, uploads: things });
     });
-  /** What an engine before brings over: so many things of this size, and as many minutes of points. */
-  const bring = (name: string, n: number, bytes: number) =>
-    each(`POST /engine/bring ${name}`, "/engine/bring", async () => {
-      await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
-      const things = Array.from({ length: n }, (_, i) => ({
-        machine: "order",
-        id: String(5000 + i),
-        state: "filled",
-        data: { lines: ["x".repeat(bytes)] },
-      }));
-      const minutes = Array.from({ length: n }, (_, i) => {
-        const at = ago(i * 60_000);
-        return {
-          strategy: "strategy-9",
-          name: "brought",
-          minute: at.slice(0, 16),
-          points: [[at, i]],
-        };
-      });
-      return asEngine({ things, minutes });
-    });
   const news = (name: string, n: number) =>
     each(`POST /engine/sync ${name}`, "/engine/sync", async () => {
       // What an earlier call left waiting would take the place of these.
@@ -546,12 +525,6 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
       `/engine/points?strategy=strategy-0&name=news&since=${encodeURIComponent(ago(30 * 24 * HOUR))}&most=500`,
       () => asEngine(),
     ),
-    bring("100 things", 100, 400),
-    bring("500 things of 1 KB", 500, 1000),
-    each("POST /engine/brought", "/engine/brought", async () => {
-      await w.db.prepare("UPDATE engineGeneration SET importedAt = NULL").run();
-      return asEngine({});
-    }),
     each("MCP tools/list", "/mcp", async () => ({
       ...h.post({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
       as: o.agent,

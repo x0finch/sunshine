@@ -215,7 +215,7 @@ export const engineThings = sqliteTable(
 export const engineGeneration = sqliteTable("engineGeneration", {
   id: text().primaryKey(),
   generation: integer().notNull(),
-  /** When what an engine kept on its own disk came over; null until then. */
+  /** When what an engine kept on its own disk came over, while there was one to bring; read no more. */
   importedAt: text(),
 });
 

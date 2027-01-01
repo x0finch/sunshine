@@ -1,9 +1,9 @@
 # The v3 engine, built from the repository root:
 #   docker build -f apps/engine/Dockerfile .
 #
-# One machine, one container, a volume at /data. It opens no port. It runs as root for one
-# reason: to start package code under uids of its own in namespaces of their own, which also
-# needs CAP_SYS_ADMIN; without it no package runs, and the log says why.
+# One machine, one container, no volume: what it keeps is kept in D1. It opens no port. It runs as
+# root for one reason: to start package code under uids of its own in namespaces of their own, which
+# also needs CAP_SYS_ADMIN; without it no package runs, and the log says why.
 #
 # Its settings (src/config.ts), which the Release workflow takes from the GitHub environment a
 # human filled in:
@@ -15,7 +15,8 @@
 #   TRADING_ENABLED              fly.toml turns it on; without it no order is sent
 FROM oven/bun:1.4.5-slim
 
-ENV DATA_DIR=/data
+# Its own files while it runs, on the machine's own disk: package code and the watchdog's mark.
+ENV DATA_DIR=/var/lib/sunshine
 
 WORKDIR /app
 
@@ -43,7 +44,7 @@ COPY apps/engine/src apps/engine/src
 RUN apt-get update && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/*
 
-VOLUME /data
+RUN mkdir -p /var/lib/sunshine
 WORKDIR /app/apps/engine
 ENTRYPOINT ["/usr/bin/tini", "-s", "--"]
 CMD ["bun", "src/main.ts"]

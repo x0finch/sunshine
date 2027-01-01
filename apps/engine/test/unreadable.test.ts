@@ -1,10 +1,7 @@
 // What an engine finds in its storage of a time with other rules: strategies it cannot run any more.
-import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
-import { join } from "node:path";
 import { doer, folder, play, trader, type Stage } from "./stage.ts";
 
-type Json = Record<string, any>;
 const DONE = { ok: true };
 const OLD = {
   ...{ type: "strategy", id: "trader", name: "试单", kind: "code", keys: ["trade"] },
@@ -119,69 +116,6 @@ play(
     expect(await s.ask("stop", "engine")).toMatchObject(DONE);
   },
 );
-
-/** Has the disk be as an engine left it that wrote names with an underscore, and kept its things there
- * and not at the frontend: the first engine that keeps them at the frontend brings them over. */
-function underscore(s: Stage): void {
-  s.toOldDisk();
-  const snake = (name: string): string => name.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
-  const old = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(old);
-    if (value === null || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).map(([key, v]) => [snake(key), old(v)]));
-  };
-  const db = new Database(join(s.config.data, "engine.db"));
-  db.run("ALTER TABLE history RENAME COLUMN fromState TO from_state");
-  db.run("ALTER TABLE history RENAME COLUMN toState TO to_state");
-  // And with the names things had then: a key said its role and its venue, an order its venue, and a
-  // strategy named a key it had not with null.
-  const then = (machine: string, data: Json): Json => {
-    if (machine === "exchangeKey") {
-      const { secret, capability, ...rest } = data;
-      return { ...rest, role: secret, venue: capability, main: false };
-    }
-    if (machine === "order") {
-      const { capability, ...shown } = data.shown;
-      return { ...data, shown: { ...shown, venue: capability } };
-    }
-    if (machine === "strategyRun") return { ...data, keys: { trade: null, ...data.keys } };
-    return data;
-  };
-  const things = db.query("SELECT machine, id, data FROM things").all() as Json[];
-  for (const { machine, id, data } of things)
-    db.query("UPDATE things SET machine = ?, data = ? WHERE machine = ? AND id = ?").run(
-      snake(machine),
-      JSON.stringify(old(then(machine, JSON.parse(data)))),
-      machine,
-      id,
-    );
-  for (const { machine } of db.query("SELECT DISTINCT machine FROM history").all() as Json[])
-    db.query("UPDATE history SET machine = ? WHERE machine = ?").run(snake(machine), machine);
-  db.close();
-}
-
-play("what an engine stored with underscores in its names is read as it is now", async (s) => {
-  await s.trading();
-  await s.buy();
-  expect(await s.ask("stop", "engine")).toMatchObject(DONE);
-  await s.crash();
-  underscore(s);
-  await s.up();
-  // The stop holds, the order is there to be signed once it is lifted, and the strategy runs.
-  await s.until(() => s.front.record("engine", "").stop === "stopped");
-  await s.until(() => s.trader.state === "running");
-  const waiting = await s.order("waiting");
-  // No key has to be typed again: both are as they were, and the one the engine keeps still opens.
-  const keys = s.front.ids("key").map((id) => s.front.record("key", id));
-  const said = keys.map((k) => `${k.state} ${k.capability} ${k.secret}`);
-  expect(said.toSorted()).toEqual(["usable okx read", "usable okx trade"]);
-  expect(await s.ask("lift", "engine")).toMatchObject(DONE);
-  await s.sign(waiting);
-  await s.order("filled");
-  const machines = [...s.front.kept.values()].map((k) => k.thing.machine);
-  expect(machines.filter((m) => m.includes("_"))).toEqual([]);
-  expect(s.front.imported).toBe(true);
-});
 
 play(
   "a version the frontend hands over broken is passed over, and holds nothing else up",

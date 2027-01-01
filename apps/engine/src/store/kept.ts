@@ -1,17 +1,10 @@
 // How the engine reaches what it keeps at the frontend, and only there: when it starts it is given a
 // number, under which alone its calls are taken from then on, and reads back what it kept.
-import type {
-  BeginAnswer,
-  CoursePage,
-  PointMinute,
-  StoredThing,
-  ThingsPage,
-} from "@sunshine/shared/records";
+import type { BeginAnswer, CoursePage, StoredThing, ThingsPage } from "@sunshine/shared/records";
 import type { Config } from "../config.ts";
 import type { Http } from "../door.ts";
 import type { Pass } from "../pass.ts";
 import { NoAnswer } from "../util.ts";
-import type { FromDisk } from "./older.ts";
 import { HISTORY_CHARACTERS, type Loaded, type Package, type ReadBack } from "./store.ts";
 
 /** Another engine started after this one: what this one says is refused from now on. */
@@ -19,41 +12,6 @@ export class Superseded extends Error {}
 
 /** Whose history the engine reads back: it goes by whether a version ever ran. */
 const HISTORY_OF = ["packageVersion"];
-/** About this many characters of things, or this many lines or points, go over in one call. */
-const PART_CHARACTERS = 300_000;
-const PART_ROWS = 500;
-
-/** The list in parts of no more than so many rows and so many characters. */
-function parts<T>(list: T[]): T[][] {
-  const out: T[][] = [];
-  let part: T[] = [];
-  let size = 0;
-  for (const item of list) {
-    const length = JSON.stringify(item).length;
-    if (part.length && (part.length >= PART_ROWS || size + length > PART_CHARACTERS)) {
-      out.push(part);
-      [part, size] = [[], 0];
-    }
-    part.push(item);
-    size += length;
-  }
-  if (part.length) out.push(part);
-  return out;
-}
-
-/** The points of a figure a minute at a time, as the engine sends its own: `points` is in the order
- * of figure and time. */
-function minutesOf(points: FromDisk["points"]): PointMinute[] {
-  const minutes: PointMinute[] = [];
-  for (const p of points) {
-    const minute = p.at.slice(0, 16);
-    const last = minutes.at(-1);
-    const same = last?.strategy === p.strategy && last.name === p.name && last.minute === minute;
-    if (same) last.points.push([p.at, p.value]);
-    else minutes.push({ strategy: p.strategy, name: p.name, minute, points: [[p.at, p.value]] });
-  }
-  return minutes;
-}
 
 export class Kept {
   readonly #config: Config;
@@ -151,39 +109,5 @@ export class Kept {
       packages,
       lastPackage: counters.package,
     };
-  }
-
-  /** Brings over what an engine before kept on its disk, a part at a time, and reads it back: each
-   * thing has to be there as it was on the disk, or nothing counts as brought over. */
-  async bring(generation: number, from: FromDisk, alive: () => void = () => {}): Promise<void> {
-    const post = (body: object) =>
-      this.call("/engine/bring", { method: "POST", body: { generation, ...body } });
-    for (const things of parts(from.things)) {
-      alive();
-      await post({ things });
-    }
-    for (const transitions of parts(from.transitions)) {
-      alive();
-      await post({ transitions });
-    }
-    for (const minutes of parts(minutesOf(from.points))) {
-      alive();
-      await post({ minutes });
-    }
-    const read = await this.things(alive);
-    const there = new Map(read.map((t) => [`${t.machine}/${t.id}`, t]));
-    const wrong = from.things.filter((t) => !Bun.deepEquals(there.get(`${t.machine}/${t.id}`), t));
-    if (wrong.length) {
-      const named = wrong
-        .slice(0, 5)
-        .map((t) => `${t.machine} ${t.id}`)
-        .join(", ");
-      throw new Error(`${wrong.length} things are not as they were on the disk: ${named}`);
-    }
-  }
-
-  /** What was brought over is all there. */
-  async brought(generation: number): Promise<void> {
-    await this.call("/engine/brought", { method: "POST", body: { generation } });
   }
 }
