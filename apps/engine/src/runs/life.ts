@@ -67,8 +67,8 @@ export class Life {
     delete d.calling;
     const store = this.#held.store;
     store.tx(() => {
-      store.report("run", cutRecord(run.id, d.version, title, why, at));
       store.save(run);
+      store.report("run", cutRecord(run.id, d.version, title, why, at));
     });
   }
 

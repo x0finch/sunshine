@@ -137,11 +137,13 @@ export class Calls {
   #ended(id: string, record: RunRecord): void {
     const { store } = this.#held;
     const run = this.#held.get(id);
+    // Saved before it is said: sent apart, a run may be lost with the engine, never said twice.
     store.tx(() => {
+      if (run?.data.calling !== undefined) {
+        delete run.data.calling;
+        store.save(run);
+      }
       store.report("run", record);
-      if (run?.data.calling === undefined) return;
-      delete run.data.calling;
-      store.save(run);
     });
   }
 

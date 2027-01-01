@@ -7,7 +7,6 @@ import { doer, play, type Stage } from "./stage.ts";
 
 const DONE = { ok: true };
 const runs = (s: Stage): RunRecord[] => s.front.of("run") as RunRecord[];
-const last = (s: Stage): RunRecord => runs(s).at(-1)!;
 const INDEX = `{ path: "/api/v5/market/index-tickers", query: { instId: "BTC-USD" } }`;
 const POSITIONS = `{ path: "/api/v5/account/positions" }`;
 
@@ -151,7 +150,7 @@ play("V6 what was read is kept within bounds, and never a key", async (s) => {
   await s.trading(doer({ on }));
   await s.press("look");
   await s.until(() => runs(s).some((r) => r.title === "看"));
-  const look = last(s);
+  const look = runs(s).find((r) => r.title === "看")!;
   // At most 20 reads of one tool in a row and 40 steps; what is left out is counted.
   expect((look.steps[1] as Json).reads).toHaveLength(20);
   expect((look.steps[1] as Json).left).toBe(5);
