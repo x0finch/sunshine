@@ -22,9 +22,18 @@ const now = (): Date => {
 const own = Object.values(CAPABILITIES).flatMap(({ origins }) =>
   origins === "public" ? [] : origins,
 );
+/** On a machine that reaches the internet only through a proxy, which is asked by name (a cloud
+ * session's), what the door pinned to an address it checked is asked by the name it is for. */
+const byName = (url: string, init?: Parameters<Http>[1]): string => {
+  const name = (init?.tls as { serverName?: string } | undefined)?.serverName;
+  if (!process.env.HTTPS_PROXY || !name) return url;
+  const named = new URL(url);
+  named.hostname = name;
+  return named.toString();
+};
 const http: Http = (url, init) => {
   const { origin } = new URL(url);
-  return fetch(own.includes(origin) ? standIn + url.slice(origin.length) : url, init);
+  return fetch(own.includes(origin) ? standIn + url.slice(origin.length) : byName(url, init), init);
 };
 
 // A drill waits for every answer of the engine, so it asks the console as often here as in its own
