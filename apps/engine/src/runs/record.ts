@@ -12,6 +12,9 @@ const MOST_READS = 20;
 const ASKED = 300;
 const ANSWER = 600;
 const WORDS = 500;
+/** Characters of answers kept of one call in all: past them an answer is only counted. A run stays
+ * within some 40 KB, what one page of them or one opened reads quickly. */
+export const ANSWERS = 20_000;
 const START = "start";
 const ENDED = "orderEnded";
 const RESULT: Record<string, string> = {
@@ -63,6 +66,7 @@ export class Recording {
   readonly #title: string;
   readonly #at: Date;
   #left = 0;
+  #answers = ANSWERS;
 
   constructor(...[strategy, version, title, why, at]: [string, string, string, string, Date]) {
     this.#strategy = strategy;
@@ -80,12 +84,14 @@ export class Recording {
   /** One thing read for the strategy. Reads of the same tool one after another are one step. */
   read(tool: string, asked: unknown, answer: unknown, ok: boolean, ms: number): void {
     const said = json(answer);
+    const kept = Math.min(said.length, ANSWER, this.#answers);
+    this.#answers -= kept;
     const read: RunRead = {
       asked: cut(json(asked), ASKED),
-      answer: said.slice(0, ANSWER),
+      answer: said.slice(0, kept),
       ms: Math.round(ms),
       ok,
-      cut: Math.max(0, said.length - ANSWER),
+      cut: said.length - kept,
     };
     const last = this.#steps.at(-1);
     if (last?.kind === "read" && last.tool === tool) {

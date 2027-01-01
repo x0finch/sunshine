@@ -256,6 +256,34 @@ export async function fill(w: h.Worker) {
         ago(HOUR),
       ]),
     );
+  // Thirty days of a strategy that runs every five minutes, and one run as large as one may be: 40
+  // steps, its answers 20,000 characters in all.
+  const read = { asked: "x".repeat(300), answer: "y".repeat(600), ms: 90, ok: true, cut: 0 };
+  const largest = [
+    { kind: "why", text: "时间表到点" },
+    ...Array.from({ length: 33 }, () => ({
+      kind: "read",
+      tool: "okx.readMarket",
+      reads: [read],
+      left: 0,
+    })),
+    ...Array.from({ length: 6 }, () => ({ kind: "log", text: "z".repeat(500) })),
+  ];
+  await put(
+    "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)",
+    Array.from({ length: 8640 }, (_, i) => [
+      100_000 + i,
+      "strategy-0",
+      "strategy-0@99",
+      "看浮亏",
+      ago((8640 - i) * 5 * 60_000),
+      1240,
+      "done",
+      "浮亏 0.3%，没有超过 2%",
+      JSON.stringify(i === 8639 ? largest : [{ kind: "why", text: "时间表到点" }]),
+      0,
+    ]),
+  );
   // The longest a line can be is 4000 characters: a trace.
   await put(
     "INSERT INTO logs VALUES (?,?,?,?,?,?)",
@@ -482,6 +510,9 @@ export function cases(w: h.Worker, o: Awaited<ReturnType<typeof fill>>): Case[] 
     get("/api/versions/strategy-1@100", ", 2 × 384 KB"),
     get("/api/versions/strategy-1@99/page", ", 256 KB"),
     get("/api/notices"),
+    get("/api/strategies/strategy-0/runs"),
+    get("/api/strategies/strategy-0/runs?before=104000", ", an older page"),
+    get("/api/runs/108639", ", 40 KB"),
     get("/api/logs/strategy-0"),
     get("/api/logs/strategy-1", ", 200 traces"),
     get("/api/keys"),

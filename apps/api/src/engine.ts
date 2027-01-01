@@ -11,6 +11,7 @@ import {
   lockedKeys,
   logs,
   metrics,
+  runs,
   notices,
   pointMinutes,
   records,
@@ -31,6 +32,7 @@ const NEEDS: Record<string, string[]> = {
   metric: ["strategy", "name", "at", "value"],
   points: ["strategy", "name", "minute", "points"],
   log: ["strategy", "version", "at", "level", "text"],
+  run: ["strategy", "version", "title", "at", "took", "end", "last", "steps", "left"],
   thing: ["id", "state"],
   dropPoints: ["strategy"],
 };
@@ -223,6 +225,16 @@ export async function sync(
           sql`INSERT OR IGNORE INTO ${logs}
             SELECT j.value ->> '$.rev', ${f("strategy")}, ${f("version")}, ${f("at")}, ${f("level")}, ${f("text")}
             ${each(sql`= 'log'`)}`,
+        ),
+      );
+    if (of("run"))
+      statements.push(
+        // Each call into a strategy, a row to it, for thirty days (`prune`).
+        db.run(
+          sql`INSERT OR IGNORE INTO ${runs}
+            SELECT j.value ->> '$.rev', ${f("strategy")}, ${f("version")}, ${f("title")}, ${f("at")},
+              ${f("took")}, ${f("end")}, ${f("last")}, j.value -> '$.data.steps', ${f("left")}
+            ${each(sql`= 'run'`)}`,
         ),
       );
     // Written only by the engine that may call, in the same transaction that stores it all: one that

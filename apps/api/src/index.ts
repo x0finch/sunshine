@@ -266,6 +266,20 @@ export const ROUTES: Route[] = (
       run: async (c) => c.json(await reads.notices(c.env, c.var.caller.role === "owner")),
     },
     {
+      // A strategy's runs, a page at a time, for whoever may read it.
+      method: "get",
+      path: "/api/strategies/:id/runs",
+      roles: READERS,
+      run: async (c) =>
+        c.json(await reads.runsOf(c.env, c.req.param("id")!, wholeOf(c.req.query("before")))),
+    },
+    {
+      method: "get",
+      path: "/api/runs/:id",
+      roles: READERS,
+      run: async (c) => c.json(await reads.run(c.env, wholeOf(c.req.param("id")))),
+    },
+    {
       method: "get",
       path: "/api/logs/:id",
       run: async (c) => c.json(await reads.logs(c.env, c.req.param("id")!)),

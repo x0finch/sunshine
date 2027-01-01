@@ -14,6 +14,7 @@ import {
   phones,
   pushes,
   requests,
+  runs,
   session,
   transitions,
   user,
@@ -168,6 +169,11 @@ const MINUTES_AT_ONCE = 1000;
  * day D1 allows. A minute a figure is 1,440 a day. */
 const MINUTES_A_NIGHT = 10_000;
 
+/** Runs deleted in one statement, and the most in a night: a strategy that runs every five minutes
+ * keeps some 300 a day. */
+const RUNS_AT_ONCE = 500;
+const RUNS_A_NIGHT = 5_000;
+
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
@@ -180,12 +186,22 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
   );
   const oldMinutes = counted?.n ?? 0;
   const parts = Math.ceil(Math.min(oldMinutes, MINUTES_A_NIGHT) / MINUTES_AT_ONCE);
+  const oldRuns = await db.get<{ n: number }>(
+    sql`SELECT count(*) n FROM ${runs} WHERE at < ${old}`,
+  );
+  const runParts = Math.ceil(Math.min(oldRuns?.n ?? 0, RUNS_A_NIGHT) / RUNS_AT_ONCE);
   await db.batch([
     db.delete(session).where(lt(session.expiresAt, new Date(at))),
     db.delete(verification).where(lt(verification.expiresAt, new Date(at))),
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
+    ),
+    ...Array.from({ length: runParts }, () =>
+      db.run(
+        sql`DELETE FROM ${runs}
+            WHERE rev IN (SELECT rev FROM ${runs} WHERE at < ${old} ORDER BY rev LIMIT ${RUNS_AT_ONCE})`,
+      ),
     ),
     ...Array.from({ length: parts }, () =>
       db.run(

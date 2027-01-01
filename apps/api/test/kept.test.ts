@@ -526,3 +526,59 @@ it("keeps with each thing how many lines of its history there are, and reads the
   const steps = await valueOf("SELECT steps FROM engineThings WHERE id = '8888'", "steps");
   expect(steps).toBe(4);
 });
+
+const runOf = (rev: number, at: string, title = "看浮亏") => ({
+  rev,
+  kind: "run",
+  data: {
+    ...{ strategy: "sma", version: "sma@1", title, at, took: 1240, end: "done", last: "没有超过" },
+    steps: [{ kind: "why", text: "时间表到点" }],
+    left: 0,
+  },
+});
+it("V3 V6 keeps each run once, reads them a page at a time without their steps, and one whole", async () => {
+  const { generation } = await begin();
+  const now = Date.now();
+  const at = (i: number) => new Date(now - (40 - i) * 60_000).toISOString();
+  const uploads = Array.from({ length: 35 }, (_, i) => runOf(9_000 + i, at(i)));
+  await synced({ generation, uploads });
+  // Sent again after a lost answer, nothing is there twice.
+  await synced({ generation, uploads });
+  const kept = await valueOf("SELECT count(*) n FROM runs WHERE strategy = 'sma'", "n");
+  expect(kept).toBe(35);
+  const read = async (path: string) => {
+    const r = await w.call(path, { as: owner });
+    expect(r.status).toBe(200);
+    return (await r.json()) as Record<string, any>;
+  };
+  const first = await read("/api/strategies/sma/runs");
+  expect(first.runs).toHaveLength(30);
+  expect(first.runs[0]).toEqual({
+    ...{ id: 9_034, strategy: "sma", version: "sma@1", title: "看浮亏", at: at(34) },
+    ...{ took: 1240, end: "done", last: "没有超过" },
+  });
+  const second = await read(`/api/strategies/sma/runs?before=${first.next}`);
+  expect(second.runs.map((r: { id: number }) => r.id)).toEqual([9_004, 9_003, 9_002, 9_001, 9_000]);
+  expect(second.next).toBeNull();
+  const one = await read("/api/runs/9034");
+  expect(one.steps).toEqual([{ kind: "why", text: "时间表到点" }]);
+  expect(await statusOf(w.call("/api/runs/1", { as: owner }))).toBe(404);
+});
+
+it("forgets runs older than thirty days, and only those", async () => {
+  const { generation } = await begin();
+  const now = Date.now();
+  const days = (n: number) => new Date(now - n * 86_400_000).toISOString();
+  await synced({
+    generation,
+    uploads: [runOf(20_001, days(31), "旧的"), runOf(20_002, days(29), "新的")],
+  });
+  const three = new Date(now);
+  three.setUTCHours(3, 1, 0, 0);
+  const worker = await w.mf.getWorker();
+  await worker.scheduled({ cron: "* * * * *", scheduledTime: three });
+  const left = await w.db
+    .prepare("SELECT title FROM runs WHERE rev >= 20000")
+    .all<{ title: string }>();
+  expect(left.results.map((r) => r.title)).toEqual(["新的"]);
+});
