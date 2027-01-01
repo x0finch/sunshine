@@ -9,11 +9,13 @@ import { iso } from "../util.ts";
 /** Steps kept of one call, reads of one tool in a row, and characters of what is asked and answered. */
 const MOST_STEPS = 40;
 const MOST_READS = 20;
+/** Reads kept of one call in all: a run stays within some 80 KB, what one page of them or one opened
+ * reads quickly. */
+const MOST_READS_IN_ALL = 100;
 const ASKED = 300;
 const ANSWER = 600;
 const WORDS = 500;
-/** Characters of answers kept of one call in all: past them an answer is only counted. A run stays
- * within some 40 KB, what one page of them or one opened reads quickly. */
+/** Characters of answers kept of one call in all: past them an answer is only counted. */
 export const ANSWERS = 20_000;
 const START = "start";
 const ENDED = "orderEnded";
@@ -67,6 +69,7 @@ export class Recording {
   readonly #at: Date;
   #left = 0;
   #answers = ANSWERS;
+  #reads = 0;
 
   constructor(...[strategy, version, title, why, at]: [string, string, string, string, Date]) {
     this.#strategy = strategy;
@@ -94,12 +97,16 @@ export class Recording {
       cut: said.length - kept,
     };
     const last = this.#steps.at(-1);
+    const room = this.#reads < MOST_READS_IN_ALL;
     if (last?.kind === "read" && last.tool === tool) {
-      if (last.reads.length < MOST_READS) last.reads.push(read);
-      else last.left += 1;
+      if (room && last.reads.length < MOST_READS) {
+        last.reads.push(read);
+        this.#reads += 1;
+      } else last.left += 1;
       return;
     }
-    this.#step({ kind: "read", tool, reads: [read], left: 0 });
+    if (room) this.#reads += 1;
+    this.#step({ kind: "read", tool, reads: room ? [read] : [], left: room ? 0 : 1 });
   }
 
   /** What the process told as it happened (wire.ts `note`): a line of log, or a message. */
@@ -136,6 +143,11 @@ export class Recording {
 
   /** The record of it, as it ended. */
   ended(end: RunRecord["end"], error = ""): RunRecord {
+    // Why it failed is always its last step, in place of another where there is no room.
+    if (error && this.#steps.length >= MOST_STEPS) {
+      this.#steps.pop();
+      this.#left += 1;
+    }
     if (error) this.#step({ kind: "error", text: cut(error, WORDS) });
     const log = this.#steps.findLast((s) => s.kind === "log");
     const last = error || (log?.kind === "log" ? log.text : "");

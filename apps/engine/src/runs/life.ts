@@ -6,7 +6,6 @@ import {
   Bell,
   Failed,
   Gone,
-  iso,
   logger,
   messageOf,
   nameOf,
@@ -18,8 +17,8 @@ import {
 import { FAULTY, type Calls } from "./call.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
-import { cutRecord, whyOf } from "./record.ts";
-import { INSISTS, type Todos } from "./todos.ts";
+import { cutRecord } from "./record.ts";
+import type { Todos } from "./todos.ts";
 
 const log = logger("engine.runs");
 
@@ -59,22 +58,18 @@ export class Life {
     }
   }
 
-  /** The calls it was in when the engine before it stopped: each was counted as begun before it was
-   * made, and never ended. Only why it came is known of it. */
+  /** The call it was in when the engine before it stopped: begun, and never ended. Only why it came
+   * is known of it. Said once: it is gone with it. */
   #cut(run: Run): void {
     const d = run.data;
-    const m = d.manifest;
+    if (d.calling === undefined) return;
+    const { title, why, at } = d.calling;
+    delete d.calling;
     const store = this.#held.store;
-    console.log("CUT", run.id, JSON.stringify(d.timetable), JSON.stringify(d.todo));
-    for (const [name, entry] of Object.entries(d.timetable ?? {})) {
-      if (entry.tries === 0) continue;
-      const [title, why] = whyOf(m, { type: name }, true);
-      store.report("run", cutRecord(run.id, d.version, title, why, entry.next));
-    }
-    const [first] = d.todo;
-    if (first === undefined || first[1] === 0 || INSISTS.includes(first[0].type)) return;
-    const [title, why] = whyOf(m, first[0], false);
-    store.report("run", cutRecord(run.id, d.version, title, why, iso(store.now())));
+    store.tx(() => {
+      store.report("run", cutRecord(run.id, d.version, title, why, at));
+      store.save(run);
+    });
   }
 
   /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it

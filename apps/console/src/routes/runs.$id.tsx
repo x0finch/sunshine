@@ -1,6 +1,7 @@
 // A strategy's runs, the newest first: each call into it, why it came, how long it took and how it
 // ended. One opened shows its steps; the "…" shows its timetable. Whoever may read it sees them.
 import type { RunRead, RunRecord, RunRow, RunStep, StrategyRecord } from "@sunshine/shared/records";
+import { writtenIn } from "@sunshine/strategy/package";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { ChevronRight } from "lucide-react";
@@ -9,7 +10,7 @@ import { queries } from "@/api";
 import { Empty, Facts, Failed, Row, Step, Thing, Warn } from "@/parts/frame";
 import { GrayRows } from "@/parts/opening";
 import { Sheet, Sheets } from "@/parts/sheet";
-import { howOf, nextOf } from "@/timetable";
+import { shownOf } from "@/timetable";
 
 export const Route = createFileRoute("/runs/$id")({ component: Runs });
 
@@ -46,7 +47,8 @@ function Runs() {
   }, [fetchNextPage, hasNextPage, isFetchingNextPage]);
   if (strategy.error || runs.error) return <Failed error={strategy.error ?? runs.error} />;
   const s = strategy.data?.strategy ?? null;
-  const name = strategy.data?.strategy?.name ?? "";
+  const source = strategy.data?.manifest;
+  const name = strategy.data?.strategy?.name ?? (source ? writtenIn(source).manifest.name : "");
   const list = runs.data?.pages.flatMap((p) => p.runs);
   const offline = board?.link.state === "offline";
   return (
@@ -77,7 +79,7 @@ function Runs() {
       <Sheets>
         {table && (
           <Sheet open onClose={() => setTable(false)} title="时间表">
-            <Timetable s={s} offline={offline} />
+            {strategy.data ? <Timetable s={s} offline={offline} /> : <GrayRows />}
           </Sheet>
         )}
       </Sheets>
@@ -108,28 +110,22 @@ function Line({ r, open }: { r: RunRow; open: () => void }) {
 
 /** When each of its timed actions comes next, the soonest first; only to look at. */
 function Timetable({ s, offline }: { s: StrategyRecord | null; offline: boolean }) {
-  const now = useNow();
-  if (!s) return <GrayRows />;
-  if (s.state === "off") return <Warn>策略已下线，到点不运行。重新上线后按清单重排。</Warn>;
-  if (offline) return <Warn>引擎离线，到点不运行。引擎回来后，错过的各补一次。</Warn>;
-  const entries = s.timetable ?? [];
-  if (entries.length === 0) return <p className="pb-4 text-sm text-dim">它不定时运行</p>;
-  // A moment in the past that is still listed comes at once: it waits for the engine.
-  const shown = entries
-    .map((e) => ({ e, at: nextOf(e, now) }))
-    .filter((x): x is { e: (typeof entries)[number]; at: number } => x.at !== null)
-    .sort((a, b) => a.at - b.at);
+  const shown = shownOf(s, offline, useNow());
+  if ("why" in shown)
+    return s && s.state !== "off" && !offline ? (
+      <p className="pb-4 text-sm text-dim">{shown.why}</p>
+    ) : (
+      <Warn>{shown.why}</Warn>
+    );
   return (
     <ul className="-mx-6">
-      {shown.map(({ e, at }) => (
-        <li key={e.name}>
+      {shown.rows.map((r) => (
+        <li key={r.key}>
           <Row
-            of={e.own ? "once" : undefined}
-            title={e.title}
-            aside={
-              <span className="shrink-0 text-dim tabular-nums">{when(Math.max(at, now))}</span>
-            }
-            under={howOf(e)}
+            of={r.own ? "once" : undefined}
+            title={r.title}
+            aside={<span className="shrink-0 text-dim tabular-nums">{when(r.at)}</span>}
+            under={r.how}
           />
         </li>
       ))}

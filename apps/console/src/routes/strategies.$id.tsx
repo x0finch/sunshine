@@ -10,7 +10,7 @@ import {
 import type { StrategyRecord } from "@sunshine/shared/records";
 import { numbered } from "@sunshine/shared/versions";
 import type { Board } from "@sunshine/shared/views";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -42,6 +42,7 @@ function Strategy() {
   const { tab } = Route.useSearch();
   const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
   const board = useQuery(queries.board).data;
+  const lastRun = useInfiniteQuery(queries.runs(id)).data?.pages[0]?.runs[0]?.at;
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
@@ -110,7 +111,7 @@ function Strategy() {
   const s = data.strategy;
   const paused = !!s && pausedNow(s, board);
   const runs = data.versions.find((v) => v.id === s?.version);
-  const late = !!s && isLate(s, dataUpdatedAt);
+  const late = !!s && isLate(s, dataUpdatedAt, lastRun);
   const to = (which?: Page) =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const readOnly = !owner || !s || ["finishing", "off"].includes(s.state);

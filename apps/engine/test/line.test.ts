@@ -130,3 +130,27 @@ play(
   },
   { line: silent.url, pace: { ping: 0.2, pong: 0.2 } },
 );
+
+play(
+  "G2 with the frontend away twelve minutes it keeps its timetable, and every run is sent once after",
+  async (s) => {
+    await s.trading();
+    const ticks = (): number =>
+      Number(s.engine.store.get("strategyRun", "trader")?.data.memory.ticks ?? 0);
+    const before = ticks();
+    s.front.down = true;
+    for (let i = 0; i < 12; i++) {
+      const was = ticks();
+      s.shift += 60;
+      await s.until(() => ticks() > was);
+    }
+    expect(ticks()).toBe(before + 12);
+    expect(s.front.of("run").filter((r) => r.title === "tick")).toHaveLength(0);
+    s.front.down = false;
+    await s.until(() => s.front.of("run").filter((r) => r.title === "tick").length >= 12, 40);
+    await s.until(() => s.engine.store.waitingUploads() < 5);
+    const sent = s.front.of("run").filter((r) => r.title === "tick");
+    expect(sent).toHaveLength(12);
+    expect(new Set(sent.map((r) => r.at)).size).toBe(12);
+  },
+);

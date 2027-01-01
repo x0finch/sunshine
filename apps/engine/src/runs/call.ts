@@ -24,6 +24,8 @@ export const MOST_READS = 300;
 /** Points of its history a strategy gets at once. */
 const MOST_POINTS = 10_000;
 export const FAULTY = "它的代码出错了，日志里有详情";
+/** Why a call ended that was stopped for something else. */
+const STOPPED = "换了版本或下线，这次停在一半";
 
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
 /** What the code raised, without where in it: that is in the log. */
@@ -102,30 +104,36 @@ export class Calls {
       );
     } catch (e) {
       // It raised, or did not answer in time: what it read and said until then is kept. One that
-      // was stopped for something else is not over: it comes again, and is kept then.
-      if (!live.end.signal.aborted)
-        held.store.report(
-          "run",
-          record.ended("failed", e instanceof Failed ? (e.said ?? firstLine(e)) : messageOf(e)),
-        );
+      // was stopped for something else, another version or being taken off, ends cut short.
+      this.#ended(run);
+      const stopped = live.end.signal.aborted;
+      const why = e instanceof Failed ? (e.said ?? firstLine(e)) : messageOf(e);
+      held.store.report("run", record.ended(stopped ? "cut" : "failed", stopped ? STOPPED : why));
       throw e;
     }
     try {
       this.#store(id, said, orders, first, given, timed ?? null);
       for (const ended of orders.follow()) this.#todos.heard(id, ended);
-      record.did(said.did, manifest);
+      record.did(said.did.slice(0, MOST_DID), manifest);
       record.changed(manifest, before, said.memory as Record<string, unknown>);
       const made = orders.made();
       if (made !== null) record.order(made);
       held.store.report("run", record.ended("done"));
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
+      this.#ended(run);
       held.store.report("run", record.ended("failed", e.message));
       held.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
       this.#health.faulty(id);
       if (first) this.#todos.failFirst(id, FAULTY);
       if (timed !== undefined) this.#todos.timedFailed(id, timed);
     }
+  }
+
+  /** The call is over, with nothing of it stored: it is no longer one begun (RunData `calling`). */
+  #ended(run: Run): void {
+    delete run.data.calling;
+    this.#held.store.save(run);
   }
 
   /** One thing a strategy asks for in a call: a tool it may use, or the history of a field. */
@@ -188,6 +196,7 @@ export class Calls {
     const timetable = this.#timetable(run, said.did.slice(0, MOST_DID), timed);
     store.tx(() => {
       d.memory = memory;
+      delete d.calling;
       if (timetable === undefined) delete d.timetable;
       else d.timetable = timetable;
       d.workedAt = iso(store.now());

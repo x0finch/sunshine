@@ -104,7 +104,7 @@ play("V5 a call the engine stopped in is kept as cut short, not as running", asy
   s.shift += 60;
   // Counted as begun where it is kept, and never ended.
   const kept = () => s.front.kept.get("strategyRun/trader")?.thing as Json | undefined;
-  await s.until(() => kept()?.data.timetable?.tick?.tries === 1);
+  await s.until(() => kept()?.data.calling !== undefined);
   await s.crash();
   await s.up();
   await s.until(() => runs(s).some((r) => r.end === "cut"));
@@ -112,7 +112,32 @@ play("V5 a call the engine stopped in is kept as cut short, not as running", asy
     ...{ title: "tick", last: "引擎在运行中停了", took: 0 },
     steps: [{ kind: "why", text: "时间表到点" }],
   });
+  // Said once: an engine that starts again finds no call it stopped in.
+  await s.until(() => kept()?.data.calling === undefined);
+  await s.crash();
+  await s.up();
+  await s.until(() => s.trader.state === "running");
+  await s.until(() => runs(s).filter((r) => r.title === "启动").length >= 2);
+  expect(runs(s).filter((r) => r.end === "cut")).toHaveLength(1);
 });
+play(
+  "V5 a call that failed is not also kept as cut short when the engine starts again",
+  async (s) => {
+    const on = `{ async exit(state, action, ctx) { ctx.log("开始等"); for (;;); } }`;
+    await s.trading(doer({ on }));
+    await s.press("exit");
+    await s.until(() => runs(s).some((r) => r.title === "退出"), 30);
+    await s.crash();
+    await s.up();
+    await s.until(() => runs(s).filter((r) => r.title === "启动").length >= 2);
+    expect(
+      runs(s)
+        .filter((r) => r.title === "退出")
+        .map((r) => r.end),
+    ).toEqual(["failed"]);
+  },
+  { pace: { call: 2 } },
+);
 
 play("V6 what was read is kept within bounds, and never a key", async (s) => {
   const on = `{ async look(state, action, ctx) {

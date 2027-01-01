@@ -461,7 +461,8 @@ export const Step = (p: {
         <button
           type="button"
           onClick={p.onClick}
-          className="cursor-pointer font-medium text-foreground underline underline-offset-4"
+          // Pressed in a line of text, it is as high as anything pressed may be.
+          className="-my-1.5 inline-block min-h-9 cursor-pointer py-1.5 font-medium text-foreground underline underline-offset-4"
         >
           {p.what}
         </button>
