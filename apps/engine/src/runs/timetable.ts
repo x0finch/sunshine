@@ -1,6 +1,6 @@
 // When a strategy's timed actions come next: its timetable, kept with it, so that a restart loses none.
 // What its manifest says it starts with; what the strategy sets while it runs changes it.
-import { cronProblem } from "@sunshine/strategy/cron";
+import { cronProblem, nextRun } from "@sunshine/strategy/cron";
 import { settable, timedOf, type Manifest } from "@sunshine/strategy/package";
 import type { Timetable } from "../store/things.ts";
 import { iso, plus, Refused } from "../util.ts";
@@ -20,13 +20,8 @@ const SOONEST = 60;
 
 /** The first time after `after` that the cron names, in UTC. */
 export function nextOf(cron: string, after: Date): string {
-  let next: Date | null;
-  try {
-    next = Bun.cron.parse(cron, after, { tz: "UTC" });
-  } catch (e) {
-    // What the check let through and Bun does not take is the strategy's to put right.
-    throw new Refused(`“${cron}”写得不对：${(e as Error).message}`);
-  }
+  const next = nextRun(cron, after);
+  // What a version of before was let through with and no longer comes is the strategy's to put right.
   if (next === null) throw new Refused(`“${cron}”永远不会到`);
   return iso(next);
 }

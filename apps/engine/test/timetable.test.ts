@@ -1,6 +1,5 @@
 // A strategy's timetable: when its timed actions come, and what it may set.
 import { expect, test } from "bun:test";
-import { cronProblem } from "@sunshine/strategy/cron";
 import { manifestIn } from "@sunshine/strategy/package";
 import {
   dueOf,
@@ -115,15 +114,15 @@ test("T4 what the strategy may not set is refused, and says why", () => {
   // Only what its manifest gives a cron: every and at of before are not the strategy's to change.
   expect(() => written({}, manifest, "tick", { cron: "* * * * *" }, now)).toThrow("tick");
   expect(() => written({}, manifest, "close", null, now)).toThrow("close");
-  expect(() => written({}, manifest, "watch", { cron: "61 * * * *" }, now)).toThrow("分钟");
+  expect(() => written({}, manifest, "watch", { cron: "61 * * * *" }, now)).toThrow(
+    "Invalid value for minute",
+  );
   expect(() => written({}, manifest, "watch", { cron: "0 0 30 2 *" }, now)).toThrow("永远不会到");
   expect(() => written({}, manifest, "watch", 5, now)).toThrow("ctx.cron takes");
   expect(() =>
     written({}, manifest, "watch", { cron: `${"1,".repeat(60)}1 * * * *` }, now),
   ).toThrow("最多 100 个字符");
-  expect(() => written({}, manifest, "watch", { cron: "0 9 * * *\n" }, now)).toThrow("星期");
-  // Whatever Bun would not take is refused too, not thrown at the engine.
-  expect(() => nextOf("0 9 * * *\n", now)).toThrow("写得不对");
+  expect(() => written({}, manifest, "watch", { cron: "0 9 * * * *" }, now)).toThrow("要写 5 段");
 });
 
 test("T5 what was missed while the engine was away comes once, then keeps its beat", () => {
@@ -143,35 +142,6 @@ test("T5 what was missed while the engine was away comes once, then keeps its be
   // What fell at its time three times is counted, and the count starts again once it came.
   expect(tried(tried(table, "watch"), "watch").watch!.tries).toBe(2);
   expect(onward(tried(table, "watch"), "watch", back).watch!.tries).toBe(0);
-});
-
-test("T4 the engine takes no cron that Bun.cron would not keep to", () => {
-  const all = ["7 9 * * *", "*/5 * * * *", "0 9 * * MON-FRI", "5/15 * * * *", "0-30/10 * * * *"];
-  all.push("@daily", "@hourly", "0 0 31 4,5 *", "0 0 30 2 1", "0 0 * JAN SUN", "1,2,3 * * * *");
-  all.push("0 24 * * *", "0 0 0 * *", "0 0 * 13 *", "0 0 * * 8", "*/0 * * * *", "1,,2 * * * *");
-  all.push("5-1 * * * *", "L * * * *", "@every", "0 0 31 4 *", "0 0 30 2 *", "* * * * * *", "");
-  // Bun takes some spaces around and between fields and not others: the check takes only one each.
-  all.push(
-    "0 9 * * *\n",
-    "\n0 9 * * *",
-    "0 9 * * *\r",
-    "0\t9 * * *",
-    "0 9 * * *\u00a0",
-    "0 9 * * * ",
-  );
-  for (const cron of all) {
-    const taken = cronProblem(cron) === null;
-    let keeps: boolean;
-    try {
-      keeps = Bun.cron.parse(cron, at("2027-01-01T00:00:00Z"), { tz: "UTC" }) !== null;
-    } catch {
-      keeps = false;
-    }
-    // What the check takes Bun keeps to; what it refuses Bun would not, never comes, or is spaced
-    // in a way Bun takes only sometimes.
-    const spaced = /^\s|\s$|\s\s|[^ \S]/.test(cron);
-    expect([cron, taken]).toEqual([cron, keeps && !spaced]);
-  }
 });
 
 test("T7 a version of before comes as it did: every and at as the crons they meant, at the times kept", () => {

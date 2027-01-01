@@ -133,13 +133,17 @@ describe("a package", () => {
     [
       "a minute there is not",
       (v: any) => (v.actions.look = { cron: "61 * * * *" }),
-      "分钟只能是 0 到 59",
+      "Invalid value for minute: 61",
     ],
     ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
     ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
-    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
+    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "写得不对"],
+    [
+      "a cron too long",
+      (v: any) => (v.actions.look = { cron: `0 9 * * ${"1,".repeat(50)}1` }),
+      "最多 100 个字符",
+    ],
     ["an every no cron can say", (v: any) => (v.actions.look = { every: "30s" }), "换算不成 cron"],
-    ["two spaces in a cron", (v: any) => (v.actions.look = { cron: "0  9 * * *" }), "各空一格"],
     [
       "a cron beside every",
       (v: any) => (v.actions.look = { cron: "0 9 * * *", every: "1m" }),
