@@ -136,10 +136,15 @@ export const queries = {
         ),
       initialPageParam: 0,
       getNextPageParam: (page) => page.next ?? undefined,
-      // A run is written at every call: often enough to see the latest, seldom for the pages read,
-      // of which at most ten are kept and read again.
+      // A run is written at every call; every page read is read again, so seldom.
+      refetchInterval: 30_000,
+    }),
+  /** When a strategy last ran: the first of its runs, on a key of its own. */
+  latestRun: (id: string) =>
+    queryOptions({
+      ...get<RunsPage>("strategies", id, "runs"),
+      select: (page) => page.runs[0]?.at,
       refetchInterval: 15_000,
-      maxPages: 10,
     }),
   /** One run with its steps, which never change. */
   run: (id: number) =>

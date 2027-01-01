@@ -112,10 +112,10 @@ function Line({ r, open }: { r: RunRow; open: () => void }) {
 function Timetable({ s, offline }: { s: StrategyRecord | null; offline: boolean }) {
   const shown = shownOf(s, offline, useNow());
   if ("why" in shown)
-    return s && s.state !== "off" && !offline ? (
-      <p className="pb-4 text-sm text-dim">{shown.why}</p>
-    ) : (
+    return shown.warn ? (
       <Warn>{shown.why}</Warn>
+    ) : (
+      <p className="pb-4 text-sm text-dim">{shown.why}</p>
     );
   return (
     <ul className="-mx-6">

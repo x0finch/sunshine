@@ -87,12 +87,17 @@ describe("V1 V2 the timetable, the soonest first, or why nothing comes", () => {
     const table = [cron("* * * * *")];
     expect(shownOf(running(table, "off"), false, NOW)).toEqual({
       why: expect.stringContaining("策略已下线"),
+      warn: true,
     });
     expect(shownOf(running(table), true, NOW)).toEqual({
       why: expect.stringContaining("引擎离线"),
+      warn: true,
     });
-    expect(shownOf(running([]), false, NOW)).toEqual({ why: "它不定时运行" });
-    expect(shownOf(null, false, NOW)).toEqual({ why: expect.stringContaining("还没有上线") });
+    expect(shownOf(running([]), false, NOW)).toEqual({ why: "它不定时运行", warn: false });
+    expect(shownOf(null, false, NOW)).toEqual({
+      why: expect.stringContaining("还没有上线"),
+      warn: false,
+    });
   });
 });
 

@@ -10,7 +10,7 @@ import {
 import type { StrategyRecord } from "@sunshine/shared/records";
 import { numbered } from "@sunshine/shared/versions";
 import type { Board } from "@sunshine/shared/views";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -42,7 +42,7 @@ function Strategy() {
   const { tab } = Route.useSearch();
   const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
   const board = useQuery(queries.board).data;
-  const lastRun = useInfiniteQuery(queries.runs(id)).data?.pages[0]?.runs[0]?.at;
+  const lastRun = useQuery(queries.latestRun(id)).data;
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();

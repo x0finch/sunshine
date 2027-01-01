@@ -37,14 +37,15 @@ export function nextOf(e: TimedEntry, now: number): number | null {
 /** What the timetable shows: why nothing comes, or each entry with when it comes next, the soonest
  * first. A moment past that is still listed waits for the engine: it comes now. */
 export type Shown =
-  | { why: string }
+  | { why: string; warn: boolean }
   | { rows: { key: string; title: string; own: boolean; how: string; at: number }[] };
 export function shownOf(s: StrategyRecord | null, offline: boolean, now: number): Shown {
-  if (s === null) return { why: "还没有上线，没有时间表" };
-  if (s.state === "off") return { why: "策略已下线，到点不运行。重新上线后按清单重排。" };
-  if (offline) return { why: "引擎离线，到点不运行。引擎回来后，错过的各补一次。" };
+  if (s === null) return { why: "还没有上线，没有时间表", warn: false };
+  if (s.state === "off")
+    return { why: "策略已下线，到点不运行。重新上线后按清单重排。", warn: true };
+  if (offline) return { why: "引擎离线，到点不运行。引擎回来后，错过的各补一次。", warn: true };
   const entries = s.timetable ?? [];
-  if (entries.length === 0) return { why: "它不定时运行" };
+  if (entries.length === 0) return { why: "它不定时运行", warn: false };
   const rows = entries.flatMap((e) => {
     const at = nextOf(e, now);
     if (at === null) return [];
