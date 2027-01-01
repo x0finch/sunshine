@@ -92,12 +92,29 @@ export type Act = z.infer<typeof Act>;
 export const every = (said: string): number =>
   Number(said.slice(0, -1)) * SECONDS_IN[said.at(-1) as keyof typeof SECONDS_IN];
 
-/** When a timed action comes: by a cron expression in UTC, or every so many seconds as a version of
- * before cron said; at: "09:00" is the cron it always meant. Null: not until the strategy sets it. */
-export type Schedule = { cron: string } | { every: number } | null;
+/** The cron that an every of a version of before meant: a whole number of minutes that goes into
+ * an hour, or of hours into a day. Null for one no cron can say, such as 30s or 7m. */
+export function cronOfEvery(said: string): string | null {
+  const seconds = every(said);
+  if (seconds % 60 !== 0) return null;
+  const minutes = seconds / 60;
+  if (minutes < 60)
+    return 60 % minutes ? null : minutes === 1 ? "* * * * *" : `*/${minutes} * * * *`;
+  const hours = minutes / 60;
+  if (hours === 24) return "0 0 * * *";
+  if (!Number.isInteger(hours) || 24 % hours) return null;
+  return hours === 1 ? "0 * * * *" : `0 */${hours} * * *`;
+}
+/** When a timed action comes: by a cron expression in UTC, which every and at of versions of before
+ * are turned into. Null: not until the strategy sets it. Undefined: it is not timed, or it is an every
+ * that no cron can say (see unconvertible). */
+export type Schedule = { cron: string } | null;
 export function scheduleOf(a: Act): Schedule | undefined {
   if (a.cron !== undefined) return a.cron === null ? null : { cron: a.cron };
-  if (a.every !== undefined) return { every: every(a.every) };
+  if (a.every !== undefined) {
+    const cron = cronOfEvery(a.every);
+    return cron === null ? undefined : { cron };
+  }
   if (a.at === undefined) return undefined;
   const [hour, minute] = a.at.split(":").map(Number) as [number, number];
   return { cron: `${minute} ${hour} * * *` };
@@ -109,6 +126,11 @@ export const timedOf = (m: Manifest): Record<string, Schedule> =>
       const schedule = scheduleOf(a);
       return schedule === undefined ? [] : [[name, schedule]];
     }),
+  );
+/** The every of each action that no cron can say: it no longer comes, and the owner is told. */
+export const unconvertible = (m: Manifest): [name: string, every: string][] =>
+  Object.entries(m.actions).flatMap(([name, a]) =>
+    a.every !== undefined && cronOfEvery(a.every) === null ? [[name, a.every]] : [],
   );
 /** The actions whose times the strategy itself may change: those its manifest gives a cron. */
 export const settable = (m: Manifest): string[] =>
@@ -200,6 +222,8 @@ function manifestProblems(m: Manifest): string[] {
   if (Object.values(m.state).filter((f) => f.overview).length > MOST_ON_OVERVIEW)
     out.push(`manifest.json state: at most ${MOST_ON_OVERVIEW} fields stand on the overview`);
   out.push(...useProblems(m.use).map((problem) => `manifest.json ${problem}`));
+  for (const [name, said] of unconvertible(m))
+    out.push(`manifest.json actions.${name}: every "${said}" 换算不成 cron，写成 cron`);
   if (!Object.keys(m.actions).length)
     out.push("manifest.json actions: nothing would ever call the reducer");
   return out;

@@ -1,13 +1,11 @@
 // What a strategy is to do: its list, kept until it has done each thing, across restarts too, and
 // its timed actions. What came of a command is kept for who asked.
-import { heard, refreshes, type Manifest } from "@sunshine/strategy/package";
+import { heard, refreshes, unconvertible, type Manifest } from "@sunshine/strategy/package";
 import { dueOf, MOST_TRIES, onward, timetableOf, tried, untilNext } from "./timetable.ts";
 import type { Action, EndedOrder, Todo } from "../store/things.ts";
 import { iso, plus, sleep } from "../util.ts";
 import type { Held, Run } from "./held.ts";
 
-/** Longest it sleeps in one go: the clock may be set meanwhile. */
-export const LONGEST_SLEEP = 30;
 const START = "start";
 const ENDED = "orderEnded";
 /** What is sent again until the strategy took it: its orders hang on it. */
@@ -75,6 +73,9 @@ export class Todos {
     if (run.data.timetable !== undefined || run.state === "finishing") return;
     run.data.timetable = timetableOf(m, this.#held.store.now(), run.data.timers);
     delete run.data.timers;
+    // Not skipped without a word: an every of before that no cron can say no longer comes.
+    for (const [name, said] of unconvertible(m))
+      this.#held.write(id, "warning", `${name} 的 every "${said}" 换算不成 cron，它不再定时运行`);
     this.#held.store.save(run);
   }
 
@@ -101,7 +102,7 @@ export class Todos {
     if (due !== null) return due;
     const until = untilNext(timetable, now);
     return Math.min(
-      LONGEST_SLEEP,
+      this.#held.config.pace.sleep,
       ...todo.map((t) => left(t[3]!)),
       ...(until === null ? [] : [until]),
     );

@@ -8,10 +8,12 @@ import {
   kindOf,
   paramsOf,
   readPackage,
+  cronOfEvery,
   refreshes,
   samplesIn,
   settable,
   timedOf,
+  unconvertible,
   type Manifest,
 } from "../src/package.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
@@ -136,6 +138,7 @@ describe("a package", () => {
     ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
     ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
     ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
+    ["an every no cron can say", (v: any) => (v.actions.look = { every: "30s" }), "换算不成 cron"],
     ["two spaces in a cron", (v: any) => (v.actions.look = { cron: "0  9 * * *" }), "各空一格"],
     [
       "a cron beside every",
@@ -149,6 +152,35 @@ describe("a package", () => {
     ],
   ])("is refused with %s", (_, edit, says) => {
     expect(why(edit)).toContain(says);
+  });
+  it("T7 turns an every of before into the cron it meant, where a cron can say it", () => {
+    const cases: [string, string | null][] = [
+      ["1m", "* * * * *"],
+      ["5m", "*/5 * * * *"],
+      ["15m", "*/15 * * * *"],
+    ];
+    cases.push(
+      ["60m", "0 * * * *"],
+      ["6h", "0 */6 * * *"],
+      ["24h", "0 0 * * *"],
+      ["1h", "0 * * * *"],
+    );
+    cases.push(
+      ["30s", null],
+      ["1s", null],
+      ["7m", null],
+      ["90s", null],
+      ["5h", null],
+      ["1440m", "0 0 * * *"],
+    );
+    for (const [said, cron] of cases) expect([said, cronOfEvery(said)]).toEqual([said, cron]);
+    const m = manifestIn({
+      id: "old",
+      name: "旧",
+      use: [],
+      actions: { a: { every: "30s" }, b: { every: "1m" } },
+    });
+    expect(unconvertible(m)).toEqual([["a", "30s"]]);
   });
   it("T1 T2 T8 says when each timed action comes, which the strategy may set and what 刷新 sends", () => {
     const m = manifest((v) => {
@@ -164,7 +196,7 @@ describe("a package", () => {
       check: { cron: "7 9 * * *" },
       watch: null,
       daily: { cron: "0 9 * * *" },
-      tick: { every: 60 },
+      tick: { cron: "* * * * *" },
     });
     expect(settable(m)).toEqual(["check", "watch"]);
     // Marked for it, and as before whatever comes every so often.

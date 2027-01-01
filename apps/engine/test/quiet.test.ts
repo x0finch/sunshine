@@ -1,4 +1,4 @@
-// What the engine says of a strategy that is called every second while nothing happens: its words at
+// What the engine says of a strategy that is called every minute while nothing happens: its words at
 // once, its figures seldom, and all of it when somebody looks.
 import { expect } from "bun:test";
 import { doer, play, type Stage } from "./stage.ts";
@@ -20,11 +20,14 @@ const SAME = doer({ on: `{ tick(state, action, ctx) { state.n = 1; ctx.log("call
 const said = (s: Stage): number => s.trader.report.ticks as number;
 const points = (s: Stage): number => s.front.of("metric").length;
 const calls = (s: Stage): number => s.front.log.filter((t) => t.startsWith("called")).length;
-/** Until it was called so many times more. What it said of them by then is at the frontend too: it
- * is sent in the order it was said. */
+/** Puts the clock forward a minute at a time until it was called so many times more. What it said of
+ * them by then is at the frontend too: it is sent in the order it was said. */
 const called = async (s: Stage, more: number): Promise<void> => {
-  const from = calls(s);
-  await s.until(() => calls(s) >= from + more);
+  for (let i = 0; i < more; i++) {
+    const from = calls(s);
+    s.shift += 60;
+    await s.until(() => calls(s) > from);
+  }
 };
 const running = async (s: Stage, files: ReturnType<typeof doer>): Promise<void> => {
   await s.open();
@@ -36,6 +39,7 @@ play(
   "figures that only move are said seldom; words at once, and all of it to who looks",
   async (s) => {
     await running(s, COUNTS);
+    await called(s, 3);
     // In words: said with the call that changed them, figures and all.
     await s.until(() => s.trader.overview.some((o: { value: unknown }) => o.value === "第三次"));
     const drawn = points(s);

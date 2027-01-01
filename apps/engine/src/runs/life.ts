@@ -17,7 +17,7 @@ import {
 import { FAULTY, type Calls } from "./call.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
-import { LONGEST_SLEEP, type Todos } from "./todos.ts";
+import type { Todos } from "./todos.ts";
 
 const log = logger("engine.runs");
 
@@ -192,7 +192,7 @@ export class Life {
         const next = todos.next(id);
         if (typeof next === "number") {
           const clock = new AbortController();
-          const tick = sleep(Math.min(next, LONGEST_SLEEP), clock.signal).catch(() => {});
+          const tick = sleep(Math.min(next, held.config.pace.sleep), clock.signal).catch(() => {});
           await unless(signal, Promise.race([rung, tick]));
           clock.abort();
           continue;

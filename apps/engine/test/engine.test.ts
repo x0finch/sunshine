@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
-import { folder, play, quick, trader, type Stage } from "./stage.ts";
+import { folder, play, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -264,7 +264,7 @@ play("parameters signed together change together or not at all", async (s) => {
 
 play("the example strategy buys and sells with two signatures", async (s) => {
   await s.open();
-  await s.done(s.approve(await s.submit(quick(folder("call-buyer")))));
+  await s.done(s.approve(await s.submit(folder("call-buyer"))));
   let o = await s.order("waiting");
   expect(titleOfOrder(o.shown as ShownOrder)).toContain("买入 BTC 看涨期权，行权价 100,000");
   expect(await s.sign(o)).toMatchObject(DONE);
@@ -327,6 +327,8 @@ play("a fault of the engine's own restarts the strategy and is said", async (s) 
     runs.store = real;
     throw new Error("内部错误");
   };
+  // Its tick, the next minute, is the call whose storing fails.
+  s.shift += 60;
   await s.told("挂了");
   await s.until(() => s.trader.report.starts === 2);
   await s.logged("内部错误");
@@ -426,11 +428,11 @@ play("a strategy that only fails is shown so until a good version comes", async 
   await s.until(() => s.trader.health === "well" && s.trader.updatedAt);
   const code = '\ndoes.tick = () => { throw new Error("x"); };\n';
   await s.done(s.approve(await s.submit(trader({ code }))));
-  await s.until(() => s.trader.health === "failing");
+  await s.ticking(() => s.trader.health === "failing");
   expect(s.trader.state).toBe("running");
   const worked = s.trader.updatedAt;
   await Bun.sleep(1500);
   expect(s.trader.updatedAt).toBe(worked);
   await s.done(s.approve(await s.submit(trader({ code: "\n// good\n" }))));
-  await s.until(() => s.trader.health === "well" && s.trader.updatedAt > worked);
+  await s.ticking(() => s.trader.health === "well" && s.trader.updatedAt > worked);
 });

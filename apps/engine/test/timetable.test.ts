@@ -40,9 +40,15 @@ test("T1 a cron comes at its time in UTC, whatever zone the machine is in", () =
       own: false,
       tries: 0,
     });
-    // at: "09:00" of a version of before is the cron it always meant; every comes at once.
-    expect(table.daily!.next).toBe("2027-01-01T09:00:00.000Z");
-    expect(table.tick!.next).toBe("2027-01-01T08:00:00.000Z");
+    // every and at of a version of before are the crons they meant.
+    expect(table.daily).toMatchObject({
+      comes: { cron: "0 9 * * *" },
+      next: "2027-01-01T09:00:00.000Z",
+    });
+    expect(table.tick).toMatchObject({
+      comes: { cron: "*/5 * * * *" },
+      next: "2027-01-01T08:05:00.000Z",
+    });
     // Null: not until the strategy sets it.
     expect(Object.keys(table).sort()).toEqual(["check", "daily", "tick"]);
   } finally {
@@ -54,13 +60,13 @@ test("T1 a cron comes at its time in UTC, whatever zone the machine is in", () =
 
 test("T1 what is due comes, the earliest first, and then at its next time", () => {
   const table = timetableOf(manifest, at("2027-01-01T08:00:00Z"));
-  expect(dueOf(table, at("2027-01-01T08:00:00Z"))).toBe("tick");
   const nine = at("2027-01-01T09:00:00Z");
+  // The every of five minutes, missed since 08:05, is due before the one at nine.
   expect(dueOf(table, nine)).toBe("tick");
   expect(dueOf(onward(table, "tick", nine), nine)).toBe("daily");
   const later = onward(table, "check", at("2027-01-01T09:07:01Z"));
   expect(later.check!.next).toBe("2027-01-02T09:07:00.000Z");
-  expect(untilNext(later, at("2027-01-01T08:00:00Z"))).toBe(0);
+  expect(untilNext(later, at("2027-01-01T08:00:00Z"))).toBe(300);
 });
 
 test("T2 the strategy changes how often one comes, or stops it; the same again moves nothing", () => {
@@ -128,15 +134,12 @@ test("T5 what was missed while the engine was away comes once, then keeps its be
       own: true,
       tries: 0,
     },
-    tick: { comes: { every: 300 }, next: "2027-01-01T09:05:00.000Z", own: false, tries: 0 },
   };
   const back = at("2027-01-01T09:21:10Z");
   expect(dueOf(table, back)).toBe("watch");
   const once = onward(table, "watch", back);
   expect(once.watch!.next).toBe("2027-01-01T09:25:00.000Z");
-  const both = onward(once, "tick", back);
-  expect(both.tick!.next).toBe("2027-01-01T09:26:10.000Z");
-  expect(dueOf(both, back)).toBeNull();
+  expect(dueOf(once, back)).toBeNull();
   // What fell at its time three times is counted, and the count starts again once it came.
   expect(tried(tried(table, "watch"), "watch").watch!.tries).toBe(2);
   expect(onward(tried(table, "watch"), "watch", back).watch!.tries).toBe(0);
@@ -171,20 +174,22 @@ test("T4 the engine takes no cron that Bun.cron would not keep to", () => {
   }
 });
 
-test("T7 a version of before keeps its times: every as it was, at as the cron it meant", () => {
+test("T7 a version of before comes as it did: every and at as the crons they meant, at the times kept", () => {
   const old = manifestIn({
     ...{ id: "old", name: "旧写法", use: [] },
-    actions: { check: { every: "1m" }, daily: { at: "09:00" } },
+    actions: { check: { every: "1m" }, daily: { at: "09:00" }, fast: { every: "30s" } },
   });
   const now = at("2027-01-01T08:00:30Z");
   // What the engine of before kept for it is when each comes.
   const kept = { check: "2027-01-01T08:01:00.000Z", daily: "2027-01-01T09:00:00.000Z" };
   const table = timetableOf(old, now, kept);
   expect(table).toEqual({
-    check: { comes: { every: 60 }, next: kept.check, own: false, tries: 0 },
+    check: { comes: { cron: "* * * * *" }, next: kept.check, own: false, tries: 0 },
     daily: { comes: { cron: "0 9 * * *" }, next: kept.daily, own: false, tries: 0 },
   });
   expect(onward(table, "check", at("2027-01-01T08:01:00Z")).check!.next).toBe(
     "2027-01-01T08:02:00.000Z",
   );
+  // One no cron can say does not come; the engine says so where it makes the timetable (todos.ts wind).
+  expect(table.fast).toBeUndefined();
 });

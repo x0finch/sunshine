@@ -31,13 +31,13 @@ export function nextOf(cron: string, after: Date): string {
   return iso(next);
 }
 
-/** As the manifest says, from now. Times an engine of before kept for an action stay its times. */
+/** As the manifest says, from now. Times an engine of before kept for an action stay its times, so
+ * what was due then comes once. */
 export function timetableOf(m: Manifest, now: Date, kept: Record<string, string> = {}): Timetable {
   const out: Timetable = {};
   for (const [name, schedule] of Object.entries(timedOf(m))) {
     if (schedule === null) continue;
-    // What comes every so often comes at once, as it always did; a cron at its first time.
-    const first = "every" in schedule ? iso(now) : nextOf(schedule.cron, now);
+    const first = nextOf(schedule.cron, now);
     out[name] = { comes: schedule, next: kept[name] ?? first, own: false, tries: 0 };
   }
   return out;
@@ -107,11 +107,6 @@ export function onward(table: Timetable, name: string, now: Date): Timetable {
   const { [name]: e, ...rest } = table;
   if (e === undefined) return table;
   if ("once" in e.comes) return rest;
-  let next: string;
-  if ("cron" in e.comes) next = nextOf(e.comes.cron, now);
-  else {
-    const after = plus(new Date(e.next), e.comes.every);
-    next = iso(after > now ? after : plus(now, e.comes.every));
-  }
+  const next = nextOf(e.comes.cron, now);
   return { ...rest, [name]: { ...e, next, tries: 0 } };
 }

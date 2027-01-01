@@ -45,7 +45,7 @@ const does = {
     if (state.asked) await ctx.okx.followOrder({ orderId: state.asked });
   },
   tick(state) {
-    if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
+    state.ticks = (state.ticks ?? 0) + 1;
   },
   orderEnded(state, { order }) {
     state.ended.push([order.id, order.result]);
@@ -79,6 +79,8 @@ const does = {
 const order = ({ type, size }) =>
   ({ instrument: INSTRUMENT, side: type, size: String(size), price: "0.05" });
 export const reducer = async (state, action, ctx) => {
+  // Each process counts once, whatever its code does with start.
+  if (state.born !== born) Object.assign(state, { born, starts: state.starts + 1 });
   await does[action.type]?.(state, action, ctx);
 };
 `;
@@ -106,7 +108,7 @@ export function trader({
       funds: { label: "资金", unit: "BTC", history: true, overview: true },
     },
     actions: {
-      tick: { every: "1s" },
+      tick: { cron: "* * * * *" },
       buy: { label: "buy", input },
       sell: { label: "sell", input },
       ...Object.fromEntries(plain),
@@ -158,7 +160,7 @@ export function doer({
       note: { label: "现状", overview: true },
     },
     actions: {
-      tick: { every: "1s" },
+      tick: { cron: "* * * * *" },
       buy: { label: "买", input: { size: { label: "数量", default: 1, min: 1, max: 5, step: 1 } } },
       sell: { label: "卖", danger: true },
       look: { label: "看" },
@@ -181,17 +183,6 @@ const read = (dir: string): Files =>
       .map((f) => [f, readFileSync(join(dir, f), "utf8")]),
   );
 export const folder = (name: string): Files => read(join(PACKAGES, name));
-/** The same package, but what comes every minute or so comes every second: a scene does not wait a
- * minute of its real time. What comes at an hour of the day stays, for the clock is put forward. */
-export function quick(files: Files): Files {
-  const m = JSON.parse(files["manifest.json"]!);
-  for (const a of Object.values<Json>(m.actions))
-    if (typeof a.cron === "string" && a.cron.split(/\s+/)[1] === "*") {
-      delete a.cron;
-      a.every = "1s";
-    }
-  return { ...files, "manifest.json": JSON.stringify(m) };
-}
 interface Upload {
   rev: number;
   kind: string;
@@ -484,7 +475,7 @@ export class Stage {
       origin: ORIGIN,
       trading: true,
       heartbeatUrl: heartbeat ? `${this.okx.url}/beat` : "",
-      pace: { ...PACE, sync: 0.1, poll: 0.5, figures: 0, retry: 0.2, ...pace },
+      pace: { ...PACE, sync: 0.1, poll: 0.5, figures: 0, retry: 0.2, sleep: 0.1, ...pace },
       ...config,
     });
     return this;
@@ -525,6 +516,28 @@ export class Stage {
   find: Resolve = (host) =>
     host === SITE ? Promise.resolve([SITE_AT]) : Promise.reject(new Error(`no address of ${host}`));
   now = (): Date => new Date(Date.now() + this.#shift * 1000);
+  /** Puts the clock forward a minute at a time, each time until the trader's tick, which comes every
+   * minute, came. */
+  async minutes(n = 1): Promise<void> {
+    const ticks = (): number => Number((this.trader?.report as Json | undefined)?.ticks ?? 0);
+    for (let i = 0; i < n; i++) {
+      const before = ticks();
+      this.shift += 60;
+      await this.until(() => ticks() > before);
+    }
+  }
+  /** Puts the clock forward a minute at a time until what is waited for came: for a package whose
+   * timed actions come by the minute and say nothing the scene can count. */
+  async ticking<T>(what: () => T, minutes = 30): Promise<NonNullable<T>> {
+    for (let i = 0; i < minutes; i++) {
+      const value = what();
+      if (value) return value;
+      this.shift += 60;
+      // The process looks at its clock every tenth of a second here (pace.sleep).
+      await this.until(() => what(), 1).catch(() => undefined);
+    }
+    return this.until(what);
+  }
   later(seconds: number): string {
     return iso(new Date(this.now().getTime() + seconds * 1000));
   }

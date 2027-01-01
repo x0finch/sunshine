@@ -9,13 +9,13 @@ import { Agent, example, launch, Person, PHONE, type Known } from "./people.ts";
 import { Stack, type Saved } from "./stack.ts";
 
 const SHOTS = process.env.SHOTS;
-/** What comes every so often, or by a cron that comes within the hour, comes every few seconds. */
+/** What comes by a cron within the hour comes every so many minutes: a version that only says how
+ * often is another version. A drill does not wait for it: what it waits for the package does when
+ * something happens (eager) or when it starts. */
 const quickly = (a: object, every: number): object => {
   const act = a as Record<string, unknown>;
-  const often = typeof act.cron === "string" && act.cron.split(/\s+/)[1] === "*";
-  if (!often && !("every" in act)) return act;
-  const { cron: _, ...rest } = act;
-  return { ...rest, every: `${every}s` };
+  const often = typeof act.cron === "string" && act.cron.split(" ")[1] === "*";
+  return often ? { ...act, cron: every === 1 ? "* * * * *" : `*/${every} * * * *` } : act;
 };
 export const fast =
   (every: number, more: object = {}) =>
@@ -38,17 +38,20 @@ const ASKS = `
   document.getElementById("all").addEventListener("click", () => sunshine.dispatch("close", { share: 100 }));
 </script>
 `;
-/** A trader that looks for the next chance at once, so a drill never waits for an order. */
+/** A trader that looks for the next chance at once, after whatever happens, so a drill never waits
+ * for an order. */
 export const eager = (more: object = {}, every = 1): Record<string, string> => {
   const files = example("call-buyer", fast(every, more));
   const quiet = "ctx.now.getTime() < state.quietUntil";
-  expect(files["strategy.ts"]).toContain(quiet);
+  const atStart = 'if (action.type === "start") await go("look", { type: "look" });';
+  for (const part of [quiet, atStart]) expect(files["strategy.ts"]).toContain(part);
   const page = files["page.html"]! + ASKS;
-  return {
-    ...files,
-    "page.html": page,
-    "strategy.ts": files["strategy.ts"]!.replaceAll(quiet, "false"),
-  };
+  const code = files["strategy.ts"]!.replaceAll(quiet, "false");
+  const always = code.replace(
+    atStart,
+    'if (action.type !== "look") await go("look", { type: "look" });',
+  );
+  return { ...files, "page.html": page, "strategy.ts": always };
 };
 
 /** Seconds that are let pass on the system's clocks (`Stack.later`), not waited for: longer than the

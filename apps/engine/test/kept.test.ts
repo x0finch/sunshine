@@ -126,7 +126,7 @@ play(
     const on = `{ buy(state, { size }) { state.funds = size; } }`;
     const look = `(await ctx.history("funds", new Date(0))).map((p) => p.value)`;
     await s.trading(doer({ on, look }));
-    await s.until(() => (s.trader.report as { ticks: number }).ticks >= 2);
+    await s.minutes(2);
     await s.press("look");
     await s.logged("got [0.02]");
     const asked = s.front.pointsAsked;

@@ -45,9 +45,8 @@ export interface OrderData {
   signedBy?: string;
 }
 
-/** How an entry comes again: by a cron in UTC, every so many seconds as a version of before cron had
- * it, or once. */
-export type Comes = { cron: string } | { every: number } | { once: true };
+/** How an entry comes again: by a cron in UTC, or once. */
+export type Comes = { cron: string } | { once: true };
 export interface Entry {
   comes: Comes;
   /** When it is due. */
