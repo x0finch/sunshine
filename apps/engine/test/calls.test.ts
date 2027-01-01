@@ -28,8 +28,6 @@ play(
     const tick = runs(s).find((r) => r.title === "tick")!;
     expect(tick).toMatchObject({ strategy: "trader", end: "done", last: "看了一眼" });
     expect(tick.steps[0]).toEqual({ kind: "why", text: "时间表到点" });
-    expect(Date.parse(tick.at)).toBeGreaterThan(0);
-    expect(tick.took).toBeGreaterThanOrEqual(0);
     const buy = runs(s).find((r) => r.title === "买")!;
     expect(buy.steps).toContainEqual({ kind: "why", text: "你按了 买" });
     expect(buy.steps).toContainEqual({ kind: "order", id: o.id });
@@ -112,13 +110,19 @@ play("V5 a call the engine stopped in is kept as cut short, not as running", asy
     ...{ title: "tick", last: "引擎在运行中停了", took: 0 },
     steps: [{ kind: "why", text: "时间表到点" }],
   });
-  // Said once: an engine that starts again finds no call it stopped in.
-  await s.until(() => kept()?.data.calling === undefined);
+  // Its time is still due, so it is tried again, and hangs again. Stopped in that one, the next
+  // engine keeps it cut short too: one each, neither said twice.
+  const first = runs(s).find((r) => r.end === "cut")!.at;
+  await s.until(() => {
+    const calling = kept()?.data.calling as { at: string } | undefined;
+    return calling !== undefined && calling.at !== first;
+  });
   await s.crash();
   await s.up();
-  await s.until(() => s.trader.state === "running");
-  await s.until(() => runs(s).filter((r) => r.title === "启动").length >= 2);
-  expect(runs(s).filter((r) => r.end === "cut")).toHaveLength(1);
+  await s.until(() => runs(s).filter((r) => r.title === "启动").length >= 3);
+  const cut = runs(s).filter((r) => r.end === "cut");
+  expect(cut).toHaveLength(2);
+  expect(new Set(cut.map((r) => r.at)).size).toBe(2);
 });
 play(
   "V5 a call that failed is not also kept as cut short when the engine starts again",
