@@ -62,7 +62,7 @@ play("a new version takes its place, starts from nothing, and there is no way ba
   await s.until(() => s.trader.state === "off");
   const look = `(await ctx.history("funds", new Date(0))).map((p) => p.value)`;
   await s.put(doer({ look }));
-  await s.until(() => s.trader.report.ticks >= 1);
+  await s.minutes(1);
   expect(s.trader.report).not.toHaveProperty("a");
   expect(s.trader).toMatchObject({ params: { size: 1 }, report: { seen: [] } });
   await s.press("look");

@@ -62,6 +62,8 @@ export const reducer: Reducer<State> = async (state, action, ctx) => {
   const go = <K extends Action["type"]>(type: K, it: On<K>) =>
     machine[state.status][type]?.(state, it, ctx);
   await go(action.type, action);
+  // It looks as soon as it starts, and then at its times.
+  if (action.type === "start") await go("look", { type: "look" });
   if (action.type === "start") return;
   await value(state, ctx);
   state.summary = SUMMARY[state.status];

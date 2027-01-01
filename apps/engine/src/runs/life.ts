@@ -2,7 +2,6 @@
 // of these stores the state first and then does what it asks for.
 import { writtenIn } from "@sunshine/strategy/package";
 import type { Box, StartBox } from "../box/box.ts";
-import { timersOf } from "./clock.ts";
 import {
   Bell,
   Failed,
@@ -18,7 +17,7 @@ import {
 import { FAULTY, type Calls } from "./call.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
-import { LONGEST_SLEEP, type Todos } from "./todos.ts";
+import type { Todos } from "./todos.ts";
 
 const log = logger("engine.runs");
 
@@ -65,6 +64,7 @@ export class Life {
     const { manifest } = writtenIn(d.manifest);
     Object.assign(d, { manifest, memory: {}, params: {}, todo: [], funds: null, has: null });
     Object.assign(d, { began: null, failures: 0 });
+    delete d.timetable;
     delete d.timers;
     held.store.tx(() => {
       held.store.save(run);
@@ -87,6 +87,10 @@ export class Life {
     if (["finishing", "stopping"].includes(state)) return "它正在下线";
     if (state === "off") return "它已经下线了";
     this.#act(id, this.#held.move(id, "TAKEN_OFF", { orderOpen: this.#hasOrder(id) }));
+    // Nothing comes by the clock any more; put on again it starts from its manifest.
+    const run = this.#held.the(id);
+    delete run.data.timetable;
+    this.#held.store.save(run);
     return "";
   }
 
@@ -111,6 +115,7 @@ export class Life {
     const fault = held.versions.fault(held.store.the("packageVersion", run.data.version));
     const why = fault || held.keys.problem(run.data.manifest, run.data.keys);
     if (why) return why;
+    delete run.data.timetable;
     delete run.data.timers;
     held.store.save(run);
     this.#act(id, held.move(id, "VERSION_CURRENT"));
@@ -166,7 +171,6 @@ export class Life {
     try {
       const { version, manifest } = held.the(id).data;
       const m = manifest;
-      const timers = timersOf(m);
       const starting = this.#startBox(held.versions.files(version));
       // Told to end while it starts, it is still to be stopped once it is there.
       starting.then(
@@ -185,21 +189,24 @@ export class Life {
           break;
         }
         const rung = live.wake.next;
-        const next = todos.next(id, timers);
+        const next = todos.next(id);
         if (typeof next === "number") {
           const clock = new AbortController();
-          const tick = sleep(Math.min(next, LONGEST_SLEEP), clock.signal).catch(() => {});
+          const tick = sleep(Math.min(next, held.config.pace.sleep), clock.signal).catch(() => {});
           await unless(signal, Promise.race([rung, tick]));
           clock.abort();
           continue;
         }
         const todo = typeof next !== "string";
         try {
-          if (!todo) await this.#calls.call(id, live, { type: next });
-          else if (todos.tryFirst(id, next)) await this.#calls.call(id, live, next[0], true);
+          if (!todo) {
+            if (todos.tryTimed(id, next))
+              await this.#calls.call(id, live, { type: next }, false, next);
+          } else if (todos.tryFirst(id, next)) await this.#calls.call(id, live, next[0], true);
         } catch (e) {
           if (!(e instanceof Failed)) throw e;
           if (todo) todos.failFirst(id, e.said ?? FAULTY);
+          else todos.timedFailed(id, next);
           held.write(id, "error", e.message);
           this.#health.faulty(id);
         }

@@ -1,13 +1,11 @@
 // What a strategy is to do: its list, kept until it has done each thing, across restarts too, and
 // its timed actions. What came of a command is kept for who asked.
-import { heard, type Manifest } from "@sunshine/strategy/package";
-import { firstTimes, nextTime, timersOf } from "./clock.ts";
+import { heard, refreshes, unconvertible, type Manifest } from "@sunshine/strategy/package";
+import { dueOf, MOST_TRIES, onward, timetableOf, tried, untilNext } from "./timetable.ts";
 import type { Action, EndedOrder, Todo } from "../store/things.ts";
 import { iso, plus, sleep } from "../util.ts";
 import type { Held, Run } from "./held.ts";
 
-/** Longest it sleeps in one go: the clock may be set meanwhile. */
-export const LONGEST_SLEEP = 30;
 const START = "start";
 const ENDED = "orderEnded";
 /** What is sent again until the strategy took it: its orders hang on it. */
@@ -32,11 +30,10 @@ export class Todos {
     this.#held.live.get(id)?.wake.ring();
   }
 
-  /** Everything it does again and again, now and not when the clock next says so. Each is given it
-   * as the press of a button is, and the last answers for all. Returns why not, or an empty text. */
+  /** What 刷新 sends, now and not when the clock next says so. Each is given it as the press of a
+   * button is, and the last answers for all. Returns why not, or an empty text. */
   again(id: string, m: Manifest, request: string): string {
-    const timed = Object.entries(timersOf(m));
-    const names = timed.filter(([, t]) => "every" in t).map(([name]) => name);
+    const names = refreshes(m);
     if (!names.length) return "它没有定时去做的事，没有可以刷新的";
     const last = names.length - 1;
     names.forEach((type, i) => this.give(id, { type }, i === last ? request : undefined));
@@ -68,21 +65,27 @@ export class Todos {
     return this.#held.the(id).data.todo.some(([a, tries]) => INSISTS.includes(a.type) && !tries);
   }
 
-  /** Sets its timers when it was just put on. */
+  /** Makes its timetable when it was just put on, from its manifest. The times an engine of before
+   * kept for it stay. */
   wind(id: string, m: Manifest): void {
     const run = this.#held.the(id);
-    if (run.data.timers !== undefined) return;
-    run.data.timers = firstTimes(m, this.#held.store.now());
+    // One that was taken off only hears how its orders end: nothing comes by the clock.
+    if (run.data.timetable !== undefined || run.state === "finishing") return;
+    run.data.timetable = timetableOf(m, this.#held.store.now(), run.data.timers);
+    delete run.data.timers;
+    // Not skipped without a word: an every of before that no cron can say no longer comes.
+    for (const [name, said] of unconvertible(m))
+      this.#held.write(id, "warning", `${name} 的 every "${said}" 换算不成 cron，它不再定时运行`);
     this.#held.store.save(run);
   }
 
   /** What to do now: the first thing that waits, else the timed action that is due, by its name; or
-   * in how many seconds there will be something. What comes at a time of day waits with the rest once
-   * it is due, so neither a restart nor a fall loses it. */
-  next(id: string, timers: ReturnType<typeof timersOf>): Todo | string | number {
+   * in how many seconds there will be something. A timed action moves on once its call is stored, so
+   * neither a restart nor a fall loses it. */
+  next(id: string): Todo | string | number {
     const { store } = this.#held;
     const run = this.#held.the(id);
-    const { todo, timers: times = {} } = run.data;
+    const { todo, timetable = {} } = run.data;
     const now = store.now();
     const left = (at: string): number => (Date.parse(at) - now.getTime()) / 1000;
     if (run.state === "finishing") {
@@ -93,26 +96,42 @@ export class Todos {
         Math.min(1, ...hears.map((t) => left(t[3]!)))
       );
     }
-    let changed = false;
-    for (const [name, t] of Object.entries(timers))
-      if ("at" in t && left(times[name]!) <= 0) {
-        times[name] = nextTime(t, new Date(times[name]!), now);
-        todo.push([{ type: name }, 0]);
-        changed = true;
-      }
-    if (changed) store.save(run);
     const ready = todo.find((t) => t[3] === undefined || left(t[3]) <= 0);
     if (ready) return ready;
-    const [soonest] = Object.keys(timers).sort((a, b) => left(times[a]!) - left(times[b]!));
-    if (soonest === undefined || left(times[soonest]!) > 0)
-      return Math.min(
-        LONGEST_SLEEP,
-        ...todo.map((t) => left(t[3]!)),
-        ...(soonest === undefined ? [] : [left(times[soonest]!)]),
-      );
-    times[soonest] = nextTime(timers[soonest]!, new Date(times[soonest]!), now);
-    store.save(run);
-    return soonest;
+    const due = dueOf(timetable, now);
+    if (due !== null) return due;
+    const until = untilNext(timetable, now);
+    return Math.min(
+      this.#held.config.pace.sleep,
+      ...todo.map((t) => left(t[3]!)),
+      ...(until === null ? [] : [until]),
+    );
+  }
+
+  /** Counts a try of a timed action before it is made, as `tryFirst` does: a process that falls at it
+   * is not started on it for ever. The third that fell is given up, and it comes at its next time. */
+  tryTimed(id: string, name: string): boolean {
+    const run = this.#held.the(id);
+    const d = run.data;
+    const entry = d.timetable?.[name];
+    if (entry === undefined) return false;
+    if (entry.tries >= MOST_TRIES) {
+      this.#held.write(id, "error", `given up: ${name}, at ${entry.next}`);
+      d.timetable = onward(d.timetable!, name, this.#held.store.now());
+      this.#held.store.save(run);
+      return false;
+    }
+    d.timetable = tried(d.timetable!, name);
+    this.#held.store.save(run);
+    return true;
+  }
+
+  /** A timed action's call raised, or what it did could not be stored: it comes at its next time. */
+  timedFailed(id: string, name: string): void {
+    const run = this.#held.the(id);
+    if (run.data.timetable === undefined) return;
+    run.data.timetable = onward(run.data.timetable, name, this.#held.store.now());
+    this.#held.store.save(run);
   }
 
   /** Counts a try before it is made: what brings the process down is not tried for ever. A command

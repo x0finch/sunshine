@@ -13,6 +13,7 @@
   "dependencies": {
     "@sunshine/capabilities": "workspace:*",
     "@sunshine/shared": "workspace:*",
+    "croner": "11.2.2",
     "zod": "catalog:"
   },
   "devDependencies": {

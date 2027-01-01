@@ -42,7 +42,7 @@
     "iv": { "label": "平值波动率", "unit": "%", "history": true }
   },
   "actions": {
-    "look": { "every": "30s" },
+    "look": { "title": "找机会", "cron": "* * * * *", "refresh": true },
     "close": {
       "label": "平仓",
       "danger": true,

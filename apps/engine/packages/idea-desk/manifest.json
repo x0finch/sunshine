@@ -35,6 +35,6 @@
   },
   "actions": {
     "idea": { "from": "agent" },
-    "value": { "every": "1m" }
+    "value": { "title": "估值", "cron": "* * * * *", "refresh": true }
   }
 }

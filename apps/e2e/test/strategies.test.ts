@@ -4,7 +4,7 @@ import { example } from "../src/people.ts";
 
 const d = drill(async (d) => {
   await d.trading();
-  await d.agent.submit(example("vol-watch", fast(2)), "监控 BTC 期权波动率");
+  await d.agent.submit(example("vol-watch", fast(1)), "监控 BTC 期权波动率");
   await d.owner.approve("vol-watch@1");
   await d.owner.sign(await d.next());
   await d.owner.status("已成交");
@@ -41,14 +41,15 @@ it("what the reader opened on a strategy's page stays open while its figures mov
   const choice = d.owner.page.getByRole("option", { name: "75%" });
   await choice.waitFor();
   await d.s.okx({ spot: 101_000 });
-  await d.owner.own().getByText("$101,000").waitFor({ timeout: 30_000 });
+  // It looks at the turn of each minute: no clock is put forward while the picker stays open.
+  await d.owner.own().getByText("$101,000").waitFor({ timeout: 70_000 });
   expect(await choice.isVisible()).toBe(true);
   await d.owner.page.keyboard.press("Escape");
   await choice.waitFor({ state: "hidden" });
   await d.owner.page.keyboard.press("Escape");
   await d.owner.page.getByRole("dialog").waitFor({ state: "hidden" });
   await d.s.okx({ spot: 100_000 });
-  await d.owner.own().getByText("$100,000").waitFor({ timeout: 30_000 });
+  await d.owner.own().getByText("$100,000").waitFor({ timeout: 70_000 });
 });
 
 it("a setting changes with one signature on what it was and what it will be, or not at all", async () => {
@@ -122,10 +123,11 @@ it("with the wrong finger nothing changes", async () => {
 it("the log says what the strategy did, and stays through a reload", async () => {
   await d.s.okx({ vol: 0.95 });
   await d.owner.go("/strategies/vol-watch");
-  await d.owner.sees("偏高");
+  // It looks at the turn of each minute.
+  await d.owner.sees("偏高", 70);
   await d.s.okx({ vol: 0.5 });
   await d.owner.menu("日志");
-  await d.owner.sees("波动率回落到");
+  await d.owner.sees("波动率回落到", 70);
   await d.owner.page.reload();
   await d.owner.sees("波动率回落到");
   await d.shot(d.owner, "phone-logs");

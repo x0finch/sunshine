@@ -9,7 +9,7 @@ const seen = (s: Stage): unknown[] => report(s).seen as unknown[];
 
 play("it is sent what happens, and its state is shown as it left it", async (s) => {
   await s.trading(doer());
-  await s.until(() => report(s).ticks >= 2);
+  await s.minutes(2);
   expect(s.trader).toMatchObject({
     ...{ kind: "agent", trades: true, params: { size: 1 } },
     funds: { metric: "funds", coin: "BTC", now: 0.02 },
@@ -71,8 +71,7 @@ play(
     await s.logged("“大小”只有管理员能改，这次做的都不算");
     expect(await s.press("sell")).toMatchObject({ ok: false });
     await s.logged("坏了");
-    const { ticks } = report(s);
-    await s.until(() => report(s).ticks > ticks);
+    await s.minutes(1);
     expect(report(s).note).toBe("刚开始");
     expect(s.trader.params).toEqual({ size: 1 });
     expect(s.front.ids("order")).toEqual([]);
@@ -91,8 +90,7 @@ play("how an order ended is told until it took it", async (s) => {
   expect(await s.ask("rejectOrder", (await s.order("waiting")).id)).toMatchObject(DONE);
   await s.logged("还没准备好");
   // Meanwhile it goes on with the rest, and a restart forgets none of it.
-  const { ticks } = report(s);
-  await s.until(() => report(s).ticks > ticks);
+  await s.minutes(1);
   await s.crash();
   await s.up();
   await s.until(() => seen(s).length, 40);
@@ -104,14 +102,13 @@ play("what comes at a time of day comes once, also after the engine was away", a
   const actions = { ...JSON.parse(doer()["manifest.json"]!).actions, daily: { at } };
   const on = `{ daily(state) { state.seen.push("daily"); } }`;
   await s.trading(doer({ on, actions }));
-  await s.until(() => report(s).ticks >= 1);
+  await s.minutes(1);
   expect(seen(s)).toEqual([]);
   await s.crash();
   s.shift = 3 * 3600;
   await s.up();
   await s.until(() => seen(s).length);
-  const { ticks } = report(s);
-  await s.until(() => report(s).ticks > ticks + 1);
+  await s.minutes(2);
   expect(seen(s)).toEqual(["daily"]);
 });
 
@@ -119,7 +116,7 @@ play("it keeps the history of a figure and reads it back", async (s) => {
   const on = `{ buy(state, { size }) { state.funds = size; } }`;
   const look = `(await ctx.history("funds", new Date(0))).map((p) => [p.at instanceof Date, p.value])`;
   await s.trading(doer({ on, look }));
-  await s.until(() => report(s).ticks >= 2);
+  await s.minutes(2);
   await s.press("buy", { size: 2 });
   await s.press("look");
   await s.logged("got [[true,0.02],[true,2]]");
@@ -164,6 +161,7 @@ play("the pages hear of a version that only looks different at once", async (s) 
 
 play("a version that only looks different is put on without stopping anything", async (s) => {
   await s.trading(doer());
+  await s.minutes(1);
   await s.until(() => report(s).born);
   const { born } = report(s);
   await s.press("buy", { size: 1 });
@@ -173,8 +171,7 @@ play("a version that only looks different is put on without stopping anything", 
   const id = await s.put(doer({ page: "<p>新页面</p>" }));
   await s.told("试单 已换上第 2 版的展示\n它没有重启");
   expect(s.trader.version).toBe(id);
-  const { ticks } = report(s);
-  await s.until(() => report(s).ticks > ticks);
+  await s.minutes(1);
   expect(report(s).born).toBe(born);
   const o = await s.order("waiting");
   expect(await s.sign(o)).toMatchObject(DONE);
@@ -286,8 +283,7 @@ play("it keeps the history of a field whatever it holds, the strategy's own choi
   await s.press("buy", { size: 5 });
   await s.logged("news 的值有 9002 字节，超过 8192 字节，没有记进历史");
   // Said once while it stays too large, not at every call: each line is written to D1.
-  const ticks = report(s).ticks;
-  await s.until(() => report(s).ticks >= ticks + 3);
+  await s.minutes(3);
   const told = s.front.of("log").filter((l: Json) => String(l.text).includes("没有记进历史"));
   expect(told).toHaveLength(1);
 });

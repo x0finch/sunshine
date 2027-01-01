@@ -118,6 +118,9 @@ export const reducer: Reducer<State> = async (state, action, ctx) => {
   if (action.type === "start") {
     // Started anew while it waits for an order: only it knows which.
     if (state.asked) await ctx.okx.followOrder({ orderId: state.asked.id });
+    // What it holds and the prices it decides by, read now and not at its next five minutes.
+    await look(state, ctx);
+    await readPrices(state, ctx);
     return;
   }
   if (action.type === "daily") state.due = today(ctx);
