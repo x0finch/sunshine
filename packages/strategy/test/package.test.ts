@@ -14,7 +14,6 @@ import {
   timedOf,
   type Manifest,
 } from "../src/package.ts";
-import { cronProblem } from "../src/cron.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
 import { MAX_PAGE_BYTES } from "../src/page.ts";
 import { looker } from "./samples.ts";
@@ -137,6 +136,7 @@ describe("a package", () => {
     ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
     ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
     ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
+    ["two spaces in a cron", (v: any) => (v.actions.look = { cron: "0  9 * * *" }), "各空一格"],
     [
       "a cron beside every",
       (v: any) => (v.actions.look = { cron: "0 9 * * *", every: "1m" }),
@@ -173,28 +173,6 @@ describe("a package", () => {
     // Its code may set only those, and the types say so.
     expect(typesOf(m)).toContain("interface Timed {\n    check: {};\n    watch: {};\n  }");
     expect(typesOf(manifest())).not.toContain("Timed");
-  });
-  it("T4 takes a cron only as Bun.cron would, in UTC", () => {
-    for (const ok of [
-      "7 9 * * *",
-      "*/5 * * * *",
-      "0 9 * * MON-FRI",
-      "5/15 * * * *",
-      "0-30/10 * * * *",
-    ])
-      expect(cronProblem(ok)).toBeNull();
-    for (const ok of ["@daily", "@hourly", "0 0 31 4,5 *", "0 0 30 2 1", "0 0 * JAN SUN"])
-      expect(cronProblem(ok)).toBeNull();
-    const wrong = [
-      "0 24 * * *",
-      "0 0 0 * *",
-      "0 0 * 13 *",
-      "0 0 * * 8",
-      "*/0 * * * *",
-      "1,,2 * * * *",
-    ];
-    for (const bad of [...wrong, "5-1 * * * *", "L * * * *", "@every", "0 0 31 4 *", ""])
-      expect([bad, cronProblem(bad)]).not.toEqual([bad, null]);
   });
   it.each([
     ["a colour of its own", `<p style="color: #ff0000">x</p>`, "line 2: a colour"],

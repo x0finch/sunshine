@@ -46,9 +46,9 @@ actions {name: {...}}: what the engine sends the reducer
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
 engine too; orderEnded {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
 Your code sets its own times with ctx.cron(action, when), for an action whose manifest gives it a cron:
-a cron again and again, a Date once (a retry in five minutes), null no more. What it set is stored
-with the rest of the call and stays across restarts; a new version starts from its manifest. So count
-on no timed action to come only as often as it says.
+a cron again and again, a Date once and a minute ahead at the soonest (a retry in five minutes), null
+no more. What it set is stored with the rest of the call and stays across restarts; a new version and
+one put on again start from the manifest. So count on no timed action to come only as often as it says.
 
 ### strategy.ts: a reducer
 

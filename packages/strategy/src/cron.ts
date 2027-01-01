@@ -56,12 +56,13 @@ function valuesOf(text: string, f: Field): number[] | string {
 
 /** What is wrong with a cron expression, or null when the engine can keep to it. */
 export function cronProblem(expression: string): string | null {
-  const trimmed = expression.trim();
-  const written = NICKNAMES[trimmed.toLowerCase()] ?? trimmed;
+  const written = NICKNAMES[expression.toLowerCase()] ?? expression;
   if (written.startsWith("@"))
-    return `“${trimmed}”不认识，可以写 ${Object.keys(NICKNAMES).join("、")}`;
-  const fields = written.split(/\s+/);
-  if (fields.length !== 5) return "要写 5 段：分钟 小时 日 月 星期，按 UTC";
+    return `“${expression}”不认识，可以写 ${Object.keys(NICKNAMES).join("、")}`;
+  // One space between fields and none around them: Bun.cron takes some other spaces and not others.
+  const fields = written.split(" ");
+  if (fields.length !== 5 || fields.includes(""))
+    return "要写 5 段：分钟 小时 日 月 星期，按 UTC，中间各空一格";
   const values: number[][] = [];
   for (const [i, f] of FIELDS.entries()) {
     const got = valuesOf(fields[i]!, f);

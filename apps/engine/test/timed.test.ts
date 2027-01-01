@@ -21,6 +21,7 @@ const ON = `{
   retry(state) { state.retried = (state.retried ?? 0) + 1; },
   check(state) { state.checked = (state.checked ?? 0) + 1; },
   daily(state) { state.dailies = (state.dailies ?? 0) + 1; },
+  boom() { throw new Error("这一次坏了"); },
 }`;
 const timed = (more: Json = {}) =>
   doer({
@@ -40,9 +41,16 @@ const ticks = async (s: Stage, n = 3): Promise<void> => {
   await s.until(() => count(s, "ticks") >= before + n);
 };
 const minutes = (s: Stage, n: number): void => void (s.shift += n * 60);
+/** Starts it two seconds into a minute: a scene is over long before the real clock turns the next
+ * one, so what comes every minute comes only when the scene puts the clock forward. */
+async function start(s: Stage, files: ReturnType<typeof doer>): Promise<void> {
+  const into = (s.now().getTime() % 60_000) / 1000;
+  s.shift -= into - 2;
+  await s.trading(files);
+}
 
 play("T2 the strategy sets how often one comes while it runs, and stops it", async (s) => {
-  await s.trading(timed());
+  await start(s, timed());
   minutes(s, 2);
   await ticks(s);
   // Null in the manifest: it does not come until the strategy sets it.
@@ -59,7 +67,7 @@ play("T2 the strategy sets how often one comes while it runs, and stops it", asy
 });
 
 play("T3 one moment the strategy sets comes once", async (s) => {
-  await s.trading(timed());
+  await start(s, timed());
   expect(await s.press("later")).toMatchObject(DONE);
   await ticks(s);
   expect(count(s, "retried")).toBe(0);
@@ -71,7 +79,7 @@ play("T3 one moment the strategy sets comes once", async (s) => {
 });
 
 play("T4 a time its manifest does not have undoes all of that call, and it goes on", async (s) => {
-  await s.trading(timed());
+  await start(s, timed());
   const answer = await s.press("wrong");
   expect(answer.ok).toBe(false);
   await s.logged("manifest 里没有叫 “wacth” 的定时 action");
@@ -84,7 +92,7 @@ play("T4 a time its manifest does not have undoes all of that call, and it goes 
 play(
   "T5 what it set stays across a restart, and what was missed meanwhile comes once",
   async (s) => {
-    await s.trading(timed());
+    await start(s, timed());
     await s.press("open");
     minutes(s, 1);
     await s.until(() => count(s, "watched") === 1);
@@ -100,7 +108,7 @@ play(
 );
 
 play("T6 a new version starts from its own manifest, and so does one put on again", async (s) => {
-  await s.trading(timed());
+  await start(s, timed());
   await s.press("open");
   minutes(s, 1);
   await s.until(() => count(s, "watched") === 1);
@@ -111,6 +119,7 @@ play("T6 a new version starts from its own manifest, and so does one put on agai
   await s.press("open");
   expect(await s.command("takeOff")).toMatchObject(DONE);
   await s.until(() => s.trader.state === "off");
+  minutes(s, 2);
   expect(await s.command("start")).toMatchObject(DONE);
   await s.until(() => s.trader.state === "running");
   minutes(s, 2);
@@ -118,9 +127,20 @@ play("T6 a new version starts from its own manifest, and so does one put on agai
   expect(count(s, "watched")).toBe(1);
 });
 
+play("T1 one whose code raises comes at its next time, not again at once", async (s) => {
+  await start(s, timed({ boom: { cron: "* * * * *" } }));
+  const fell = (): number => s.front.log.filter((t) => t.includes("这一次坏了")).length;
+  minutes(s, 1);
+  await s.until(() => fell() === 1);
+  await ticks(s, 5);
+  expect(fell()).toBe(1);
+  minutes(s, 1);
+  await s.until(() => fell() === 2);
+});
+
 play("T8 刷新 sends what is marked for it, and not what comes at its hour", async (s) => {
   const marked = { check: { cron: "0 9 * * *", refresh: true }, daily: { cron: "0 0 * * *" } };
-  await s.trading(timed(marked));
+  await start(s, timed(marked));
   expect(await s.command("callNow")).toMatchObject(DONE);
   await s.until(() => count(s, "checked") === 1);
   expect(count(s, "dailies")).toBe(0);

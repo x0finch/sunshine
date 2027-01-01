@@ -77,8 +77,7 @@ const Act = z
     const kinds = [a.cron, a.every, a.at, a.from].filter((v) => v !== undefined).length;
     if (kinds > 1) no("cron、every、at 和 from 只能写一个");
     if (kinds === 0 && a.label === undefined) no("要写 cron、label 或 from");
-    if (a.refresh && a.cron === undefined && a.every === undefined)
-      no("refresh 只给写了 cron 的 action");
+    if (a.refresh && a.cron === undefined && a.every === undefined) no("refresh 只给定时的 action");
     if (a.from && a.label !== undefined) no("agent 发的 action 不能同时是按钮");
     const input = Object.entries(a.input);
     if (a.label === undefined && (a.danger || input.length)) no("只有按钮有 danger 和 input");

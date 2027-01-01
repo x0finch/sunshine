@@ -87,6 +87,10 @@ export class Life {
     if (["finishing", "stopping"].includes(state)) return "它正在下线";
     if (state === "off") return "它已经下线了";
     this.#act(id, this.#held.move(id, "TAKEN_OFF", { orderOpen: this.#hasOrder(id) }));
+    // Nothing comes by the clock any more; put on again it starts from its manifest.
+    const run = this.#held.the(id);
+    delete run.data.timetable;
+    this.#held.store.save(run);
     return "";
   }
 

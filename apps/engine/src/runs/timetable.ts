@@ -14,12 +14,19 @@ export type Wanted = { cron: string } | { at: string } | null;
 export const MOST_TRIES = 3;
 /** The furthest ahead one moment may be set. */
 const FURTHEST = 366 * 86_400;
-/** The soonest one moment comes: what is set for now or before comes after this. */
-const SOONEST = 1;
+/** The soonest one moment comes, as a cron does at most once a minute: what is set for sooner, for
+ * now or before comes then, and not in a loop. */
+const SOONEST = 60;
 
 /** The first time after `after` that the cron names, in UTC. */
 export function nextOf(cron: string, after: Date): string {
-  const next = Bun.cron.parse(cron, after, { tz: "UTC" });
+  let next: Date | null;
+  try {
+    next = Bun.cron.parse(cron, after, { tz: "UTC" });
+  } catch (e) {
+    // What the check let through and Bun does not take is the strategy's to put right.
+    throw new Refused(`“${cron}”写得不对：${(e as Error).message}`);
+  }
   if (next === null) throw new Refused(`“${cron}”永远不会到`);
   return iso(next);
 }
