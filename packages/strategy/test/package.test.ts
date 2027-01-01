@@ -8,7 +8,12 @@ import {
   kindOf,
   paramsOf,
   readPackage,
+  cronOfEvery,
+  refreshes,
   samplesIn,
+  settable,
+  timedOf,
+  unconvertible,
   type Manifest,
 } from "../src/package.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
@@ -124,8 +129,86 @@ describe("a package", () => {
       "定时的 action 没有 input",
     ],
     ["a field there is not", (v: any) => (v.states = {}), "states"],
+    // T4
+    [
+      "a minute there is not",
+      (v: any) => (v.actions.look = { cron: "61 * * * *" }),
+      "Invalid value for minute: 61",
+    ],
+    ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
+    ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
+    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
+    [
+      "a cron too long",
+      (v: any) => (v.actions.look = { cron: `0 9 * * ${"1,".repeat(50)}1` }),
+      "最多 100 个字符",
+    ],
+    ["an every no cron can say", (v: any) => (v.actions.look = { every: "30s" }), "换算不成 cron"],
+    [
+      "a cron beside every",
+      (v: any) => (v.actions.look = { cron: "0 9 * * *", every: "1m" }),
+      "只能写一个",
+    ],
+    [
+      "refresh without a time",
+      (v: any) => (v.actions.look = { label: "看", refresh: true }),
+      "refresh",
+    ],
   ])("is refused with %s", (_, edit, says) => {
     expect(why(edit)).toContain(says);
+  });
+  it("T7 turns an every of before into the cron it meant, where a cron can say it", () => {
+    const cases: [string, string | null][] = [
+      ["1m", "* * * * *"],
+      ["5m", "*/5 * * * *"],
+      ["15m", "*/15 * * * *"],
+    ];
+    cases.push(
+      ["60m", "0 * * * *"],
+      ["6h", "0 */6 * * *"],
+      ["24h", "0 0 * * *"],
+      ["1h", "0 * * * *"],
+    );
+    cases.push(
+      ["30s", null],
+      ["1s", null],
+      ["7m", null],
+      ["90s", null],
+      ["5h", null],
+      ["1440m", "0 0 * * *"],
+    );
+    for (const [said, cron] of cases) expect([said, cronOfEvery(said)]).toEqual([said, cron]);
+    const m = manifestIn({
+      id: "old",
+      name: "旧",
+      use: [],
+      actions: { a: { every: "30s" }, b: { every: "1m" } },
+    });
+    expect(unconvertible(m)).toEqual([["a", "30s"]]);
+  });
+  it("T1 T2 T8 says when each timed action comes, which the strategy may set and what 刷新 sends", () => {
+    const m = manifest((v) => {
+      v.actions = {
+        check: { title: "每日检查", cron: "7 9 * * *", refresh: true },
+        watch: { title: "盯持仓", cron: null },
+        daily: { at: "09:00" },
+        tick: { every: "1m" },
+        close: { label: "平仓" },
+      };
+    });
+    expect(timedOf(m)).toEqual({
+      check: { cron: "7 9 * * *" },
+      watch: null,
+      daily: { cron: "0 9 * * *" },
+      tick: { cron: "* * * * *" },
+    });
+    expect(settable(m)).toEqual(["check", "watch"]);
+    // Marked for it, and as before whatever comes every so often.
+    expect(refreshes(m)).toEqual(["check", "tick"]);
+    expect(m.actions.check!.title).toBe("每日检查");
+    // Its code may set only those, and the types say so.
+    expect(typesOf(m)).toContain("interface Timed {\n    check: {};\n    watch: {};\n  }");
+    expect(typesOf(manifest())).not.toContain("Timed");
   });
   it.each([
     ["a colour of its own", `<p style="color: #ff0000">x</p>`, "line 2: a colour"],

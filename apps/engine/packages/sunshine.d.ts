@@ -5,6 +5,8 @@ declare module "sunshine" {
   export interface Owned {}
   /** What comes with each action. */
   export interface Actions {}
+  /** The timed actions whose times the strategy itself sets: those its manifest gives a cron. */
+  export interface Timed {}
   /** The tools the owner approved, by capability: each takes and gives what types.d.ts says, which is
    * written from the capability's own schemas. A call throws when it did not work or was refused, as an
    * order that opens while the owner paused opening. */
@@ -21,7 +23,7 @@ declare module "sunshine" {
     ctx: Context,
   ) => Promise<void>;
 
-  /** The tools the owner approved, and these four: a strategy knows the capabilities it uses and nothing
+  /** The tools the owner approved, and these five: a strategy knows the capabilities it uses and nothing
    * else of the platform. */
   export interface Context extends Granted {
     readonly now: Date;
@@ -31,6 +33,9 @@ declare module "sunshine" {
      * number, a text or a list, at most 8 KB of JSON. */
     history(field: string, since: Date): Promise<{ at: Date; value: unknown }[]>;
     log(text: string): void;
+    /** When a timed action comes from now on: a cron in UTC, again and again; a Date, once; null,
+     * no more. It is stored with the rest of the call, and the same again changes nothing. */
+    cron(action: keyof Timed, when: string | Date | null): void;
   }
 
   /** Comes with orderEnded: how the order ended. */

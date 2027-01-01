@@ -29,6 +29,13 @@ function contextOf(given: Json, did: unknown[][]): Json {
         ([at, value]) => ({ at: new Date(at), value }),
       ),
     log: (text: unknown): void => does("log", String(text)),
+    // What is asked for is checked, and stored with the rest of the call, by the engine.
+    cron: (action: unknown, when: unknown): void => {
+      if (when === null) return does("cron", String(action), null);
+      if (when instanceof Date) return does("cron", String(action), { at: when.toISOString() });
+      if (typeof when === "string") return does("cron", String(action), { cron: when });
+      throw new TypeError("ctx.cron(action, when): when is a cron text, a Date or null");
+    },
   };
 }
 

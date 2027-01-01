@@ -36,7 +36,7 @@ play("it reads of OKX what its manifest says and nothing else", async (s) => {
   expect(await looked(s, okx("readMarket"), `Object.keys(ctx.okx)`)).toBe('got ["readMarket"]');
   // It knows the capabilities it uses and nothing else of the platform.
   expect(await looked(s, okx("readMarket"), `Object.keys(ctx).sort()`)).toBe(
-    'got ["history","log","notify","now","okx"]',
+    'got ["cron","history","log","notify","now","okx"]',
   );
   expect(await looked(s, okx("readAccount"), held)).toBe("got 0");
   expect(await looked(s, okx("readAccount"), ticker)).toContain("readMarket is not a function");

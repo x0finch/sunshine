@@ -45,6 +45,20 @@ export interface OrderData {
   signedBy?: string;
 }
 
+/** How an entry comes again: by a cron in UTC, or once. */
+export type Comes = { cron: string } | { once: true };
+export interface Entry {
+  comes: Comes;
+  /** When it is due. */
+  next: string;
+  /** The strategy set it while it ran; its manifest did not. */
+  own: boolean;
+  /** Calls begun for the time that is due, none of which ended: it is given up at the third. */
+  tries: number;
+}
+/** When each of a strategy's timed actions comes next (runs/timetable.ts). */
+export type Timetable = Record<string, Entry>;
+
 /** What the engine sends a strategy: what happened, by its name, and what belongs to it. */
 export type Action = { type: string } & Record<string, unknown>;
 /** What waits for a strategy: the action, how often it was tried and, for a button, the request that
@@ -65,7 +79,9 @@ export interface RunData {
   todo: Todo[];
   cameOf?: Record<string, [ok: boolean, text: string]>;
   workedAt?: string;
-  /** When each of its timed actions is due next; made when it starts. */
+  /** When each of its timed actions comes next; made when it starts. */
+  timetable?: Timetable;
+  /** What an engine of before kept instead: when each was due. Made into the timetable and gone. */
   timers?: Record<string, string>;
 }
 

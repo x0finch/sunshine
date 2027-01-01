@@ -17,4 +17,7 @@ declare module "sunshine" {
     look: {};
     set: { changed: (keyof Owned)[] };
   }
+  interface Timed {
+    look: {};
+  }
 }

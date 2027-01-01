@@ -35,6 +35,9 @@ export const PACE = {
   load: 60,
   /** How long the owner is kept waiting for what a command came to. */
   command: 15,
+  /** The longest a strategy's process waits for its next thing to do in one go: the clock may be set
+   * meanwhile. */
+  sleep: 30,
 };
 
 interface Settings {

@@ -16,6 +16,6 @@
     "level": { "label": "现状", "overview": true }
   },
   "actions": {
-    "look": { "every": "1m", "label": "马上检查" }
+    "look": { "title": "检查波动率", "cron": "* * * * *", "label": "马上检查", "refresh": true }
   }
 }

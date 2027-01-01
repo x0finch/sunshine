@@ -34,15 +34,23 @@ what the owner gave it (a parameter), what it made, and what its positions are w
 cost. Leave it as it is while a price is missing.
 
 actions {name: {...}}: what the engine sends the reducer
-  every: "1m"            again and again (30s, 1m, 6h), at once when the version goes live
-  at: "09:00"            once a day, UTC; one that was missed comes late, once
+  cron: "7 9 * * *"      when it comes, again and again: minute hour day month weekday, in UTC, at most
+                         once a minute. null: not until your code sets it. One that was missed while the
+                         engine was away comes once, late. It does not come when the version goes live:
+                         start does, so do there what cannot wait for the first time. A day and a weekday
+                         both given mean either: "0 0 13 * 5" is every Friday and every 13th. @daily,
+                         @hourly, L, W and # are taken as croner reads them
+  title                  what the owner reads for it where its times stand
+  refresh: true          刷新 sends it too, at once and besides its times
   label                  a button. The owner confirms it with a passkey. danger: true paints it red; input holds
                          what it takes, {name: {label, unit, default, and options or min, max, step}}
   from: "agent"          you send it with tellStrategy; it has from (your name) and message
 Three come without an entry: start, first of all whenever your code starts, after a restart of the
 engine too; orderEnded {order}, with a tool that proposes orders; and set {changed}, after the owner changed parameters.
-The owner may press 刷新: every action with every then comes at once, besides its times. So count on
-no such action to come only as often as it says.
+Your code sets its own times with ctx.cron(action, when), for an action whose manifest gives it a cron:
+a cron again and again, a Date once and a minute ahead at the soonest (a retry in five minutes), null
+no more. What it set is stored with the rest of the call and stays across restarts; a new version and
+one put on again start from the manifest. So count on no timed action to come only as often as it says.
 
 ### strategy.ts: a reducer
 
