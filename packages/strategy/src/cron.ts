@@ -23,6 +23,7 @@ export const NICKNAMES: Record<string, string> = {
   "@hourly": "0 * * * *",
 };
 
+const MOST_CHARACTERS = 100;
 type Field = (typeof FIELDS)[number];
 /** The values one field takes, or what is wrong with it. */
 function valuesOf(text: string, f: Field): number[] | string {
@@ -56,6 +57,8 @@ function valuesOf(text: string, f: Field): number[] | string {
 
 /** What is wrong with a cron expression, or null when the engine can keep to it. */
 export function cronProblem(expression: string): string | null {
+  // Stored with the strategy and read at every time it comes: a cron is short.
+  if (expression.length > MOST_CHARACTERS) return `最多 ${MOST_CHARACTERS} 个字符`;
   const written = NICKNAMES[expression.toLowerCase()] ?? expression;
   if (written.startsWith("@"))
     return `“${expression}”不认识，可以写 ${Object.keys(NICKNAMES).join("、")}`;

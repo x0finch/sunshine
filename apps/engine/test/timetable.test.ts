@@ -46,7 +46,9 @@ test("T1 a cron comes at its time in UTC, whatever zone the machine is in", () =
     // Null: not until the strategy sets it.
     expect(Object.keys(table).sort()).toEqual(["check", "daily", "tick"]);
   } finally {
-    process.env.TZ = zone;
+    // Set to undefined it would read "undefined": a zone left changed for every test after.
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   }
 });
 
@@ -110,6 +112,9 @@ test("T4 what the strategy may not set is refused, and says why", () => {
   expect(() => written({}, manifest, "watch", { cron: "61 * * * *" }, now)).toThrow("分钟");
   expect(() => written({}, manifest, "watch", { cron: "0 0 30 2 *" }, now)).toThrow("永远不会到");
   expect(() => written({}, manifest, "watch", 5, now)).toThrow("ctx.cron takes");
+  expect(() =>
+    written({}, manifest, "watch", { cron: `${"1,".repeat(60)}1 * * * *` }, now),
+  ).toThrow("最多 100 个字符");
   expect(() => written({}, manifest, "watch", { cron: "0 9 * * *\n" }, now)).toThrow("星期");
   // Whatever Bun would not take is refused too, not thrown at the engine.
   expect(() => nextOf("0 9 * * *\n", now)).toThrow("写得不对");

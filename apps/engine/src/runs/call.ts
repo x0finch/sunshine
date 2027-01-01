@@ -140,7 +140,8 @@ export class Calls {
     const timetable = this.#timetable(run, said.did.slice(0, MOST_DID), timed);
     store.tx(() => {
       d.memory = memory;
-      d.timetable = timetable;
+      if (timetable === undefined) delete d.timetable;
+      else d.timetable = timetable;
       d.workedAt = iso(store.now());
       if (first) {
         const made = order.made();
@@ -170,8 +171,10 @@ export class Calls {
 
   /** Its timetable after this call: the action it was for moves on, then what the strategy set with
    * ctx.cron, in the order it did. Raises Refused, before anything is stored, for what may not be. */
-  #timetable(run: Run, did: unknown[][], timed: string | null): Timetable {
+  #timetable(run: Run, did: unknown[][], timed: string | null): Timetable | undefined {
     const now = this.#held.store.now();
+    // One that was taken off keeps no times, whatever it asks for while its orders end.
+    if (run.state === "finishing") return undefined;
     const before = run.data.timetable ?? {};
     let table = timed === null ? before : onward(before, timed, now);
     for (const [what, name, when] of did)

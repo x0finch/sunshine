@@ -71,7 +71,8 @@ export class Todos {
    * kept for it stay. */
   wind(id: string, m: Manifest): void {
     const run = this.#held.the(id);
-    if (run.data.timetable !== undefined) return;
+    // One that was taken off only hears how its orders end: nothing comes by the clock.
+    if (run.data.timetable !== undefined || run.state === "finishing") return;
     run.data.timetable = timetableOf(m, this.#held.store.now(), run.data.timers);
     delete run.data.timers;
     this.#held.store.save(run);
