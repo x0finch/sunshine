@@ -19,10 +19,10 @@
     "summary": { "label": "现状", "overview": true }
   },
   "actions": {
-    "tick": { "every": "1m" },
-    "refresh": { "every": "5m" },
-    "daily": { "at": "09:00" },
-    "midnight": { "at": "00:00" },
+    "tick": { "title": "盯盘", "cron": "* * * * *", "refresh": true },
+    "refresh": { "title": "核对持仓", "cron": "*/5 * * * *", "refresh": true },
+    "daily": { "title": "每日决策", "cron": "0 9 * * *" },
+    "midnight": { "title": "午夜检查", "cron": "0 0 * * *" },
     "closeNow": { "label": "立即平仓", "danger": true },
     "openAgain": { "label": "允许再开仓" }
   }

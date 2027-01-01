@@ -2,7 +2,7 @@
 // owner at the phone and a stand-in for OKX.
 import { expect } from "bun:test";
 import { inDays } from "./okx.ts";
-import { folder, play, type Stage } from "./stage.ts";
+import { folder, play, quick, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const ID = "sma-strike";
@@ -23,9 +23,7 @@ async function begin(s: Stage, hour: number, sold: number): Promise<void> {
   before.setUTCHours(hour, -1, 0, 0);
   s.shift = (before.getTime() - at.getTime()) / 1000;
   await s.open();
-  const f = folder(ID);
-  f["manifest.json"] = f["manifest.json"]!.replace('"1m"', '"1s"').replace('"5m"', '"1s"');
-  await s.done(s.approve(await s.submit(f)));
+  await s.done(s.approve(await s.submit(quick(folder(ID)))));
   await s.until(() => now(s).average);
 }
 /** The clock strikes the hour. */

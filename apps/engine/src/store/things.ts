@@ -1,4 +1,5 @@
 // What the engine stores of each thing that has a state. The state itself is the machine's.
+import type { Timetable } from "../runs/timetable.ts";
 import type { Ended } from "@sunshine/capabilities/tools";
 import type { MachineName } from "@sunshine/shared/machine";
 import type { Manifest } from "@sunshine/strategy/package";
@@ -65,7 +66,9 @@ export interface RunData {
   todo: Todo[];
   cameOf?: Record<string, [ok: boolean, text: string]>;
   workedAt?: string;
-  /** When each of its timed actions is due next; made when it starts. */
+  /** When each of its timed actions comes next; made when it starts. */
+  timetable?: Timetable;
+  /** What an engine of before kept instead: when each was due. Made into the timetable and gone. */
   timers?: Record<string, string>;
 }
 

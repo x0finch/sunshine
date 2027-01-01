@@ -9,6 +9,7 @@ import type { Action } from "../store/things.ts";
 import { iso, NoAnswer, Refused, unless, object } from "../util.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
+import { onward, written, type Timetable } from "./timetable.ts";
 import type { Todos } from "./todos.ts";
 
 const MOST_BYTES = 200_000;
@@ -57,8 +58,9 @@ export class Calls {
     return { now, state: { ...d.memory, ...d.params }, tools };
   }
 
-  /** `first`: this is the first thing of the strategy's list, crossed off with the answer. */
-  async call(id: string, live: Live, action: Action, first = false): Promise<void> {
+  /** `first`: this is the first thing of the strategy's list, crossed off with the answer. `timed`: the
+   * timed action this call is for, which moves on with what the call did. */
+  async call(id: string, live: Live, action: Action, first = false, timed?: string): Promise<void> {
     const held = this.#held;
     const run = held.the(id);
     const { manifest } = run.data;
@@ -96,13 +98,14 @@ export class Calls {
       }),
     );
     try {
-      this.#store(id, said, orders, first, given);
+      this.#store(id, said, orders, first, given, timed ?? null);
       for (const ended of orders.follow()) this.#todos.heard(id, ended);
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
       held.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
       this.#health.faulty(id);
       if (first) this.#todos.failFirst(id, FAULTY);
+      if (timed !== undefined) this.#todos.timedFailed(id, timed);
     }
   }
 
@@ -122,6 +125,7 @@ export class Calls {
     order: ReturnType<Orders["call"]>,
     first: boolean,
     given: Run["data"]["params"],
+    timed: string | null = null,
   ): void {
     const held = this.#held;
     const { store } = held;
@@ -133,8 +137,10 @@ export class Calls {
       throw new Refused("what it did is no list");
     const m = d.manifest;
     const memory = this.#mine(m, said.memory, given);
+    const timetable = this.#timetable(run, said.did.slice(0, MOST_DID), timed);
     store.tx(() => {
       d.memory = memory;
+      d.timetable = timetable;
       d.workedAt = iso(store.now());
       if (first) {
         const made = order.made();
@@ -160,6 +166,17 @@ export class Calls {
       const happened = first || order.made() !== null;
       held.report(run, happened ? "now" : "moved");
     });
+  }
+
+  /** Its timetable after this call: the action it was for moves on, then what the strategy set with
+   * ctx.cron, in the order it did. Raises Refused, before anything is stored, for what may not be. */
+  #timetable(run: Run, did: unknown[][], timed: string | null): Timetable {
+    const now = this.#held.store.now();
+    const before = run.data.timetable ?? {};
+    let table = timed === null ? before : onward(before, timed, now);
+    for (const [what, name, when] of did)
+      if (what === "cron") table = written(table, run.data.manifest, String(name), when, now);
+    return table;
   }
 
   /** What is left of its state without what only the owner changes. */
@@ -222,6 +239,8 @@ export class Calls {
         open: { label: "看策略", path: `/strategies/${run.id}` },
       });
     } else if (what === "log" && typeof a === "string") this.#held.write(run.id, "info", a);
+    // Its times are in the timetable already (#timetable).
+    else if (what === "cron") return;
     else throw new Refused(`nothing the platform knows: ${JSON.stringify(did).slice(0, 100)}`);
   }
 }

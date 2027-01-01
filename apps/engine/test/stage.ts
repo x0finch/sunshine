@@ -181,6 +181,17 @@ const read = (dir: string): Files =>
       .map((f) => [f, readFileSync(join(dir, f), "utf8")]),
   );
 export const folder = (name: string): Files => read(join(PACKAGES, name));
+/** The same package, but what comes every minute or so comes every second: a scene does not wait a
+ * minute of its real time. What comes at an hour of the day stays, for the clock is put forward. */
+export function quick(files: Files): Files {
+  const m = JSON.parse(files["manifest.json"]!);
+  for (const a of Object.values<Json>(m.actions))
+    if (typeof a.cron === "string" && a.cron.split(/\s+/)[1] === "*") {
+      delete a.cron;
+      a.every = "1s";
+    }
+  return { ...files, "manifest.json": JSON.stringify(m) };
+}
 interface Upload {
   rev: number;
   kind: string;

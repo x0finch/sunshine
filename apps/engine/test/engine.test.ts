@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { inspect } from "node:util";
 import { fromEnv } from "../src/config.ts";
 import { READ } from "./okx.ts";
-import { folder, play, trader, type Stage } from "./stage.ts";
+import { folder, play, quick, trader, type Stage } from "./stage.ts";
 
 type Json = Record<string, any>;
 const DONE = { ok: true };
@@ -264,11 +264,7 @@ play("parameters signed together change together or not at all", async (s) => {
 
 play("the example strategy buys and sells with two signatures", async (s) => {
   await s.open();
-  const fast = folder("call-buyer");
-  const manifest = JSON.parse(fast["manifest.json"]!) as { actions: Json };
-  manifest.actions.look.every = "1s";
-  fast["manifest.json"] = JSON.stringify(manifest);
-  await s.done(s.approve(await s.submit(fast)));
+  await s.done(s.approve(await s.submit(quick(folder("call-buyer")))));
   let o = await s.order("waiting");
   expect(titleOfOrder(o.shown as ShownOrder)).toContain("买入 BTC 看涨期权，行权价 100,000");
   expect(await s.sign(o)).toMatchObject(DONE);

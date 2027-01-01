@@ -8,9 +8,13 @@ import {
   kindOf,
   paramsOf,
   readPackage,
+  refreshes,
   samplesIn,
+  settable,
+  timedOf,
   type Manifest,
 } from "../src/package.ts";
+import { cronProblem } from "../src/cron.ts";
 import { added, permissionsOf, typesOf } from "../src/permissions.ts";
 import { MAX_PAGE_BYTES } from "../src/page.ts";
 import { looker } from "./samples.ts";
@@ -124,8 +128,73 @@ describe("a package", () => {
       "定时的 action 没有 input",
     ],
     ["a field there is not", (v: any) => (v.states = {}), "states"],
+    // T4
+    [
+      "a minute there is not",
+      (v: any) => (v.actions.look = { cron: "61 * * * *" }),
+      "分钟只能是 0 到 59",
+    ],
+    ["six fields", (v: any) => (v.actions.look = { cron: "0 * * * * *" }), "要写 5 段"],
+    ["a day that never comes", (v: any) => (v.actions.look = { cron: "0 9 30 2 *" }), "永远不会到"],
+    ["words for a cron", (v: any) => (v.actions.look = { cron: "每天九点" }), "要写 5 段"],
+    [
+      "a cron beside every",
+      (v: any) => (v.actions.look = { cron: "0 9 * * *", every: "1m" }),
+      "只能写一个",
+    ],
+    [
+      "refresh without a time",
+      (v: any) => (v.actions.look = { label: "看", refresh: true }),
+      "refresh",
+    ],
   ])("is refused with %s", (_, edit, says) => {
     expect(why(edit)).toContain(says);
+  });
+  it("T1 T2 T8 says when each timed action comes, which the strategy may set and what 刷新 sends", () => {
+    const m = manifest((v) => {
+      v.actions = {
+        check: { title: "每日检查", cron: "7 9 * * *", refresh: true },
+        watch: { title: "盯持仓", cron: null },
+        daily: { at: "09:00" },
+        tick: { every: "1m" },
+        close: { label: "平仓" },
+      };
+    });
+    expect(timedOf(m)).toEqual({
+      check: { cron: "7 9 * * *" },
+      watch: null,
+      daily: { cron: "0 9 * * *" },
+      tick: { every: 60 },
+    });
+    expect(settable(m)).toEqual(["check", "watch"]);
+    // Marked for it, and as before whatever comes every so often.
+    expect(refreshes(m)).toEqual(["check", "tick"]);
+    expect(m.actions.check!.title).toBe("每日检查");
+    // Its code may set only those, and the types say so.
+    expect(typesOf(m)).toContain("interface Timed {\n    check: {};\n    watch: {};\n  }");
+    expect(typesOf(manifest())).not.toContain("Timed");
+  });
+  it("T4 takes a cron only as Bun.cron would, in UTC", () => {
+    for (const ok of [
+      "7 9 * * *",
+      "*/5 * * * *",
+      "0 9 * * MON-FRI",
+      "5/15 * * * *",
+      "0-30/10 * * * *",
+    ])
+      expect(cronProblem(ok)).toBeNull();
+    for (const ok of ["@daily", "@hourly", "0 0 31 4,5 *", "0 0 30 2 1", "0 0 * JAN SUN"])
+      expect(cronProblem(ok)).toBeNull();
+    const wrong = [
+      "0 24 * * *",
+      "0 0 0 * *",
+      "0 0 * 13 *",
+      "0 0 * * 8",
+      "*/0 * * * *",
+      "1,,2 * * * *",
+    ];
+    for (const bad of [...wrong, "5-1 * * * *", "L * * * *", "@every", "0 0 31 4 *", ""])
+      expect([bad, cronProblem(bad)]).not.toEqual([bad, null]);
   });
   it.each([
     ["a colour of its own", `<p style="color: #ff0000">x</p>`, "line 2: a colour"],

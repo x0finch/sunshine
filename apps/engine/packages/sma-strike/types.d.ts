@@ -42,4 +42,10 @@ declare module "sunshine" {
     set: { changed: (keyof Owned)[] };
     orderEnded: { order: EndedOrder };
   }
+  interface Timed {
+    tick: {};
+    refresh: {};
+    daily: {};
+    midnight: {};
+  }
 }

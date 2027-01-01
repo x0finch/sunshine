@@ -5,7 +5,14 @@ import { label } from "@sunshine/shared/machine";
 import { numbered } from "@sunshine/shared/versions";
 import type { Keys } from "@sunshine/shared/requests";
 import type { StrategyPage as Data } from "@sunshine/shared/views";
-import { buttonsOf, keysOf, manifestIn, paramsOf, type Manifest } from "@sunshine/strategy/package";
+import {
+  buttonsOf,
+  keysOf,
+  manifestIn,
+  paramsOf,
+  refreshes,
+  type Manifest,
+} from "@sunshine/strategy/package";
 import { useQuery } from "@tanstack/react-query";
 import {
   CirclePause,
@@ -91,7 +98,7 @@ export function StrategyMenu(p: Given) {
             )}
           </Acts>
           <Acts>
-            {owner && s && s.state !== "off" && (
+            {owner && s && s.state !== "off" && refreshes(manifest).length > 0 && (
               <Act icon={RefreshCw} onClick={() => ask("callNow")}>
                 刷新
               </Act>

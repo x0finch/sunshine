@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { granted, type Granted, type Line } from "./use.ts";
 import type { Param } from "@sunshine/shared/fields";
-import { kindOf, trades, type Manifest } from "./package.ts";
+import { kindOf, settable, trades, type Manifest } from "./package.ts";
 
 export interface Permission {
   says: string;
@@ -126,6 +126,14 @@ export function typesOf(m: Manifest): string {
     ),
     block("Granted", permitted),
     block("Actions", actions),
+    ...(settable(m).length
+      ? [
+          block(
+            "Timed",
+            settable(m).map((name) => `${name}: {};`),
+          ),
+        ]
+      : []),
   ].join("\n");
   const named = body.match(/\b(EndedOrder|Told)\b/g) ?? [];
   const used = [...new Set(named)].sort((a, b) => a.localeCompare(b));

@@ -9,16 +9,21 @@ import { Agent, example, launch, Person, PHONE, type Known } from "./people.ts";
 import { Stack, type Saved } from "./stack.ts";
 
 const SHOTS = process.env.SHOTS;
+/** What comes every so often, or by a cron that comes within the hour, comes every few seconds. */
+const quickly = (a: object, every: number): object => {
+  const act = a as Record<string, unknown>;
+  const often = typeof act.cron === "string" && act.cron.split(/\s+/)[1] === "*";
+  if (!often && !("every" in act)) return act;
+  const { cron: _, ...rest } = act;
+  return { ...rest, every: `${every}s` };
+};
 export const fast =
   (every: number, more: object = {}) =>
   (m: { actions: Record<string, object> }) => ({
     ...m,
     ...more,
     actions: Object.fromEntries(
-      Object.entries(m.actions).map(([name, a]) => [
-        name,
-        "every" in a ? { ...a, every: `${every}s` } : a,
-      ]),
+      Object.entries(m.actions).map(([name, a]) => [name, quickly(a, every)]),
     ),
   });
 /** Buttons on its own page. A strategy has none there, for what the owner does is in the menu; a page

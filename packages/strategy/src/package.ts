@@ -13,6 +13,7 @@ import {
   slug,
   text,
 } from "@sunshine/shared/fields";
+import { cronProblem } from "./cron.ts";
 import { MAX_PAGE_BYTES, webPageProblems } from "./page.ts";
 
 export { SECONDS_IN };
@@ -44,6 +45,19 @@ type Field = z.infer<typeof Field>;
 
 const Act = z
   .strictObject({
+    /** When it comes: a cron expression in UTC, or null for none until the strategy sets one. */
+    cron: z
+      .string()
+      .nullable()
+      .superRefine((cron, c) => {
+        const problem = cron === null ? null : cronProblem(cron);
+        if (problem) c.addIssue({ code: "custom", message: problem });
+      })
+      .optional(),
+    /** What the owner reads for it where its times stand. */
+    title: text.optional(),
+    /** 刷新 sends it. */
+    refresh: z.boolean().default(false),
     every: z
       .string()
       .regex(/^[1-9]\d{0,4}[smh]$/, "写成 30s、1m 或 6h")
@@ -60,9 +74,11 @@ const Act = z
   })
   .superRefine((a, c) => {
     const no = (message: string): void => c.addIssue({ code: "custom", message });
-    const kinds = [a.every, a.at, a.from].filter((v) => v !== undefined).length;
-    if (kinds > 1) no("every、at 和 from 只能写一个");
-    if (kinds === 0 && a.label === undefined) no("要写 every、at、label 或 from");
+    const kinds = [a.cron, a.every, a.at, a.from].filter((v) => v !== undefined).length;
+    if (kinds > 1) no("cron、every、at 和 from 只能写一个");
+    if (kinds === 0 && a.label === undefined) no("要写 cron、label 或 from");
+    if (a.refresh && a.cron === undefined && a.every === undefined)
+      no("refresh 只给写了 cron 的 action");
     if (a.from && a.label !== undefined) no("agent 发的 action 不能同时是按钮");
     const input = Object.entries(a.input);
     if (a.label === undefined && (a.danger || input.length)) no("只有按钮有 danger 和 input");
@@ -76,6 +92,34 @@ export type Act = z.infer<typeof Act>;
 /** The seconds in "30s", "1m" or "6h". */
 export const every = (said: string): number =>
   Number(said.slice(0, -1)) * SECONDS_IN[said.at(-1) as keyof typeof SECONDS_IN];
+
+/** When a timed action comes: by a cron expression in UTC, or every so many seconds as a version of
+ * before cron said; at: "09:00" is the cron it always meant. Null: not until the strategy sets it. */
+export type Schedule = { cron: string } | { every: number } | null;
+export function scheduleOf(a: Act): Schedule | undefined {
+  if (a.cron !== undefined) return a.cron === null ? null : { cron: a.cron };
+  if (a.every !== undefined) return { every: every(a.every) };
+  if (a.at === undefined) return undefined;
+  const [hour, minute] = a.at.split(":").map(Number) as [number, number];
+  return { cron: `${minute} ${hour} * * *` };
+}
+/** The actions that come by the clock, and how they first come. */
+export const timedOf = (m: Manifest): Record<string, Schedule> =>
+  Object.fromEntries(
+    Object.entries(m.actions).flatMap(([name, a]) => {
+      const schedule = scheduleOf(a);
+      return schedule === undefined ? [] : [[name, schedule]];
+    }),
+  );
+/** The actions whose times the strategy itself may change: those its manifest gives a cron. */
+export const settable = (m: Manifest): string[] =>
+  Object.keys(m.actions).filter((name) => m.actions[name]!.cron !== undefined);
+/** What 刷新 sends: those marked for it, and as before every action with every. */
+export const refreshes = (m: Manifest): string[] =>
+  Object.keys(m.actions).filter((name) => {
+    const a = m.actions[name]!;
+    return a.refresh || a.every !== undefined;
+  });
 
 /** What a package declares, as it stands in the file. */
 export const Manifest = z.strictObject({

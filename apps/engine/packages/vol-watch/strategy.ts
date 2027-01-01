@@ -24,7 +24,8 @@ const expiryOf = (day: string): number =>
 const named = (day: string): string => `${Number(day.slice(2, 4))} 月 ${Number(day.slice(4))} 日`;
 
 export const reducer: Reducer<State> = async (state, action, ctx) => {
-  if (action.type !== "look") return;
+  // It looks as soon as it starts, and then at its times.
+  if (action.type !== "look" && action.type !== "start") return;
   const left = (day: string): number => (expiryOf(day) - ctx.now.getTime()) / DAY;
   const tickers = await ctx.okx.readMarket({
     path: "/api/v5/market/index-tickers",

@@ -393,6 +393,7 @@ export class Versions {
       for (const machine of ALONGSIDE) store.create(machine, id, {});
       return;
     }
+    delete run.data.timetable;
     delete run.data.timers;
     const health = store.get("strategyHealth", id);
     if (health) store.move(health, "NEW_VERSION");
