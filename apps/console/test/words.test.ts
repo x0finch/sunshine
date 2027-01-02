@@ -5,7 +5,6 @@ import {
   date,
   dayBack,
   hour,
-  isLate,
   isStopped,
   left,
   orderNow,
@@ -237,20 +236,5 @@ describe("what an order is doing now", () => {
   it("still waiting for a signature has no such line", () => {
     expect(orderNow("waiting", true)).toBe("");
     expect(orderNow("resign", false)).toBe("");
-  });
-});
-
-describe("a strategy is late", () => {
-  const worked = (seconds: number, state = "running") =>
-    strategy({ state, updatedAt: before(seconds) });
-  it("once it last worked more than a day ago, not before", () => {
-    expect(isLate(worked(DAY), NOW.getTime())).toBe(false);
-    expect(isLate(worked(DAY + 1), NOW.getTime())).toBe(true);
-  });
-  it("never when it was taken off, which gets no call", () => {
-    expect(isLate(worked(3 * DAY, "off"), NOW.getTime())).toBe(false);
-  });
-  it("not when it never worked yet", () => {
-    expect(isLate(strategy({ state: "running", updatedAt: "" }), NOW.getTime())).toBe(false);
   });
 });

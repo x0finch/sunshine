@@ -47,7 +47,7 @@ it("a viewer sees the same and can do nothing", async () => {
   await viewer.press("更多");
   const lines = viewer.page.getByRole("dialog").getByRole("button");
   await lines.first().waitFor();
-  expect(await lines.allTextContents()).toEqual(["参数", "历史版本"]);
+  expect(await lines.allTextContents()).toEqual(["参数", "运行记录", "历史版本"]);
   // What is set can be read there and not changed.
   await lines.filter({ hasText: "参数" }).click();
   await viewer.page.getByRole("dialog").getByText("一次最多花").waitFor();

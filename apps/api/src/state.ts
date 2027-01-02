@@ -14,6 +14,7 @@ import {
   phones,
   pushes,
   requests,
+  runs,
   session,
   transitions,
   user,
@@ -168,6 +169,11 @@ const MINUTES_AT_ONCE = 1000;
  * day D1 allows. A minute a figure is 1,440 a day. */
 const MINUTES_A_NIGHT = 10_000;
 
+/** Runs looked at in one statement, and statements in a night: a strategy that runs every minute
+ * keeps some 1,440 a day. */
+const RUNS_AT_ONCE = 500;
+const RUNS_STATEMENTS = 10;
+
 /** What nobody reads any more. */
 export async function prune(db: Db, at = Date.now()): Promise<void> {
   const old = iso(at - 30 * 86_400_000);
@@ -186,6 +192,14 @@ export async function prune(db: Db, at = Date.now()): Promise<void> {
     db.run(
       sql`DELETE FROM ${logs}
           WHERE rev IN (SELECT rev FROM ${logs} WHERE at < ${old} ORDER BY rev LIMIT 500)`,
+    ),
+    // The oldest come first by their number: each statement reads only the first of them, and
+    // nothing more when there is none old.
+    ...Array.from({ length: RUNS_STATEMENTS }, () =>
+      db.run(
+        sql`DELETE FROM ${runs} WHERE rev IN (SELECT rev FROM
+              (SELECT rev, at FROM ${runs} ORDER BY rev LIMIT ${RUNS_AT_ONCE}) WHERE at < ${old})`,
+      ),
     ),
     ...Array.from({ length: parts }, () =>
       db.run(

@@ -14,6 +14,8 @@ import type {
   LogLine,
   NoticeRecord,
   OrderRecord,
+  RunRecord,
+  RunsPage,
   StrategyRecord,
   Transition,
   VersionRecord,
@@ -34,6 +36,7 @@ import {
   passkey,
   records,
   requests,
+  runs as runRows,
   transitions,
   user,
   versions,
@@ -367,6 +370,32 @@ export async function notices(env: Env, owner: boolean): Promise<NoticeRecord[]>
     ...n,
     message: messageOf({ text, message }),
   }));
+}
+
+/** Runs in a page of them. */
+const RUNS_A_PAGE = 30;
+
+/** A page of a strategy's runs, the newest first, before the one named; without their steps. */
+export async function runsOf(env: Env, strategy: string, before: number): Promise<RunsPage> {
+  const upTo = before > 0 ? before : Number.MAX_SAFE_INTEGER;
+  const found = await dbOf(env).all<RunsPage["runs"][number]>(
+    sql`SELECT rev id, strategy, version, title, at, took, end, last FROM ${runRows}
+        WHERE strategy = ${strategy} AND rev < ${upTo} ORDER BY rev DESC LIMIT ${RUNS_A_PAGE + 1}`,
+  );
+  const more = found.length > RUNS_A_PAGE;
+  const page = found.slice(0, RUNS_A_PAGE);
+  return { runs: page, next: more ? page.at(-1)!.id : null };
+}
+
+/** One run, with its steps. */
+export async function run(env: Env, id: number): Promise<RunRecord> {
+  const row = await first<Omit<RunRecord, "steps"> & { steps: string }>(
+    dbOf(env),
+    sql`SELECT strategy, version, title, at, took, end, last, steps, left FROM ${runRows}
+        WHERE rev = ${id}`,
+  );
+  if (row === null) throw new Refusal(404, "没有这次运行");
+  return { ...row, steps: JSON.parse(row.steps) as RunRecord["steps"] };
 }
 
 /** How much of the logs one call reads: the Worker's CPU goes by the length. */

@@ -17,6 +17,7 @@ import {
 import { FAULTY, type Calls } from "./call.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
+import { cutRecord } from "./record.ts";
 import type { Todos } from "./todos.ts";
 
 const log = logger("engine.runs");
@@ -49,11 +50,26 @@ export class Life {
         this.#unreadable(run);
         continue;
       }
+      this.#cut(run);
       // What stands in its way may be another thing for the engine that starts now.
       held.report(run);
       // Still a draft: the version became current just before the engine went down.
       this.#act(run.id, held.move(run.id, run.state === "draft" ? "VERSION_CURRENT" : "RESTARTED"));
     }
+  }
+
+  /** The call it was in when the engine before it stopped: begun, and never ended. Only why it came
+   * is known of it. Said once: it is gone with it. */
+  #cut(run: Run): void {
+    const d = run.data;
+    if (d.calling === undefined) return;
+    const { title, why, at } = d.calling;
+    delete d.calling;
+    const store = this.#held.store;
+    store.tx(() => {
+      store.save(run);
+      store.report("run", cutRecord(run.id, d.version, title, why, at));
+    });
   }
 
   /** Its version was written for an engine that ran them otherwise. Nothing of it can go on, so it

@@ -98,6 +98,14 @@ export class Held {
       funds: d.funds && { ...d.funds, now: d.has },
       // What keeps it from trading although it runs.
       trouble: this.keys.problem(m, d.keys),
+      // What comes by a cron is said by it, not by its next time: this changes only when the
+      // strategy sets another, and the page reckons the times.
+      timetable: Object.entries(d.timetable ?? {}).map(([name, e]) => ({
+        name,
+        title: m.actions[name]?.title ?? m.actions[name]?.label ?? name,
+        comes: "cron" in e.comes ? { cron: e.comes.cron } : { at: e.next },
+        own: e.own,
+      })),
     };
     const { report, updatedAt: _, funds, overview, ...rest } = record;
     // In words: everything but its state as it keeps it, and of what stands on the overview what is

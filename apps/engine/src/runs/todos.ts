@@ -1,6 +1,7 @@
 // What a strategy is to do: its list, kept until it has done each thing, across restarts too, and
 // its timed actions. What came of a command is kept for who asked.
 import { heard, refreshes, unconvertible, type Manifest } from "@sunshine/strategy/package";
+import { whyOf } from "./record.ts";
 import { dueOf, MOST_TRIES, onward, timetableOf, tried, untilNext } from "./timetable.ts";
 import type { Action, EndedOrder, Todo } from "../store/things.ts";
 import { iso, plus, sleep } from "../util.ts";
@@ -122,6 +123,7 @@ export class Todos {
       return false;
     }
     d.timetable = tried(d.timetable!, name);
+    this.#calling(run, { type: name }, true);
     this.#held.store.save(run);
     return true;
   }
@@ -156,8 +158,15 @@ export class Todos {
       return false;
     }
     first[1] += 1;
+    this.#calling(run, first[0], false);
     this.#held.store.save(run);
     return true;
+  }
+
+  /** The call about to begin, stored with the try that counts it (RunData `calling`). */
+  #calling(run: Run, action: Action, timed: boolean): void {
+    const [title, why] = whyOf(run.data.manifest, action, timed);
+    run.data.calling = { title, why, at: iso(this.#held.store.now()) };
   }
 
   /** It raised. What it is to take in stays and is told again. */

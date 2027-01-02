@@ -23,6 +23,7 @@
     "@tanstack/react-start": "^1.170.1",
     "@ui-sdk/core": "0.1.0-beta.13",
     "@ui-sdk/react": "0.1.0-beta.13",
+    "cronstrue": "3.71.0",
     "diff": "^9.0.0",
     "lucide-react": "^1.94.0",
     "react": "catalog:",

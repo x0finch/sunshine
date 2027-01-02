@@ -14,11 +14,13 @@ import {
   type Manifest,
 } from "@sunshine/strategy/package";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import {
   CirclePause,
   CirclePlay,
   GitBranch,
   Hand,
+  History,
   KeyRound,
   Power,
   RefreshCw,
@@ -68,6 +70,7 @@ export function StrategyMenu(p: Given) {
   // A question chosen from the list is a page under it; one asked where it was chosen stays there.
   const under = question.ask !== null && !question.ask.asked ? asked : null;
   const ask = (name: string) => question.start(p.asks(name));
+  const go = useNavigate();
 
   const params = Object.entries(paramsOf(manifest));
   const buttons = p.readOnly ? [] : Object.entries(buttonsOf(manifest));
@@ -116,6 +119,9 @@ export function StrategyMenu(p: Given) {
                 更换密钥
               </Act>
             )}
+            <Act icon={History} shows onClick={() => void go({ to: "/runs/$id", params: { id } })}>
+              运行记录
+            </Act>
             <Act icon={GitBranch} shows onClick={() => to("versions")}>
               历史版本
             </Act>

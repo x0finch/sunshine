@@ -1,14 +1,15 @@
 // One call into a strategy: it sees a snapshot, and what it did is stored whole or not at all.
 import { paramsOf, type Manifest } from "@sunshine/strategy/package";
-import { MOST_POINT_BYTES } from "@sunshine/shared/records";
+import { MOST_POINT_BYTES, type RunRecord } from "@sunshine/shared/records";
 import { granted } from "@sunshine/strategy/use";
 import type { Said } from "../box/box.ts";
 import type { Capabilities } from "../capabilities/capabilities.ts";
 import type { Orders } from "../orders/orders.ts";
 import type { Action } from "../store/things.ts";
-import { iso, NoAnswer, Refused, unless, object } from "../util.ts";
+import { Failed, iso, messageOf, NoAnswer, Refused, unless, object } from "../util.ts";
 import type { Health } from "./health.ts";
 import type { Held, Live, Run } from "./held.ts";
+import { Recording, whyOf } from "./record.ts";
 import { onward, written, type Timetable } from "./timetable.ts";
 import type { Todos } from "./todos.ts";
 
@@ -23,8 +24,12 @@ export const MOST_READS = 300;
 /** Points of its history a strategy gets at once. */
 const MOST_POINTS = 10_000;
 export const FAULTY = "它的代码出错了，日志里有详情";
+/** Why a call ended that was stopped for something else. */
+const STOPPED = "换了版本或下线，这次停在一半";
 
 const bytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v));
+/** What the code raised, without where in it: that is in the log. */
+const firstLine = (e: Error): string => e.message.split("\n")[0] ?? "";
 
 export type Store = Calls["store"];
 
@@ -67,46 +72,108 @@ export class Calls {
     // The owner may change one while it works: it is held to what it was given.
     const given = { ...run.data.params };
     const orders = held.orders.call(id);
+    const [title, why] = whyOf(manifest, action, timed !== undefined);
+    const record = new Recording(id, run.data.version, title, why, held.store.now());
+    const before = { ...run.data.memory, ...given };
 
+    /** What it asks for, as it is read and answered, for the record of the call. */
     const answers = async (what: string, given: unknown[]): Promise<unknown> => {
+      const tool = what === "use" ? [given[0]].flat().join(".") : `历史 ${String(given[0])}`;
+      const asked = given[1];
+      const began = performance.now();
       try {
-        if (what === "use") {
-          this.#counted(id);
-          const { keys } = held.the(id).data;
-          const caller = { keys, orders };
-          return await this.#capabilities.use(manifest.use, given[0], given[1], caller);
-        }
-        if (what === "history") {
-          const [field, since] = given;
-          if (typeof field !== "string" || !manifest.state[field]?.history)
-            throw new Refused(`manifest 的 state 没有写要记 ${String(field)} 的历史`);
-          return held.store.points(id, field, String(since), MOST_POINTS);
-        }
+        const answer = await this.#answer(id, manifest, orders, what, given);
+        record.read(tool, asked, answer, true, performance.now() - began);
+        return answer;
       } catch (e) {
-        if (e instanceof NoAnswer) throw new Refused(e.message);
+        record.read(tool, asked, messageOf(e), false, performance.now() - began);
         throw e;
       }
-      throw new Refused(`no such thing to ask: ${what}`);
     };
 
-    const said = await unless(
-      live.end.signal,
-      live.box!.call("reduce", [action], {
-        context: this.#context(run),
-        answers,
-        seconds: held.config.pace.call,
-      }),
-    );
+    let said: Said;
+    try {
+      said = await unless(
+        live.end.signal,
+        live.box!.call("reduce", [action], {
+          context: this.#context(run),
+          answers,
+          notes: (note) => record.heard(note),
+          seconds: held.config.pace.call,
+        }),
+      );
+    } catch (e) {
+      // It raised, or did not answer in time: what it read and said until then is kept. One that
+      // was stopped for something else, another version or being taken off, ends cut short. One
+      // stopped with the engine is found cut short by the next (life.ts #cut).
+      if (!held.tasks.signal.aborted) {
+        const stopped = live.end.signal.aborted;
+        const why = e instanceof Failed ? (e.said ?? firstLine(e)) : messageOf(e);
+        this.#ended(id, record.ended(stopped ? "cut" : "failed", stopped ? STOPPED : why));
+      }
+      throw e;
+    }
     try {
       this.#store(id, said, orders, first, given, timed ?? null);
       for (const ended of orders.follow()) this.#todos.heard(id, ended);
+      record.did(said.did.slice(0, MOST_DID), manifest);
+      record.changed(manifest, before, said.memory as Record<string, unknown>);
+      const made = orders.made();
+      if (made !== null) record.order(made);
+      held.store.report("run", record.ended("done"));
     } catch (e) {
       if (!(e instanceof Refused)) throw e;
+      this.#ended(id, record.ended("failed", e.message));
       held.write(id, "error", `what ${action.type} did was not stored: ${e.message}`);
       this.#health.faulty(id);
       if (first) this.#todos.failFirst(id, FAULTY);
       if (timed !== undefined) this.#todos.timedFailed(id, timed);
     }
+  }
+
+  /** The call is over with nothing of it stored: its record is kept, and it is no longer one begun
+   * (RunData `calling`). The run is read as it is now: the owner may have changed it meanwhile, such
+   * as by putting on another version or taking it off. */
+  #ended(id: string, record: RunRecord): void {
+    const { store } = this.#held;
+    const run = this.#held.get(id);
+    // Saved before it is said: sent apart, a run may be lost with the engine, never said twice.
+    store.tx(() => {
+      if (run?.data.calling !== undefined) {
+        delete run.data.calling;
+        store.save(run);
+      }
+      store.report("run", record);
+    });
+  }
+
+  /** One thing a strategy asks for in a call: a tool it may use, or the history of a field. */
+  async #answer(
+    id: string,
+    manifest: Manifest,
+    orders: ReturnType<Orders["call"]>,
+    what: string,
+    given: unknown[],
+  ): Promise<unknown> {
+    const held = this.#held;
+    try {
+      if (what === "use") {
+        this.#counted(id);
+        const { keys } = held.the(id).data;
+        const caller = { keys, orders };
+        return await this.#capabilities.use(manifest.use, given[0], given[1], caller);
+      }
+      if (what === "history") {
+        const [field, since] = given;
+        if (typeof field !== "string" || !manifest.state[field]?.history)
+          throw new Refused(`manifest 的 state 没有写要记 ${String(field)} 的历史`);
+        return held.store.points(id, field, String(since), MOST_POINTS);
+      }
+    } catch (e) {
+      if (e instanceof NoAnswer) throw new Refused(e.message);
+      throw e;
+    }
+    throw new Refused(`no such thing to ask: ${what}`);
   }
 
   #counted(id: string): void {
@@ -140,6 +207,7 @@ export class Calls {
     const timetable = this.#timetable(run, said.did.slice(0, MOST_DID), timed);
     store.tx(() => {
       d.memory = memory;
+      delete d.calling;
       if (timetable === undefined) delete d.timetable;
       else d.timetable = timetable;
       d.workedAt = iso(store.now());

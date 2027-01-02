@@ -62,6 +62,58 @@ export interface StrategyRecord {
   health: string;
   /** When it last did its work. */
   updatedAt: string;
+  /** When its timed actions come, as it stands now; missing in what an engine of before said. */
+  timetable?: TimedEntry[];
+}
+/** One of a strategy's timed actions: by a cron in UTC, or once at a moment. `own`: the strategy set
+ * it while it ran; its manifest did not. The next time is reckoned by who reads it. */
+export interface TimedEntry {
+  name: string;
+  title: string;
+  comes: { cron: string } | { at: string };
+  own: boolean;
+}
+
+/** What the platform read for a strategy in one call: the tool, what it asked and what came back, as
+ * JSON cut short. `cut`: characters of the answer left out. */
+export interface RunRead {
+  asked: string;
+  answer: string;
+  ms: number;
+  ok: boolean;
+  cut: number;
+}
+/** One step of a call, in the order it happened. Reads of the same tool one after another are one
+ * step; `left`: reads of it not kept. */
+export type RunStep =
+  | { kind: "why"; text: string }
+  | { kind: "read"; tool: string; reads: RunRead[]; left: number }
+  | { kind: "log"; text: string }
+  | { kind: "state"; label: string; from: string; to: string }
+  | { kind: "order"; id: string }
+  | { kind: "notice"; text: string }
+  | { kind: "cron"; title: string; to: string }
+  | { kind: "error"; text: string };
+/** One call into a strategy: why, how long, how it ended, and what it did on the way. `cut`: the
+ * engine stopped while it ran. `left`: steps not kept. */
+export interface RunRecord {
+  strategy: string;
+  version: string;
+  title: string;
+  at: string;
+  took: number;
+  end: "done" | "failed" | "cut";
+  /** What is said of it in a list: its last line of log, or why it failed. */
+  last: string;
+  steps: RunStep[];
+  left: number;
+}
+/** A run as a list shows it: its steps are read when it is opened. `id` names it there. */
+export type RunRow = Omit<RunRecord, "steps" | "left"> & { id: number };
+/** A page of runs, the newest first; `next` is the `before` of the next page, null after the last. */
+export interface RunsPage {
+  runs: RunRow[];
+  next: number | null;
 }
 export interface VersionRecord {
   id: string;
@@ -201,6 +253,7 @@ export type Upload =
   | { rev: number; kind: "engine"; data: EngineRecord }
   | { rev: number; kind: "transition"; data: Transition }
   | { rev: number; kind: "log"; data: LogLine }
+  | { rev: number; kind: "run"; data: RunRecord }
   | { rev: number; kind: "metric"; data: MetricPoint }
   /** Every point of a figure whose course a strategy keeps, of one minute, sent once it is over;
    * `metric` is what of it is said with the strategy, seldom. */

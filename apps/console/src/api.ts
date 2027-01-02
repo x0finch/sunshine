@@ -10,7 +10,13 @@ import type {
   VersionPage,
 } from "@sunshine/shared/views";
 import type { RequestState } from "@sunshine/shared/views";
-import type { LogLine, NoticeRecord, OrderRecord } from "@sunshine/shared/records";
+import type {
+  LogLine,
+  NoticeRecord,
+  OrderRecord,
+  RunRecord,
+  RunsPage,
+} from "@sunshine/shared/records";
 import { startAuthentication } from "@simplewebauthn/browser";
 import {
   challengeText,
@@ -22,7 +28,7 @@ import {
   type OwnerRequest,
 } from "@sunshine/shared/requests";
 import { LOOKS } from "@sunshine/shared/link";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useQuery } from "@tanstack/react-query";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -120,6 +126,33 @@ export const queries = {
   version: (id: string) => get<VersionPage>("versions", encodeURIComponent(id)),
   notices: get<NoticeRecord[]>("notices"),
   logs: (id: string) => get<LogLine[]>("logs", id),
+  /** A strategy's runs, a page at a time as one scrolls down. */
+  runs: (id: string) =>
+    infiniteQueryOptions({
+      queryKey: ["runs", id],
+      queryFn: ({ pageParam }) =>
+        call<RunsPage>(
+          `/api/strategies/${encodeURIComponent(id)}/runs${pageParam ? `?before=${pageParam}` : ""}`,
+        ),
+      initialPageParam: 0,
+      getNextPageParam: (page) => page.next ?? undefined,
+      // A run is written at every call; every page read is read again, so seldom.
+      refetchInterval: 30_000,
+    }),
+  /** When a strategy last ran: the first of its runs, on a key of its own. */
+  latestRun: (id: string) =>
+    queryOptions({
+      ...get<RunsPage>("strategies", id, "runs"),
+      select: (page) => page.runs[0]?.at,
+      refetchInterval: 15_000,
+    }),
+  /** One run with its steps, which never change. */
+  run: (id: number) =>
+    queryOptions({
+      ...get<RunRecord>("runs", String(id)),
+      refetchInterval: false,
+      staleTime: Infinity,
+    }),
   people: get<People>("people"),
   keys: get<KeysPage>("keys"),
   phones: get<Phones>("phones"),

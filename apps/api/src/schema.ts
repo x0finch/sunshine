@@ -286,6 +286,23 @@ export const pointMinutes = sqliteTable(
   ],
 );
 
+export const runs = sqliteTable(
+  "runs",
+  {
+    rev: integer().primaryKey(),
+    strategy: text().notNull(),
+    version: text().notNull(),
+    title: text().notNull(),
+    at: text().notNull(),
+    took: integer().notNull(),
+    end: text().notNull(),
+    last: text().notNull(),
+    steps: text().notNull(),
+    left: integer().notNull(),
+  },
+  (t) => [index("runsByStrategy").on(t.strategy, t.rev)],
+);
+
 export const logs = sqliteTable(
   "logs",
   {
