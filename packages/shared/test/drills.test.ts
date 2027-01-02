@@ -35,6 +35,7 @@ it("every drill named by a rule is there", () => {
       "questions",
       "rekeyed",
       "restarts",
+      "runs",
       "signing",
       "stops",
       "strategies",

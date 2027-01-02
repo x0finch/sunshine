@@ -334,6 +334,8 @@ const TAGS = {
   strategy: ["策略", "text-gain"],
   alert: ["提醒", "text-warning"],
   key: ["密钥", "text-muted-foreground"],
+  /** A time a strategy set itself while it ran. */
+  once: ["临时", "text-info"],
 } as const;
 export type TagOf = keyof typeof TAGS;
 export const Tag = ({ of }: { of: TagOf }) => (
@@ -431,23 +433,43 @@ export const Step = (p: {
   what: string;
   /** Where `what` leads, when it is another thing. */
   to?: string;
+  /** What pressing it shows, in place of where it leads. */
+  onClick?: () => void;
+  /** It is what went wrong. */
+  bad?: boolean;
   /** A line of its own under it, in somebody's words. */
   note?: string;
   at?: string;
 }) => (
   <li className="group/step flex gap-3">
     <span className="flex w-2 shrink-0 flex-col items-center pt-2">
-      <i className="size-2 rounded-full border-[1.5px] border-muted-foreground" />
+      <i
+        className={cn(
+          "size-2 rounded-full border-[1.5px]",
+          p.bad ? "border-loss bg-loss" : "border-muted-foreground",
+        )}
+      />
       <i className="mt-1.5 -mb-0.5 w-px flex-1 bg-border group-last/step:invisible" />
     </span>
-    <p className="pb-5 text-sm leading-6 text-muted-foreground">
+    <p className="min-w-0 pb-5 text-sm leading-6 text-muted-foreground">
       {p.who} {p.did}{" "}
       {p.to ? (
         <Link to={p.to} className="font-medium text-foreground underline underline-offset-4">
           {p.what}
         </Link>
+      ) : p.onClick ? (
+        <button
+          type="button"
+          onClick={p.onClick}
+          // Pressed in a line of text, it is as high as anything pressed may be.
+          className="-my-1.5 inline-block min-h-9 cursor-pointer py-1.5 font-medium text-foreground underline underline-offset-4"
+        >
+          {p.what}
+        </button>
       ) : (
-        <span className="font-medium text-foreground">{p.what}</span>
+        <span className={cn("font-medium wrap-anywhere", p.bad ? "text-loss" : "text-foreground")}>
+          {p.what}
+        </span>
       )}
       {p.note && <span className="block wrap-anywhere">{p.note}</span>}
       {p.at && <span className="block text-xs leading-5 text-faint">{ago(p.at)}</span>}

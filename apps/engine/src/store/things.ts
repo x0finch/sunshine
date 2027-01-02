@@ -83,6 +83,9 @@ export interface RunData {
   timetable?: Timetable;
   /** What an engine of before kept instead: when each was due. Made into the timetable and gone. */
   timers?: Record<string, string>;
+  /** The call begun and not ended yet: stored with the try that counts it, gone with what the call
+   * did. An engine that starts and finds it knows the one before stopped in it. */
+  calling?: { title: string; why: string; at: string };
 }
 
 export interface VersionData {

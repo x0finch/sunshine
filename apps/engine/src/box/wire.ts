@@ -36,6 +36,12 @@ export function say(message: Json): void {
 /** The platform did not do what was asked; the text says why. */
 export class Refused extends Error {}
 
+/** Tells the engine of something as it happens, with no answer: a line of log or a message, for the
+ * record of the call, which keeps it also when the call does not end well. */
+export function note(...args: unknown[]): void {
+  say({ note: args });
+}
+
 export function ask(what: string, ...args: unknown[]): any {
   say({ ask: what, args });
   const answer = hear();

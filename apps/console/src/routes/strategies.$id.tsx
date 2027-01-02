@@ -25,7 +25,8 @@ import { OrderRow } from "@/parts/rows";
 import { Sheets } from "@/parts/sheet";
 import { OwnPage } from "@/parts/own-page";
 import { type Value } from "@/parts/value";
-import { ago, isLate, isStopped, STANDING, standing } from "@/words";
+import { isLate } from "@/timetable";
+import { ago, isStopped, STANDING, standing } from "@/words";
 
 export const Route = createFileRoute("/strategies/$id")({
   validateSearch: z.object({
@@ -41,6 +42,7 @@ function Strategy() {
   const { tab } = Route.useSearch();
   const { data, error, dataUpdatedAt } = useQuery(queries.strategy(id));
   const board = useQuery(queries.board).data;
+  const lastRun = useQuery(queries.latestRun(id)).data;
   const owner = useOwner();
   const ask = useAsk();
   const go = useNavigate();
@@ -109,7 +111,7 @@ function Strategy() {
   const s = data.strategy;
   const paused = !!s && pausedNow(s, board);
   const runs = data.versions.find((v) => v.id === s?.version);
-  const late = !!s && isLate(s, dataUpdatedAt);
+  const late = !!s && isLate(s, dataUpdatedAt, lastRun);
   const to = (which?: Page) =>
     void go({ to: "/strategies/$id", params: { id }, search: { tab: which }, replace: true });
   const readOnly = !owner || !s || ["finishing", "off"].includes(s.state);
@@ -135,7 +137,9 @@ function Strategy() {
             {/* Always there, so that it stands in one place; it warns once it is a day old. */}
             {s.updatedAt && (
               <Chip dim={!late} warn={late}>
-                <Tick f={() => `${ago(s.updatedAt)}更新`} />
+                <Tick
+                  f={() => `${ago(lastRun && lastRun > s.updatedAt ? lastRun : s.updatedAt)}更新`}
+                />
               </Chip>
             )}
           </Chips>

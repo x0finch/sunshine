@@ -168,6 +168,7 @@ it("what is done with a strategy is one sheet: a page under its list comes in be
     "刷新",
     "暂停开仓",
     "更换密钥",
+    "运行记录",
     "历史版本",
     "日志",
     "下线",

@@ -19,6 +19,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
 import { Route as OrdersIndexRouteImport } from './routes/orders.index'
 import { Route as OrdersIdRouteImport } from './routes/orders.$id'
+import { Route as RunsIdRouteImport } from './routes/runs.$id'
 import { Route as StrategiesIdRouteImport } from './routes/strategies.$id'
 import { Route as VersionsIdRouteImport } from './routes/versions.$id'
 
@@ -72,6 +73,11 @@ const OrdersIdRoute = OrdersIdRouteImport.update({
   path: '/orders/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RunsIdRoute = RunsIdRouteImport.update({
+  id: '/runs/$id',
+  path: '/runs/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StrategiesIdRoute = StrategiesIdRouteImport.update({
   id: '/strategies/$id',
   path: '/strategies/$id',
@@ -93,6 +99,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
+  '/runs/$id': typeof RunsIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
   '/versions/$id': typeof VersionsIdRoute
   '/orders/': typeof OrdersIndexRoute
@@ -107,6 +114,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
+  '/runs/$id': typeof RunsIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
   '/versions/$id': typeof VersionsIdRoute
   '/orders': typeof OrdersIndexRoute
@@ -122,6 +130,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
   '/orders/$id': typeof OrdersIdRoute
+  '/runs/$id': typeof RunsIdRoute
   '/strategies/$id': typeof StrategiesIdRoute
   '/versions/$id': typeof VersionsIdRoute
   '/orders/': typeof OrdersIndexRoute
@@ -138,6 +147,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/setup'
     | '/orders/$id'
+    | '/runs/$id'
     | '/strategies/$id'
     | '/versions/$id'
     | '/orders/'
@@ -152,6 +162,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/setup'
     | '/orders/$id'
+    | '/runs/$id'
     | '/strategies/$id'
     | '/versions/$id'
     | '/orders'
@@ -166,6 +177,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/setup'
     | '/orders/$id'
+    | '/runs/$id'
     | '/strategies/$id'
     | '/versions/$id'
     | '/orders/'
@@ -181,6 +193,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
   OrdersIdRoute: typeof OrdersIdRoute
+  RunsIdRoute: typeof RunsIdRoute
   StrategiesIdRoute: typeof StrategiesIdRoute
   VersionsIdRoute: typeof VersionsIdRoute
   OrdersIndexRoute: typeof OrdersIndexRoute
@@ -258,6 +271,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrdersIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/runs/$id': {
+      id: '/runs/$id'
+      path: '/runs/$id'
+      fullPath: '/runs/$id'
+      preLoaderRoute: typeof RunsIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/strategies/$id': {
       id: '/strategies/$id'
       path: '/strategies/$id'
@@ -285,6 +305,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
   OrdersIdRoute: OrdersIdRoute,
+  RunsIdRoute: RunsIdRoute,
   StrategiesIdRoute: StrategiesIdRoute,
   VersionsIdRoute: VersionsIdRoute,
   OrdersIndexRoute: OrdersIndexRoute,

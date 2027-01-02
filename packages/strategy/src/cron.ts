@@ -12,6 +12,11 @@ export function nextRun(expression: string, after: Date): Date | null {
   return new Cron(expression, { ...OPTIONS, paused: true }).nextRun(after);
 }
 
+/** The last time before `before` that the cron names, in UTC; null when there was none. */
+export function previousRun(expression: string, before: Date): Date | null {
+  return new Cron(expression, { ...OPTIONS, paused: true }).previousRuns(1, before)[0] ?? null;
+}
+
 /** What is wrong with a cron expression, or null when the engine can keep to it. */
 export function cronProblem(expression: string): string | null {
   // Stored with the strategy and read at every time it comes: a cron is short.

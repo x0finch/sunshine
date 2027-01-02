@@ -38,6 +38,8 @@ export interface Said {
 interface Call {
   context?: object;
   answers?: Answers;
+  /** Hears what the process tells as it happens, which needs no answer (wire.ts `note`). */
+  notes?: (note: unknown[]) => void;
   seconds: number;
 }
 
@@ -181,9 +183,16 @@ export class Box {
     if (!this.#ended) this.#process.stdin!.write(`${JSON.stringify(message)}\n`);
   }
 
-  async #talk(answers: Answers | undefined): Promise<Record<string, unknown>> {
+  async #talk(
+    answers: Answers | undefined,
+    notes?: Call["notes"],
+  ): Promise<Record<string, unknown>> {
     for (;;) {
       const said = await this.#read();
+      if ("note" in said) {
+        if (Array.isArray(said.note)) notes?.(said.note);
+        continue;
+      }
       if (!("ask" in said)) return said;
       if (answers === undefined) throw new Gone("the process asked for what it may not");
       if (typeof said.ask !== "string" || !Array.isArray(said.args)) throw new Error("no question");
@@ -196,14 +205,14 @@ export class Box {
     }
   }
 
-  async #answer({ answers, seconds }: Call): Promise<Said> {
+  async #answer({ answers, notes, seconds }: Call): Promise<Said> {
     const clock = new AbortController();
     const late = sleep(seconds, clock.signal).then(() => {
       throw new Gone("the process did not answer in time");
     });
     let said: Record<string, unknown>;
     try {
-      said = await Promise.race([this.#talk(answers), late]);
+      said = await Promise.race([this.#talk(answers, notes), late]);
     } catch (e) {
       await this.stop();
       if (e instanceof Gone || e instanceof Stopped) throw e;

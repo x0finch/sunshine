@@ -14,7 +14,7 @@ permissions:
 jobs:
   drills:
     if: github.event.label.name == 'rehearsal'
-    # Five machines at once, and on each its files side by side: every file is a whole system on
+    # Four machines at once, and on each its files side by side: every file is a whole system on
     # ports of its own (apps/e2e/src/stack.ts). They are put together so that each machine has about
     # as much to do as the others, and all are done within three minutes.
     strategy:
@@ -25,7 +25,8 @@ jobs:
           # Those that only look at pages, which begin from what one system left for them all.
           - { name: pages, files: looks app moves opening people strategyPage waiting }
           - { name: keys, files: rekeyed keys pushed versions signing questions unanswered }
-          - { name: orders, files: strategies orders ownPage stops agents restarts undelivered }
+          - { name: orders, files: orders stops restarts undelivered }
+          - { name: strategies, files: strategies ownPage agents runs }
     name: drills (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 15

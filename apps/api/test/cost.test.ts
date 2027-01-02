@@ -135,6 +135,14 @@ it("what a strategy and its version say every minute is one row each, as long as
     .bind(version!.id)
     .first();
   expect(kept).toEqual({ state: other, result: 2.5 });
+  // G3: a run is two rows, its own and its index's. The three strategies, with the timetables of
+  // step two, run some 300 times a day and 10 times, and the time of day's once: well under 2,000.
+  const run = {
+    ...{ strategy: "sma", version: "sma@1", title: "看浮亏", at: new Date().toISOString() },
+    ...{ took: 900, end: "done", last: "没有超过", left: 0 },
+    steps: Array.from({ length: 40 }, () => ({ kind: "log", text: "x".repeat(500) })),
+  };
+  expect(await written([{ kind: "run", data: run }])).toBe(2);
 });
 
 it("no endpoint and no tool is left out", () => {
